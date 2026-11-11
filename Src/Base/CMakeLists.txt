@@ -236,6 +236,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_GpuSequencer.H
        AMReX_GpuSequencer.cpp
        AMReX_Loom.H
+       AMReX_LoomLaunch.H
        AMReX_Loom.cpp
        AMReX_GpuBuffer.H
        AMReX_GpuAtomic.H
