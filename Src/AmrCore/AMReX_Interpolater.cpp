@@ -512,10 +512,11 @@ FaceConservativeLinear::interp_face (const FArrayBox&       crse,
     }
 
     // We don't need to worry about face-based domain because this is only used in the tangential interpolation
+    // In periodic directions, use the slope where its stencil stays within one period of the domain.
     Box per_grown_domain = crse_geom.Domain();
     for (int dim = 0; dim < AMREX_SPACEDIM; dim++) {
         if (crse_geom.isPeriodic(dim)) {
-            per_grown_domain.grow(dim,1);
+            per_grown_domain.grow(dim,crse_geom.Domain().length(dim));
         }
     }
 
@@ -668,10 +669,11 @@ void FaceConservativeLinear::interp_arr (Array<FArrayBox*, AMREX_SPACEDIM> const
     }
 
     // We don't need to worry about face-based domain because this is only used in the tangential interpolation
+    // In periodic directions, use the slope where its stencil stays within one period of the domain.
     Box per_grown_domain = crse_geom.Domain();
     for (int dim = 0; dim < AMREX_SPACEDIM; dim++) {
         if (crse_geom.isPeriodic(dim)) {
-            per_grown_domain.grow(dim,1);
+            per_grown_domain.grow(dim,crse_geom.Domain().length(dim));
         }
     }
 
