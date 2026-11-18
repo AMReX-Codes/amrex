@@ -593,6 +593,7 @@ public:
      * All components in [scomp,scomp+ncomp) must have the same interpolater.
      * Because the FillPatcher is cached per state, that interpolater must also
      * be the one used by earlier calls for the same state_index.
+     * The state must be cell-centered or nodal.
      *
      * \param mf          Destination MultiFab.
      * \param dcomp       Destination component offset.
@@ -987,11 +988,13 @@ void AmrLevel::storeRKCoarseData (int state_type, Real time, Real dt,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(desc.identicalInterps(0,desc.nComp()),
         "AmrLevel::RK: all components must have the same interpolater");
 
-    auto& fillpatcher = parent->getLevel(level+1).m_fillpatcher[state_type];
+    auto& fine_level = parent->getLevel(level+1);
+    auto& fillpatcher = fine_level.m_fillpatcher[state_type];
     fillpatcher = std::make_unique<FillPatcher<MultiFab>>
-        (parent->boxArray(level+1), parent->DistributionMap(level+1),
+        (fine_level.state[state_type].boxArray(),
+         fine_level.state[state_type].DistributionMap(),
          parent->Geom(level+1),
-         parent->boxArray(level), parent->DistributionMap(level),
+         state[state_type].boxArray(), state[state_type].DistributionMap(),
          parent->Geom(level),
          IntVect(desc.nExtra()), desc.nComp(), desc.interp(0));
 
