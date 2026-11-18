@@ -32,12 +32,16 @@ contains
     logical, optional, intent(in) :: arg_parmparse
     procedure(amrex_null_proc), optional :: proc_parmparse
     integer :: len_cmd, status_cmd, l_arg_parmparse
-    character(len=1024) :: cmd
+    character(len=:), allocatable :: cmd
     type(amrex_string) :: cmd_string
     type(c_funptr) :: cfp
 
     call amrex_parallel_init(comm)
 
+    ! get_command may fail (e.g., with a C main). That is not an error.
+    len_cmd = 0
+    call get_command(length=len_cmd, status=status_cmd)
+    allocate(character(len=max(len_cmd,1)) :: cmd)
     call get_command(cmd, len_cmd, status_cmd)
 
     call amrex_string_build(cmd_string, cmd)
