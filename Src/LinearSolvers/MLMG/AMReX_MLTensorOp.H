@@ -188,6 +188,13 @@ public:
                 StateMode s_mode, const MLMGBndryT<MF>* bndry=nullptr) const final;
 
     /**
+     * \brief Smooth with the scalar smoother of MLABecLaplacian, which only
+     * needs the face ghost cells.
+     */
+    void smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
+                 bool skip_fillboundary, int niter) const final;
+
+    /**
      * \brief Assemble viscous fluxes on AMR level \p amrlev.
      *
      * \param amrlev Level whose fluxes are built.
