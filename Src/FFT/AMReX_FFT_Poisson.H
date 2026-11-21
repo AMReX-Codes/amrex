@@ -106,6 +106,7 @@ private:
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
     std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cos;
 };
 
 #if (AMREX_SPACEDIM == 3)
@@ -298,6 +299,7 @@ private:
     MF m_spmf_r;
     using cMF = FabArray<BaseFab<GpuComplex<T>>>;
     cMF m_spmf_c;
+    Array<Gpu::DeviceVector<T>,2> m_cos;
 };
 
 template <typename MF>
@@ -354,15 +356,45 @@ void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
         }
     }
 
+    // Tables of cos per direction, built once on the device of the kernel.
+    if (m_cos[0].empty()) {
+        auto const n = m_geom.Domain().length();
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            m_cos[idim].resize(n[idim]);
+        }
+#ifdef AMREX_USE_GPU
+        // One launch for all directions.
+        GpuArray<T*,AMREX_SPACEDIM> p{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
+                                                   m_cos[2].data())};
+        ParallelFor(n.max(), [=] AMREX_GPU_DEVICE (int i)
+        {
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                if (i < n[idim]) {
+                    p[idim][i] = std::cos(fac[idim]*(T(i)+offset[idim]));
+                }
+            }
+        });
+#else
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            auto* p = m_cos[idim].data();
+            T const fc = fac[idim];
+            T const off = offset[idim];
+            ParallelFor(n[idim], [=] (int i)
+            {
+                p[i] = std::cos(fc*(T(i)+off));
+            });
+        }
+#endif
+    }
+    GpuArray<T const*,AMREX_SPACEDIM> cosk{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
+                                                        m_cos[2].data())};
+
     auto f = [=] AMREX_GPU_DEVICE (int i, int j, int k, auto& spectral_data)
     {
         amrex::ignore_unused(j,k);
-        AMREX_D_TERM(T a = fac[0]*(T(i)+offset[0]);,
-                     T b = fac[1]*(T(j)+offset[1]);,
-                     T c = fac[2]*(T(k)+offset[2]));
-        T k2 = AMREX_D_TERM(dxfac[0]*(std::cos(a)-T(1)),
-                           +dxfac[1]*(std::cos(b)-T(1)),
-                           +dxfac[2]*(std::cos(c)-T(1)));
+        T k2 = AMREX_D_TERM(dxfac[0]*(cosk[0][i]-T(1)),
+                           +dxfac[1]*(cosk[1][j]-T(1)),
+                           +dxfac[2]*(cosk[2][k]-T(1)));
         // Select the denominator instead of guarding the division. An
         // optimizing compiler may speculate a guarded division, and 0/0
         // for the zero mode then trips amrex.fpe_trap_invalid.
@@ -692,6 +724,35 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
         (std::is_same_v<TRIA,fft_poisson_detail::Tri_Zero<T>> &&
          std::is_same_v<TRIC,fft_poisson_detail::Tri_Zero<T>>) {
         amrex::ignore_unused(tria,tric);
+        // Tables of cos in x and y, built once on the device of the kernel.
+        if (m_cos[0].empty()) {
+            int const nx = m_geom.Domain().length(0);
+            int const ny = m_geom.Domain().length(1);
+            m_cos[0].resize(nx);
+            m_cos[1].resize(ny);
+#ifdef AMREX_USE_GPU
+            // One launch for both directions.
+            T* px = m_cos[0].data();
+            T* py = m_cos[1].data();
+            ParallelFor(std::max(nx,ny), [=] AMREX_GPU_DEVICE (int i)
+            {
+                if (i < nx) { px[i] = std::cos(facx*(T(i)+offset[0])); }
+                if (i < ny) { py[i] = std::cos(facy*(T(i)+offset[1])); }
+            });
+#else
+            for (int idim = 0; idim < 2; ++idim) {
+                auto* p = m_cos[idim].data();
+                T const fc = (idim == 0) ? facx : facy;
+                T const off = offset[idim];
+                ParallelFor((idim == 0) ? nx : ny, [=] (int i)
+                {
+                    p[i] = std::cos(fc*(T(i)+off));
+                });
+            }
+#endif
+        }
+        T const* cosx = m_cos[0].data();
+        T const* cosy = m_cos[1].data();
 #if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
 #pragma omp parallel
 #endif
@@ -701,10 +762,8 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
             auto const& box = mfi.tilebox();
             amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                T a = facx*(T(i)+offset[0]);
-                T b = facy*(T(j)+offset[1]);
-                T k2 = dxfac * (std::cos(a)-T(1))
-                    +  dyfac * (std::cos(b)-T(1));
+                T k2 = dxfac * (cosx[i]-T(1))
+                    +  dyfac * (cosy[j]-T(1));
                 // Select the denominator instead of guarding the division
                 // (see Poisson::solve): avoids a speculated 0/0.
                 T const k2d = (k2 != T(0)) ? k2 : T(1);
