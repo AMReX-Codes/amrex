@@ -5,6 +5,101 @@
 namespace amrex {
 
 template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_bc_doit (int i, int j, int k, Array4<T> const& a, Box const& domain,
+                      Box const& gdomain, GpuArray<bool,AMREX_SPACEDIM> const& bflo,
+                      GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
+{
+    const int offset = domain.cellCentered() ? 0 : 1;
+
+    const auto dlo = amrex::lbound(domain);
+    const auto dhi = amrex::ubound(domain);
+
+    if (! gdomain.contains(IntVect(i,j))) {
+        // xlo & ylo
+        if (i == dlo.x-1 && j == dlo.y-1 && (bflo[0] || bflo[1]))
+        {
+            if (bflo[0] && bflo[1])
+            {
+                a(i,j,k) = a(i+1+offset, j+1+offset, k);
+            }
+            else if (bflo[0])
+            {
+                a(i,j,k) = a(i+1+offset, j, k);
+            }
+            else if (bflo[1])
+            {
+                a(i,j,k) = a(i, j+1+offset, k);
+            }
+        }
+        // xhi & ylo
+        else if (i == dhi.x+1 && j == dlo.y-1 && (bfhi[0] || bflo[1]))
+        {
+            if (bfhi[0] && bflo[1])
+            {
+                a(i,j,k) = a(i-1-offset, j+1+offset, k);
+            }
+            else if (bfhi[0])
+            {
+                a(i,j,k) = a(i-1-offset, j, k);
+            }
+            else if (bflo[1])
+            {
+                a(i,j,k) = a(i, j+1+offset, k);
+            }
+        }
+        // xlo & yhi
+        else if (i == dlo.x-1 && j == dhi.y+1 && (bflo[0] || bfhi[1]))
+        {
+            if (bflo[0] && bfhi[1])
+            {
+                a(i,j,k) = a(i+1+offset, j-1-offset, k);
+            }
+            else if (bflo[0])
+            {
+                a(i,j,k) = a(i+1+offset, j, k);
+            }
+            else if (bfhi[1])
+            {
+                a(i,j,k) = a(i, j-1-offset, k);
+            }
+        }
+        // xhi & yhi
+        else if (i == dhi.x+1 && j == dhi.y+1 && (bfhi[0] || bfhi[1]))
+        {
+            if (bfhi[0] && bfhi[1])
+            {
+                a(i,j,k) = a(i-1-offset, j-1-offset, k);
+            }
+            else if (bfhi[0])
+            {
+                a(i,j,k) = a(i-1-offset, j, k);
+            }
+            else if (bfhi[1])
+            {
+                a(i,j,k) = a(i, j-1-offset, k);
+            }
+        }
+        else if (i == dlo.x-1 && bflo[0])
+        {
+            a(i,j,k) = a(i+1+offset, j, k);
+        }
+        else if (i == dhi.x+1 && bfhi[0])
+        {
+            a(i,j,k) = a(i-1-offset, j, k);
+        }
+        else if (j == dlo.y-1 && bflo[1])
+        {
+            a(i,j,k) = a(i, j+1+offset, k);
+        }
+        else if (j == dhi.y+1 && bfhi[1])
+        {
+            a(i,j,k) = a(i, j-1-offset, k);
+        }
+    }
+}
+
+template <typename T>
 void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
                       GpuArray<bool,AMREX_SPACEDIM> const& bflo,
                       GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
@@ -17,97 +112,23 @@ void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
 
     if (gdomain.strictly_contains(vbx)) { return; }
 
-    const int offset = domain.cellCentered() ? 0 : 1;
-
-    const auto dlo = amrex::lbound(domain);
-    const auto dhi = amrex::ubound(domain);
-
     Box const& sbox = amrex::grow(vbx,1);
-    AMREX_HOST_DEVICE_FOR_3D(sbox, i, j, k,
-    {
-        if (! gdomain.contains(IntVect(i,j))) {
-            // xlo & ylo
-            if (i == dlo.x-1 && j == dlo.y-1 && (bflo[0] || bflo[1]))
-            {
-                if (bflo[0] && bflo[1])
-                {
-                    a(i,j,k) = a(i+1+offset, j+1+offset, k);
-                }
-                else if (bflo[0])
-                {
-                    a(i,j,k) = a(i+1+offset, j, k);
-                }
-                else if (bflo[1])
-                {
-                    a(i,j,k) = a(i, j+1+offset, k);
-                }
-            }
-            // xhi & ylo
-            else if (i == dhi.x+1 && j == dlo.y-1 && (bfhi[0] || bflo[1]))
-            {
-                if (bfhi[0] && bflo[1])
-                {
-                    a(i,j,k) = a(i-1-offset, j+1+offset, k);
-                }
-                else if (bfhi[0])
-                {
-                    a(i,j,k) = a(i-1-offset, j, k);
-                }
-                else if (bflo[1])
-                {
-                    a(i,j,k) = a(i, j+1+offset, k);
-                }
-            }
-            // xlo & yhi
-            else if (i == dlo.x-1 && j == dhi.y+1 && (bflo[0] || bfhi[1]))
-            {
-                if (bflo[0] && bfhi[1])
-                {
-                    a(i,j,k) = a(i+1+offset, j-1-offset, k);
-                }
-                else if (bflo[0])
-                {
-                    a(i,j,k) = a(i+1+offset, j, k);
-                }
-                else if (bfhi[1])
-                {
-                    a(i,j,k) = a(i, j-1-offset, k);
-                }
-            }
-            // xhi & yhi
-            else if (i == dhi.x+1 && j == dhi.y+1 && (bfhi[0] || bfhi[1]))
-            {
-                if (bfhi[0] && bfhi[1])
-                {
-                    a(i,j,k) = a(i-1-offset, j-1-offset, k);
-                }
-                else if (bfhi[0])
-                {
-                    a(i,j,k) = a(i-1-offset, j, k);
-                }
-                else if (bfhi[1])
-                {
-                    a(i,j,k) = a(i, j-1-offset, k);
-                }
-            }
-            else if (i == dlo.x-1 && bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (i == dhi.x+1 && bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (j == dlo.y-1 && bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (j == dhi.y+1 && bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-        }
-    });
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        ParallelFor(sbox, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            mlndlap_bc_doit(i, j, k, a, domain, gdomain, bflo, bfhi);
+        });
+        return;
+    }
+#endif
+    // On CPU, visit only the slabs outside gdomain.
+    for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
+        LoopOnCpu(b, [&] (int i, int j, int k) noexcept
+        {
+            mlndlap_bc_doit(i, j, k, a, domain, gdomain, bflo, bfhi);
+        });
+    }
 }
 
 template <typename T>

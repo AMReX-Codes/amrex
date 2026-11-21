@@ -5,6 +5,29 @@
 namespace amrex {
 
 template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_bc_doit (int i, int j, int k, Array4<T> const& a, Box const& domain,
+                      Box const& gdomain, GpuArray<bool,AMREX_SPACEDIM> const& bflo,
+                      GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
+{
+    const int offset = domain.cellCentered() ? 0 : 1;
+
+    const auto dlo = domain.smallEnd(0);
+    const auto dhi = domain.bigEnd(0);
+
+    if (! gdomain.contains(IntVect(i))) {
+        if (i == dlo-1 && bflo[0])
+        {
+            a(i,0,0) = a(i+1+offset, j, k);
+        }
+        else if (i == dhi+1 && bfhi[0])
+        {
+            a(i,0,0) = a(i-1-offset, j, k);
+        }
+    }
+}
+
+template <typename T>
 void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
                       GpuArray<bool,AMREX_SPACEDIM> const& bflo,
                       GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
@@ -16,25 +39,23 @@ void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
 
     if (gdomain.strictly_contains(vbx)) { return; }
 
-    const int offset = domain.cellCentered() ? 0 : 1;
-
-    const auto dlo = domain.smallEnd(0);
-    const auto dhi = domain.bigEnd(0);
-
     Box const& sbox = amrex::grow(vbx,1);
-    AMREX_HOST_DEVICE_FOR_3D(sbox, i, j, k,
-    {
-        if (! gdomain.contains(IntVect(i))) {
-            if (i == dlo-1 && bflo[0])
-            {
-                a(i,0,0) = a(i+1+offset, j, k);
-            }
-            else if (i == dhi+1 && bfhi[0])
-            {
-                a(i,0,0) = a(i-1-offset, j, k);
-            }
-        }
-    });
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        ParallelFor(sbox, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            mlndlap_bc_doit(i, j, k, a, domain, gdomain, bflo, bfhi);
+        });
+        return;
+    }
+#endif
+    // On CPU, visit only the slabs outside gdomain.
+    for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
+        LoopOnCpu(b, [&] (int i, int j, int k) noexcept
+        {
+            mlndlap_bc_doit(i, j, k, a, domain, gdomain, bflo, bfhi);
+        });
+    }
 }
 
 template <typename T>

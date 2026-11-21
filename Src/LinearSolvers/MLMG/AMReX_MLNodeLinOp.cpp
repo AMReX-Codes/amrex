@@ -578,6 +578,33 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
     {
         const auto lobc = this->LoBC();
         const auto hibc = this->HiBC();
+#ifdef AMREX_USE_GPU
+        if (Gpu::inLaunchRegion()) {
+            // One launch over the slabs outside gdomain of all boxes.
+            GpuArray<bool,AMREX_SPACEDIM> bflo, bfhi;
+            Box gdomain = nd_domain;
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                bflo[idim] = lobc[idim] == LinOpBCType::Neumann || lobc[idim] == LinOpBCType::inflow;
+                bfhi[idim] = hibc[idim] == LinOpBCType::Neumann || hibc[idim] == LinOpBCType::inflow;
+                if (! bflo[idim]) { gdomain.growLo(idim,1); }
+                if (! bfhi[idim]) { gdomain.growHi(idim,1); }
+            }
+            Vector<Array4BoxTag<RT>> tags;
+            for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
+                for (Box const& b : amrex::boxDiff(amrex::grow(mfi.validbox(),1), gdomain)) {
+                    tags.push_back({phi.array(mfi), b});
+                }
+            }
+            if (!tags.empty()) {
+                ParallelFor(tags, [=] AMREX_GPU_DEVICE (int i, int j, int k,
+                                                        Array4BoxTag<RT> const& tag) noexcept
+                {
+                    mlndlap_bc_doit(i, j, k, tag.dfab, nd_domain, gdomain, bflo, bfhi);
+                });
+            }
+            return;
+        }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
