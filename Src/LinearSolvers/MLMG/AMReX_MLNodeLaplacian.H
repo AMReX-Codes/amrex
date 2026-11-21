@@ -386,7 +386,7 @@ public :
 #endif
 
     [[nodiscard]] bool supportsAlgMG () const override { return true; }
-    void fillAlgMatrix (int mglev, MFIter const& mfi,
+    Long fillAlgMatrix (int mglev, MFIter const& mfi,
                         Array4<Long const> const& gid,
                         Array4<int const> const& lid,
                         Long* ncols, Long* cols, Real* mat) const override;
@@ -397,19 +397,19 @@ public :
     // Public for nvcc. AlgGid is the global row id type: Long for AlgMG,
     // HypreNodeLap::AtomicInt for hypre.
     template <typename AlgInt, typename AlgGid>
-    void fillMatrix_doit (int mglev, MFIter const& mfi,
+    Long fillMatrix_doit (int mglev, MFIter const& mfi,
                           Array4<AlgGid const> const& gid,
                           Array4<int const> const& lid,
                           AlgInt* ncols, AlgInt* cols, Real* mat) const;
 #ifdef AMREX_USE_GPU
     template <typename AlgInt, typename AlgGid>
-    void fillMatrix_gpu (int mglev, MFIter const& mfi,
+    Long fillMatrix_gpu (int mglev, MFIter const& mfi,
                          Array4<AlgGid const> const& gid,
                          Array4<int const> const& lid,
                          AlgInt* ncols, AlgInt* cols, Real* mat) const;
 #endif
     template <typename AlgInt, typename AlgGid>
-    void fillMatrix_cpu (int mglev, MFIter const& mfi,
+    Long fillMatrix_cpu (int mglev, MFIter const& mfi,
                          Array4<AlgGid const> const& gid,
                          Array4<int const> const& lid,
                          AlgInt* ncols, AlgInt* cols, Real* mat) const;

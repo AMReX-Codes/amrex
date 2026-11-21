@@ -27,23 +27,24 @@ MLNodeLaplacianT<MF>::fillIJMatrix (MFIter const& mfi,
 #endif
 
 template <typename MF>
-void
+Long
 MLNodeLaplacianT<MF>::fillAlgMatrix (int mglev, MFIter const& mfi,
                                      Array4<Long const> const& gid,
                                      Array4<int const> const& lid,
                                      Long* ncols, Long* cols, Real* mat) const
 {
     if constexpr (std::is_same_v<MF,MultiFab>) {
-        fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
+        return fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
     } else {
         amrex::ignore_unused(mglev, mfi, gid, lid, ncols, cols, mat);
         amrex::Abort("MLNodeLaplacian::fillAlgMatrix: double precision only");
+        return 0;
     }
 }
 
 template <typename MF>
 template <typename AlgInt, typename AlgGid>
-void
+Long
 MLNodeLaplacianT<MF>::fillMatrix_doit (int mglev, MFIter const& mfi,
                                        Array4<AlgGid const> const& gid,
                                        Array4<int const> const& lid,
@@ -51,11 +52,11 @@ MLNodeLaplacianT<MF>::fillMatrix_doit (int mglev, MFIter const& mfi,
 {
 #ifdef AMREX_USE_GPU
     if (Gpu::inLaunchRegion()) {
-        fillMatrix_gpu(mglev,mfi,gid,lid,ncols,cols,mat);
+        return fillMatrix_gpu(mglev,mfi,gid,lid,ncols,cols,mat);
     } else
 #endif
     {
-        fillMatrix_cpu(mglev,mfi,gid,lid,ncols,cols,mat);
+        return fillMatrix_cpu(mglev,mfi,gid,lid,ncols,cols,mat);
     }
 }
 
@@ -63,7 +64,7 @@ MLNodeLaplacianT<MF>::fillMatrix_doit (int mglev, MFIter const& mfi,
 
 template <typename MF>
 template <typename AlgInt, typename AlgGid>
-void
+Long
 MLNodeLaplacianT<MF>::fillMatrix_gpu (int mglev, MFIter const& mfi,
                                       Array4<AlgGid const> const& gid,
                                       Array4<int const> const& lid,
@@ -195,14 +196,14 @@ MLNodeLaplacianT<MF>::fillMatrix_gpu (int mglev, MFIter const& mfi,
              amrex::Scan::Type::exclusive);
     }
 
-    amrex::ignore_unused(nelems);
+    return nelems;
 }
 
 #endif
 
 template <typename MF>
 template <typename AlgInt, typename AlgGid>
-void
+Long
 MLNodeLaplacianT<MF>::fillMatrix_cpu (int mglev, MFIter const& mfi,
                                       Array4<AlgGid const> const& gid,
                                       Array4<int const> const& lid,
@@ -258,6 +259,13 @@ MLNodeLaplacianT<MF>::fillMatrix_cpu (int mglev, MFIter const& mfi,
 #endif
             );
     }
+
+    Long nelems = 0;
+    amrex::LoopOnCpu(ndbx, [&] (int i, int j, int k) noexcept
+    {
+        if (lid(i,j,k) >= 0) { nelems += ncols[lid(i,j,k)]; }
+    });
+    return nelems;
 }
 
 template <typename MF>
@@ -303,14 +311,14 @@ MLNodeLaplacianT<MF>::fillRHS (int mglev, MFIter const& mfi, Array4<int const> c
     });
 }
 
-template void MLNodeLaplacianT<MultiFab>::fillAlgMatrix (int, MFIter const&,
+template Long MLNodeLaplacianT<MultiFab>::fillAlgMatrix (int, MFIter const&,
                                                          Array4<Long const> const&,
                                                          Array4<int const> const&,
                                                          Long*, Long*, Real*) const;
 template void MLNodeLaplacianT<MultiFab>::fillRHS (int, MFIter const&, Array4<int const> const&,
                                                    Real*, Array4<Real const> const&) const;
 #ifdef AMREX_MLMG_HAS_FLOAT
-template void MLNodeLaplacianT<fMultiFab>::fillAlgMatrix (int, MFIter const&,
+template Long MLNodeLaplacianT<fMultiFab>::fillAlgMatrix (int, MFIter const&,
                                                           Array4<Long const> const&,
                                                           Array4<int const> const&,
                                                           Long*, Long*, Real*) const;
