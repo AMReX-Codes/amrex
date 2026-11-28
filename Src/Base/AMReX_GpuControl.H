@@ -217,6 +217,8 @@ namespace Gpu {
 
         StreamOrderedRegion (StreamOrderedRegion const&) = delete;
         StreamOrderedRegion& operator= (StreamOrderedRegion const&) = delete;
+        StreamOrderedRegion (StreamOrderedRegion&&) = delete;
+        StreamOrderedRegion& operator= (StreamOrderedRegion&&) = delete;
 
     private:
         bool m_prev_nosync;
@@ -257,6 +259,8 @@ namespace Gpu {
         ~StreamOrderedRegion () = default;
         StreamOrderedRegion (StreamOrderedRegion const&) = delete;
         StreamOrderedRegion& operator= (StreamOrderedRegion const&) = delete;
+        StreamOrderedRegion (StreamOrderedRegion&&) = delete;
+        StreamOrderedRegion& operator= (StreamOrderedRegion&&) = delete;
     };
 
 #endif
