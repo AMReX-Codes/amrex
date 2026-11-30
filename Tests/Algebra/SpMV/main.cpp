@@ -293,5 +293,72 @@ int main(int argc, char *argv[]) {
       AMREX_ALWAYS_ASSERT(error < eps);
   }
 
+  // updateValues: new values for a matrix that has been split
+  {
+      amrex::Print() << "updateValues Test:\n";
+
+      Long const n = 200;
+      AlgVector<Real> xvec(n);
+      AlgVector<Real> yvec(xvec.partition());
+      AlgVector<Real> yref(xvec.partition());
+      auto nrows = xvec.numLocalRows();
+      auto ib = xvec.globalBegin();
+
+      // Three entries per row, at sorted columns: the matrix's entry order.
+      auto columns = [=] AMREX_GPU_DEVICE (Long row, Long* col) {
+          Long const c0 = amrex::max(Long(0), amrex::min(row-1, n-3));
+          col[0] = c0; col[1] = c0+1; col[2] = c0+2;
+      };
+      // Two sets of values; with more than one process, the entries next
+      // to a partition boundary go to the remote block.
+      auto value = [=] AMREX_GPU_DEVICE (Long row, Long col, int set) -> Real {
+          Real const off = Real(-1.0) - Real(0.01) * Real(row + col);
+          Real const v = (row == col) ? Real(4.0) + Real(0.001) * Real(row) : off;
+          return (set == 0) ? v : Real(3.0) * v + Real(0.5) * Real(col % 7);
+      };
+      auto make = [&] (SpMatrix<Real>& m, int set) {
+          m.setVal([=] AMREX_GPU_DEVICE (Long row, Long* col, Real* val) {
+              columns(row, col);
+              for (int k = 0; k < 3; ++k) { val[k] = value(row, col[k], set); }
+          }, CsrSorted{true});
+      };
+
+      auto* px = xvec.data();
+      ParallelFor(nrows, [=] AMREX_GPU_DEVICE (Long lrow) {
+          px[lrow] = Real(1.0) + Real(0.1) * Real((lrow + ib) % 13);
+      });
+
+      SpMatrix<Real> mat(xvec.partition(), 3);
+      make(mat, 0);
+      amrex::SpMV(yvec, mat, xvec); // splits the matrix
+
+      Gpu::DeviceVector<Real> newvals(nrows*3);
+      auto* pv = newvals.data();
+      ParallelFor(nrows, [=] AMREX_GPU_DEVICE (Long lrow) {
+          Long col[3];
+          columns(lrow + ib, col);
+          for (int k = 0; k < 3; ++k) { pv[3*lrow+k] = value(lrow + ib, col[k], 1); }
+      });
+      mat.updateValues(newvals.data());
+      amrex::SpMV(yvec, mat, xvec);
+
+      SpMatrix<Real> ref(xvec.partition(), 3);
+      make(ref, 1);
+      amrex::SpMV(yref, ref, xvec);
+
+      amrex::Axpy(yvec, Real(-1.0), yref);
+      Real const error = yvec.norminf() / yref.norminf();
+
+      // The diagonal is recomputed from the new values.
+      auto const* pd = mat.diagonalVector().data();
+      int const nbad = Reduce::Sum<int>(nrows, [=] AMREX_GPU_DEVICE (Long lrow) -> int {
+          Real const expect = value(lrow + ib, lrow + ib, 1);
+          return (pd[lrow] == expect) ? 0 : 1; });
+
+      amrex::Print() << " Relative max norm error after updateValues: " << error << "\n\n";
+      auto eps = (sizeof(Real) == 4) ? Real(1.e-6) : Real(1.e-14);
+      AMREX_ALWAYS_ASSERT(error < eps && nbad == 0);
+  }
+
   amrex::Finalize();
 }
