@@ -25,6 +25,11 @@ linear operators include
 - :cpp:`MLNodeLaplacian` for nodal variable coefficient Poisson's
   equation :math:`\nabla \cdot (\sigma \nabla \phi) = f`.
 
+- :cpp:`MLEBNodeFDLaplacian` for the same equation with a nodal
+  finite-difference stencil and Dirichlet embedded boundaries, optionally with
+  a Helmholtz term, :math:`\nabla \cdot (\sigma \nabla \phi) - a \phi = f`
+  (section :ref:`sec:linearsolver:nodehelmholtz`).
+
 - :cpp:`MLTerrainPoisson` for cell-centered Poisson's equation on a
   terrain-following mesh (section :ref:`sec:linearsolver:terrain`).
 
@@ -437,7 +442,9 @@ Available choices of the bottom solver are
   BiCGStab that runs entirely on the GPU when the bottom level has a single
   Box.  This is currently available for CUDA and HIP only; other builds fall
   back to the standard BiCGStab solver.  It has no Helmholtz term, so an
-  operator with :cpp:`setACoeffs` uses the standard BiCGStab solver instead.
+  operator with :cpp:`setACoeffs` (section
+  :ref:`sec:linearsolver:nodehelmholtz`) uses the standard BiCGStab solver
+  instead.
 
 The :cpp:`LPInfo` class can be used to control the agglomeration and
 consolidation strategy for multigrid coarsening.
@@ -752,25 +759,56 @@ for: a direction with smaller :cpp:`sigma` counts as having longer cells.
 The coarse multigrid levels are built at the first solve, so their number is
 known only after it.
 
-:cpp:`MLEBNodeFDLaplacian` can solve with an optional Helmholtz term,
-:math:`\nabla \cdot (\sigma \nabla \phi) - a \phi = f`, e.g., for the Newton
-iteration of a nonlinear Poisson equation with a Boltzmann-like charge
-density:
+.. _sec:linearsolver:nodehelmholtz:
+
+Nodal Helmholtz Term
+====================
+
+:cpp:`MLEBNodeFDLaplacian` has an optional Helmholtz term with a nodal
+coefficient :math:`a \ge 0`.  It works with or without embedded boundaries,
+also in RZ coordinates:
+
+.. math:: \nabla \cdot (\sigma \nabla \phi) - a \phi = f.
+
+The coefficient is set with
+
+.. highlight:: c++
 
 ::
 
     linop.setACoeffs(0, a);  // nodal MultiFab with one component
 
-The coefficient :cpp:`a` must be finite and non-negative at the nodes that are
-neither covered by the EB nor Dirichlet nodes, which is checked at the next
-solve; its values at covered and Dirichlet nodes are not used.  It can be set
-again between solves, and the MLMG object that solves with the operator picks
-up the new values; with the AlgMG or hypre bottom solver, or algebraic or
-hybrid multigrid, use one MLMG object per operator.  Once set, the term stays
-part of the operator, also after a new ``define`` on the same grids with
+The equation keeps the sign convention of the Laplacian,
+:math:`\nabla \cdot (\sigma \nabla \phi) = f`, so adding the term does not
+change the sign of the right-hand side.  In the canonical form
+:eq:`eqn::abeclap`, it has :math:`A = B = -1`, :math:`\alpha = a` and
+:math:`\beta = \sigma`.  Compared with the canonical form with positive
+scalars :math:`A` and :math:`B`, e.g., :math:`A = B = 1` in
+:cpp:`MLABecLaplacian` or :cpp:`MLNodeABecLaplacian`, :math:`f` has the
+opposite sign; for :math:`A = B = 1`, :math:`a` has the same meaning as
+:math:`\alpha`.  With :math:`a \ge 0`, the equation is
+also known as the screened Poisson or modified Helmholtz equation.  The
+opposite sign of the term, as in the Helmholtz equation
+:math:`\nabla^2 \phi + k^2 \phi = f`, is not supported.
+
+A typical use is the Newton iteration for a nonlinear Poisson equation
+:math:`\nabla \cdot (\sigma \nabla \phi) = g(\phi)`, e.g., for a plasma with
+a Boltzmann-like electron density.  Each Newton step solves for the new
+:math:`\phi` with :math:`a = g'(\phi_\mathrm{old})` and
+:math:`f = g(\phi_\mathrm{old}) - a \phi_\mathrm{old}`, keeping the boundary
+conditions of the nonlinear problem.  For a Boltzmann electron density,
+:math:`g` grows with :math:`\phi`, so that :math:`a > 0`.
+
+The coefficient :math:`a` must be finite and non-negative at the nodes that
+are neither covered by the EB nor Dirichlet nodes, which is checked at the
+next solve; its values at covered and Dirichlet nodes are not used.  It can be
+set again between solves, and the MLMG object that solves with the operator
+picks up the new values; with the AlgMG or hypre bottom solver, or algebraic
+or hybrid multigrid, use one MLMG object per operator.  Once set, the term
+stays part of the operator, also after a new ``define`` on the same grids with
 another EB or other boundary conditions (after a ``define`` on other grids,
-set :cpp:`a` again), and the custom bottom solver is replaced by the standard BiCGStab solver.  The
-AlgMG and hypre bottom solvers include the term.
+set :math:`a` again), and the custom bottom solver is replaced by the standard
+BiCGStab solver.  The AlgMG and hypre bottom solvers include the term.
 
 External Solvers
 ================

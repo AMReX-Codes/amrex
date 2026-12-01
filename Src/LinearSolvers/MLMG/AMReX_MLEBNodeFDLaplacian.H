@@ -16,8 +16,10 @@ namespace amrex {
 /**
  * \file AMReX_MLEBNodeFDLaplacian.H
  *
- * Nodal Laplacian with optional embedded boundaries, radial metrics,
- * and tensor-diagonal conductivity inputs; derived from `MLNodeLinOp`.
+ * Nodal finite-difference Laplacian ``div(sigma grad phi) - a phi`` (the
+ * Helmholtz term ``a phi`` is optional) with optional embedded boundaries,
+ * radial metrics, and tensor-diagonal conductivity inputs; derived from
+ * `MLNodeLinOp`.
  */
 
 // Although the class has EB in the name, it works for non-EB build too.
@@ -32,9 +34,15 @@ namespace amrex {
 // New feature: sigma can also be a single-component cell-centered multifab.
 //
 // Optionally, a Helmholtz term - a phi is added to the left-hand side, where a
-// is a non-negative nodal multifab (setACoeffs).  This is, e.g., the Jacobian of
-// a Newton iteration for a nonlinear Poisson equation with a Boltzmann-like
-// charge density.
+// is a non-negative nodal multifab (setACoeffs):
+//
+// del dot (sigma grad phi) - a phi = rhs
+//
+// This keeps the sign of the Laplacian: it is the negative of the ABec form
+// (A a - B del dot b grad) phi = rhs with the scalars A = B = 1, so a has the
+// same meaning there and rhs has the opposite sign.  This is, e.g., the
+// Jacobian of a Newton iteration for a nonlinear Poisson equation with a
+// Boltzmann-like charge density.
 //
 // The EB information needed on the coarse MG levels (covered nodes and open
 // EB positions on edges) is built here from the level-0 factory, so multigrid
@@ -44,9 +52,11 @@ namespace amrex {
 /**
  * \brief Nodal finite-difference Laplacian with optional embedded boundaries.
  *
- * Handles both Cartesian and RZ geometries, supports tensor-diagonal conductivity
- * (`sigma`) provided either as scalars or MultiFabs, and enforces Dirichlet EB
- * values when factories expose geometry information.
+ * Solves ``div(sigma grad phi) = rhs``, or, with the optional Helmholtz term
+ * of setACoeffs, ``div(sigma grad phi) - a phi = rhs``.  Handles both
+ * Cartesian and RZ geometries, supports tensor-diagonal conductivity
+ * (`sigma`) provided either as scalars or MultiFabs, and enforces Dirichlet
+ * EB values when factories expose geometry information.
  *
  * \ingroup amrex_eb
  */
@@ -101,8 +111,17 @@ public:
     /**
      * \brief Set the nodal coefficient `a` of an optional Helmholtz term.
      *
-     * The operator becomes del dot (sigma grad phi) - a phi (minus alpha/r^2 phi
-     * in RZ).  \p a_acoef is a single-component nodal MultiFab that covers the
+     * The equation becomes del dot (sigma grad phi) - a phi = rhs (in RZ, with
+     * the alpha/r^2 term of setAlpha also subtracted).  The right-hand side
+     * keeps the sign it has without the term.  This is the negative of the
+     * ABec form (A a - B del dot b grad) phi = rhs, e.g., of
+     * MLNodeABecLaplacian, with the scalars A = B = 1: `a` has the same meaning
+     * there, and rhs has the opposite sign.  For example, a Newton step for the
+     * nonlinear equation del dot (sigma grad phi) = g(phi) solves for the new
+     * phi with a = g'(phi_old) and rhs = g(phi_old) - a phi_old, with the
+     * boundary conditions of the nonlinear equation.
+     *
+     * \p a_acoef is a single-component nodal MultiFab that covers the
      * grids of AMR level \p amrlev.  Its values must be finite and non-negative
      * at the nodes that are neither covered by the EB nor Dirichlet nodes; this
      * is checked at the next solve.  The values at covered and Dirichlet nodes
@@ -116,9 +135,10 @@ public:
      * old values, so use one MLMG per operator.
      * Once set, the Helmholtz term stays part of this operator, also after a new
      * define() on the same grids with another EB or other boundary conditions;
-     * after a define() on other grids, call setACoeffs again.  Setting \p a_acoef to zero gives the plain operator,
-     * but the single-Box GPU bottom solver, which has no Helmholtz term, stays
-     * replaced by MLMG's BiCGStab.
+     * after a define() on other grids, call setACoeffs again.  Setting
+     * \p a_acoef to zero gives the plain operator, but the single-Box GPU
+     * bottom solver, which has no Helmholtz term, stays replaced by MLMG's
+     * BiCGStab.
      */
     void setACoeffs (int amrlev, MultiFab const& a_acoef);
 
