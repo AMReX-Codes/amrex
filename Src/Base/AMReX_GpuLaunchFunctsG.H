@@ -1086,11 +1086,13 @@ ParallelForRNG (T n, L const& f)
                         amrex::min(ec.numBlocks.x, Gpu::Device::maxBlocksPerLaunch()),
                         ec.numThreads, 0, Gpu::gpuStream(),
     [=] AMREX_GPU_DEVICE () noexcept {
-        Long tid = Long(AMREX_GPU_MAX_THREADS)*blockIdx.x+threadIdx.x;
-        RandomEngine engine{&(rand_state[tid])};
-        for (Long i = tid, stride = Long(AMREX_GPU_MAX_THREADS)*gridDim.x; i < Long(n); i += stride) {
+        auto const tid = std::uint64_t(AMREX_GPU_MAX_THREADS)*blockIdx.x+threadIdx.x;
+        randState_t rs = rand_state[tid]; // local copy can stay in registers
+        RandomEngine engine{&rs};
+        for (std::uint64_t i = tid, stride = std::uint64_t(AMREX_GPU_MAX_THREADS)*gridDim.x; i < std::uint64_t(n); i += stride) {
             f(T(i),engine);
         }
+        rand_state[tid] = rs;
     });
     Gpu::streamSynchronize(); // To avoid multiple streams using RNG
     AMREX_GPU_ERROR_CHECK();
@@ -1116,11 +1118,13 @@ ParallelForRNG (BoxND<dim> const& box, L const& f)
                         ec.numThreads, 0, Gpu::gpuStream(),
     [=] AMREX_GPU_DEVICE () noexcept {
         auto const tid = std::uint64_t(AMREX_GPU_MAX_THREADS)*blockIdx.x+threadIdx.x;
-        RandomEngine engine{&(rand_state[tid])};
+        randState_t rs = rand_state[tid]; // local copy can stay in registers
+        RandomEngine engine{&rs};
         for (UInt icell = UInt(tid), stride = UInt(AMREX_GPU_MAX_THREADS)*gridDim.x; icell < indexer.numPts(); icell += stride) {
             auto iv = indexer.intVect(icell);
             detail::call_f_intvect_engine(f, iv, engine);
         }
+        rand_state[tid] = rs;
     });
     Gpu::streamSynchronize(); // To avoid multiple streams using RNG
     AMREX_GPU_ERROR_CHECK();
@@ -1146,11 +1150,13 @@ ParallelForRNG (BoxND<dim> const& box, T ncomp, L const& f)
                         ec.numThreads, 0, Gpu::gpuStream(),
     [=] AMREX_GPU_DEVICE () noexcept {
         auto const tid = std::uint64_t(AMREX_GPU_MAX_THREADS)*blockIdx.x+threadIdx.x;
-        RandomEngine engine{&(rand_state[tid])};
+        randState_t rs = rand_state[tid]; // local copy can stay in registers
+        RandomEngine engine{&rs};
         for (UInt icell = UInt(tid), stride = UInt(AMREX_GPU_MAX_THREADS)*gridDim.x; icell < indexer.numPts(); icell += stride) {
             auto iv = indexer.intVect(icell);
             detail::call_f_intvect_ncomp_engine(f, iv, ncomp, engine);
         }
+        rand_state[tid] = rs;
     });
     Gpu::streamSynchronize(); // To avoid multiple streams using RNG
     AMREX_GPU_ERROR_CHECK();
