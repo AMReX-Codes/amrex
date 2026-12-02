@@ -62,19 +62,14 @@ public:
                  const Vector<FabFactory<FAB> const*>& a_factory = {},
                  int a_ncomp = 1);
 
-    //! Set the scalars A and B, with C = 0 (no drift). Not virtual: call it
-    //! on this class, not through a reference to MLABecLaplacian.
-    template <typename T1, typename T2>
-    requires (std::is_convertible_v<T1, typename MF::value_type> &&
-              std::is_convertible_v<T2, typename MF::value_type>)
-    void setScalars (T1 a, T2 b) noexcept;
-
-    //! Set the scalars A, B and C. C != 0 needs setDriftCoeffs.
-    template <typename T1, typename T2, typename T3>
+    //! Set the scalars A, B and C; C != 0 needs setDriftCoeffs, and
+    //! setScalars(a, b) sets C = 0 (no drift). Not virtual: call it on this
+    //! class, not through a reference to MLABecLaplacian.
+    template <typename T1, typename T2, typename T3 = RT>
     requires (std::is_convertible_v<T1, typename MF::value_type> &&
               std::is_convertible_v<T2, typename MF::value_type> &&
               std::is_convertible_v<T3, typename MF::value_type>)
-    void setScalars (T1 a, T2 b, T3 c) noexcept;
+    void setScalars (T1 a, T2 b, T3 c = T3(0)) noexcept;
 
     /**
      * \brief Set the face velocities c of the drift term on AMR level
@@ -150,16 +145,11 @@ private:
     //! Face velocities on every AMR and MG level, empty without setDriftCoeffs
     Vector<Vector<Array<MF,AMREX_SPACEDIM> > > m_c_coeffs;
     RT m_drift_omega = RT(1.0);
-    //! c changed since the last averaging down and boundaryDrift
+    //! c changed since its last averaging down
     bool m_drift_needs_update = true;
-    //! boundaryDrift of each AMR level, and the boundary conditions it saw
-    Vector<int> m_drift_ncross;
-    Vector<Array<LinOpBCType,AMREX_SPACEDIM> > m_drift_lobc, m_drift_hibc;
-    bool m_drift_cf_neumann = false;
 
-    //! Averaging down and singular flags of the drift; after the update of
-    //! MLABecLaplacian. The averaging down and boundaryDrift are redone only
-    //! when c or the boundary conditions changed.
+    //! Averaging down (when c changed) and singular flags of the drift; after
+    //! the update of MLABecLaplacian
     void updateDrift ();
 
     //! The restrictions of the drift term
@@ -201,18 +191,6 @@ MLABecLapDriftT<MF>::define (const Vector<Geometry>& a_geom,
     m_c_scalar = RT(0.0);
     m_c_coeffs.clear();
     m_drift_needs_update = true;
-    m_drift_ncross.clear();
-}
-
-template <typename MF>
-template <typename T1, typename T2>
-requires (std::is_convertible_v<T1, typename MF::value_type> &&
-          std::is_convertible_v<T2, typename MF::value_type>)
-void
-MLABecLapDriftT<MF>::setScalars (T1 a, T2 b) noexcept
-{
-    MLABecLaplacianT<MF>::setScalars(a, b);
-    m_c_scalar = RT(0.0);
 }
 
 template <typename MF>
@@ -252,9 +230,12 @@ MLABecLapDriftT<MF>::setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SP
     }
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         AMREX_ALWAYS_ASSERT(c[idim]->nComp() == 1 || c[idim]->nComp() == ncomp);
-        for (int icomp = 0; icomp < ncomp; ++icomp) {
-            int const scomp = (c[idim]->nComp() == 1) ? 0 : icomp;
-            m_c_coeffs[amrlev][0][idim].LocalCopy(*c[idim], scomp, icomp, 1, IntVect(0));
+        if (c[idim]->nComp() == ncomp) {
+            m_c_coeffs[amrlev][0][idim].LocalCopy(*c[idim], 0, 0, ncomp, IntVect(0));
+        } else {
+            for (int icomp = 0; icomp < ncomp; ++icomp) {
+                m_c_coeffs[amrlev][0][idim].LocalCopy(*c[idim], 0, icomp, 1, IntVect(0));
+            }
         }
 #if (AMREX_SPACEDIM != 3)
         this->applyMetricTerm(amrlev, 0, m_c_coeffs[amrlev][0][idim]);
@@ -287,10 +268,7 @@ MLABecLapDriftT<MF>::updateDrift ()
     if (m_c_scalar == RT(0.0)) { return; }
     checkDrift();
 
-    bool const cf_neumann = cfNeumann(0);
-    if (m_drift_needs_update || m_drift_lobc != this->m_lobc || m_drift_hibc != this->m_hibc
-        || m_drift_cf_neumann != cf_neumann)
-    {
+    if (m_drift_needs_update) {
         // Average down as MLABecLaplacian does b: the MG levels of each AMR
         // level, then from the coarsest MG level of an AMR level to the next
         // AMR level
@@ -309,24 +287,25 @@ MLABecLapDriftT<MF>::updateDrift ()
                                           this->m_geom[alev-1][0]);
             }
         }
-
-        // boundaryDrift also checks the Neumann faces
-        m_drift_ncross.resize(this->m_num_amr_levels);
-        for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
-            m_drift_ncross[alev] = boundaryDrift(alev);
-        }
-        m_drift_lobc = this->m_lobc;
-        m_drift_hibc = this->m_hibc;
-        m_drift_cf_neumann = cf_neumann;
         m_drift_needs_update = false;
     }
 
     // The drift fluxes cancel in the sum over the domain, so the constants
     // stay in the left null space (the one the right-hand side must be
     // orthogonal to), unless the drift crosses the boundary of the level.
+    // boundaryDrift also checks the Neumann faces.
+    bool domain_neumann = false;
+    for (int n = 0; n < this->getNComp(); ++n) {
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            domain_neumann = domain_neumann
+                || this->m_lobc[n][idim] == LinOpBCType::Neumann
+                || this->m_hibc[n][idim] == LinOpBCType::Neumann;
+        }
+    }
     for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
+        if (!this->m_is_singular[alev] && !domain_neumann && !cfNeumann(alev)) { continue; }
+        int const ncross = boundaryDrift(alev);
         if (this->m_is_singular[alev]) {
-            int const ncross = m_drift_ncross[alev];
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ncross == 0 || ncross == this->getNComp(),
                 "MLABecLapDrift: the drift of some components crosses the boundary and "
                 "of others not, so the operator is singular for some components only");
@@ -342,12 +321,15 @@ MLABecLapDriftT<MF>::checkDrift () const
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_c_coeffs.empty(),
         "MLABecLapDrift: setScalars(A, B, C) with C != 0 needs setDriftCoeffs");
     bool ok = !this->hasRobinBC() && !this->hasInhomogNeumannBC() && !this->hasHiddenDimension();
+    for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
+        ok = ok && (this->m_overset_mask[alev][0] == nullptr);
+    }
     for (int mglev = 1; mglev < this->m_num_mg_levels[0]; ++mglev) {
         ok = ok && (this->mg_coarsen_ratio_vec[mglev-1] == this->mg_coarsen_ratio);
     }
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ok,
-        "MLABecLapDrift with drift: no semi-coarsening, hidden dimension, "
-        "Robin or inhomogeneous Neumann boundary conditions");
+        "MLABecLapDrift with drift: no semi-coarsening, hidden dimension, overset "
+        "mask, Robin or inhomogeneous Neumann boundary conditions");
 }
 
 template <typename MF>
@@ -507,8 +489,8 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
     // through the Neumann ones, and the max |c| over all the faces
     Vector<RT> bmax(3*ncomp, RT(0.0));
     for (int n = 0; n < ncomp; ++n) {
-        ReduceOps<ReduceOpMax, ReduceOpMax, ReduceOpMax> reduce_op;
-        ReduceData<RT, RT, RT> reduce_data(reduce_op);
+        ReduceOps<ReduceOpMax, ReduceOpMax> reduce_op;
+        ReduceData<RT, RT> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
         for (MFIter mfi(this->m_a_coeffs[amrlev][0]); mfi.isValid(); ++mfi) {
             Box const& vbox = mfi.validbox();
@@ -529,24 +511,20 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
                     amrex::ignore_unused(k);
                     IntVect const iv(AMREX_D_DECL(i,j,k));
                     int const m = mask(iv+out);
-                    if (m == BndryData::covered) { return {RT(0.0), RT(0.0), RT(0.0)}; }
+                    if (m == BndryData::covered) { return {RT(0.0), RT(0.0)}; }
                     bool const neumann = (m == BndryData::outside_domain) ? domain_neumann
                                                                          : cf_neumann;
-                    return {std::abs(c(iv,n)), neumann ? sign*c(iv,n) : RT(0.0), RT(0.0)};
+                    return {std::abs(c(iv,n)), neumann ? sign*c(iv,n) : RT(0.0)};
                 });
-                if (ori.isLow()) {
-                    reduce_op.eval(amrex::surroundingNodes(vbox, idim), reduce_data,
-                    [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
-                    {
-                        return {RT(0.0), RT(0.0), std::abs(c(i,j,k,n))};
-                    });
-                }
             }
         }
         auto const& v = reduce_data.value(reduce_op);
         bmax[3*n  ] = amrex::get<0>(v);
         bmax[3*n+1] = amrex::get<1>(v);
-        bmax[3*n+2] = amrex::get<2>(v);
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            bmax[3*n+2] = std::max(bmax[3*n+2],
+                m_c_coeffs[amrlev][0][idim].norminf(n, 1, IntVect(0), true));
+        }
     }
     ParallelAllReduce::Max(bmax.data(), 3*ncomp, ParallelContext::CommunicatorSub());
 
