@@ -336,10 +336,12 @@ public:
     /**
      * \brief Set order of interpolation at coarse/fine boundary.
      *
-     * \param o Polynomial order (2, 3, or 4).
+     * \param o Polynomial order (2, 3, or 4); values outside 1 to 4 are
+     *          clamped. Coarse/fine boundaries with refinement ratio 4 or
+     *          more use at most order 3.
      */
     void setMaxOrder (int o) noexcept {
-        maxorder = o;
+        maxorder = std::clamp(o, 1, 4);
         if (m_sp_linop) { m_sp_linop->setMaxOrder(o); }
     }
     //! Get order of interpolation at coarse/fine boundary

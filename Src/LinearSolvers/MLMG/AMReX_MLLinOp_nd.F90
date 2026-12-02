@@ -123,6 +123,10 @@ contains
 
           idim = mod(cdir,amrex_spacedim) + 1 ! cdir starts with 0; idim starts with 1
           lenx = MIN(hi(idim)-lo(idim), maxorder-2)
+          ! at most 3 points if the boundary value is more than 1.5 cells away
+          if (maxorder > 3 .and. bcl*dxinv(idim) > 1.51_amrex_real) then
+             lenx = MIN(lenx, 1)
+          end if
 
           x(-1) = -bcl*dxinv(idim)
           do m=0,maxorder-2
