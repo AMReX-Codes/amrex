@@ -366,20 +366,19 @@ MLTerrainPoisson::updateCoefs ()
         bool const singular_column = m_is_singular[0] && bci.bclo[2] != 0
             && domain.length(0) == 1 && domain.length(1) == 1;
         bool const spike = m_spike[mglev].isDefined();
+
+        // The metrics first, on every face and edge: the column coefficients below read them
+        // on the faces of neighboring cells, which another tile may hold.
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
-        for (MFIter mfi(m_grids[0][mglev], m_dmap[0][mglev]); mfi.isValid(); ++mfi) {
-            Box const& vbx = mfi.validbox();
+        for (MFIter mfi(m_grids[0][mglev], m_dmap[0][mglev], TilingIfNotGPU()); mfi.isValid(); ++mfi) {
             auto const& zpa = zp->const_array(mfi);
-            auto const& axa = m_area[mglev][0].const_array(mfi);
-            auto const& aya = m_area[mglev][1].const_array(mfi);
-            auto const& aza = m_area[mglev][2].const_array(mfi);
             auto const& rxa = m_rx[mglev].array(mfi);
             auto const& rya = m_ry[mglev].array(mfi);
             auto const& zfa = m_zf[mglev].array(mfi);
-            ParallelFor(amrex::convert(vbx,IntVect(1,0,1)), amrex::convert(vbx,IntVect(0,1,1)),
-                        amrex::convert(vbx,IntVect(0,0,1)),
+            ParallelFor(mfi.tilebox(IntVect(1,0,1)), mfi.tilebox(IntVect(0,1,1)),
+                        mfi.tilebox(IntVect(0,0,1)),
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 rxa(i,j,k) = mlterrain::metric_rx(i, j, k, zpa, dxinv[0]);
@@ -392,50 +391,72 @@ MLTerrainPoisson::updateCoefs ()
             {
                 mlterrain::metric_zf(i, j, k, zfa, zpa, dxinv[0], dxinv[1]);
             });
-            if (!lu.isDefined()) { continue; }
-            auto const& lua = lu.array(mfi);
-            mlterrain::Metrics const met{.rx = rxa, .ry = rya, .zf = zfa};
-            int const klo = vbx.smallEnd(2);
-            int const khi = vbx.bigEnd(2);
-            // Spikes keep the coupling to the neighboring blocks.
-            int const clo = spike ? domain.smallEnd(2) : klo;
-            int const chi = spike ? domain.bigEnd(2) : khi;
-            bool const pin_top = singular_column && khi == domain.bigEnd(2);
-            ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
-            {
-                mlterrain::column_coefs(i, j, k, clo, chi, lua, met, axa, aya, aza,
-                                        dxinv[0], dxinv[1], dxinv[2], bci);
-            });
-            if (spike) {
-                auto const& spka = m_spike[mglev].array(mfi);
-                ParallelFor(amrex::makeSlab(vbx,2,klo), [=] AMREX_GPU_DEVICE (int i, int j, int)
+        }
+
+        // Then the coefficients and the factorization, a whole column at a time: tiles split
+        // the box in x and y only.
+        if (lu.isDefined()) {
+            MFItInfo col_info;
+            if (TilingIfNotGPU()) {
+                IntVect col_tile = FabArrayBase::mfiter_tile_size;
+                col_tile[2] = 1024000;
+                col_info.EnableTiling(col_tile);
+            }
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(m_grids[0][mglev], m_dmap[0][mglev], col_info); mfi.isValid(); ++mfi) {
+                Box const& vbx = mfi.tilebox();
+                auto const& axa = m_area[mglev][0].const_array(mfi);
+                auto const& aya = m_area[mglev][1].const_array(mfi);
+                auto const& aza = m_area[mglev][2].const_array(mfi);
+                auto const& rxa = m_rx[mglev].const_array(mfi);
+                auto const& rya = m_ry[mglev].const_array(mfi);
+                auto const& zfa = m_zf[mglev].const_array(mfi);
+                auto const& lua = lu.array(mfi);
+                mlterrain::Metrics const met{.rx = rxa, .ry = rya, .zf = zfa};
+                int const klo = vbx.smallEnd(2);
+                int const khi = vbx.bigEnd(2);
+                // Spikes keep the coupling to the neighboring blocks.
+                int const clo = spike ? domain.smallEnd(2) : klo;
+                int const chi = spike ? domain.bigEnd(2) : khi;
+                bool const pin_top = singular_column && khi == domain.bigEnd(2);
+                ParallelFor(vbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
-                    Real const as = lua(i,j,klo,0);
-                    Real const ce = lua(i,j,khi,2);
-                    mlterrain::factor_column(i, j, klo, khi, lua, pin_top);
-                    // W = D^{-1} (as e_klo) and V = D^{-1} (ce e_khi).
-                    Real w = as * lua(i,j,klo,1);
-                    spka(i,j,klo,0) = w;
-                    for (int k = klo+1; k <= khi; ++k) {
-                        w = -(lua(i,j,k,0)*w) * lua(i,j,k,1);
-                        spka(i,j,k,0) = w;
-                    }
-                    for (int k = khi-1; k >= klo; --k) {
-                        w = spka(i,j,k,0) - lua(i,j,k+1,2) * w;
-                        spka(i,j,k,0) = w;
-                    }
-                    Real v = ce * lua(i,j,khi,1);
-                    spka(i,j,khi,1) = v;
-                    for (int k = khi-1; k >= klo; --k) {
-                        v = -(lua(i,j,k+1,2) * v);
-                        spka(i,j,k,1) = v;
-                    }
+                    mlterrain::column_coefs(i, j, k, clo, chi, lua, met, axa, aya, aza,
+                                            dxinv[0], dxinv[1], dxinv[2], bci);
                 });
-            } else {
-                ParallelFor(amrex::makeSlab(vbx,2,klo), [=] AMREX_GPU_DEVICE (int i, int j, int)
-                {
-                    mlterrain::factor_column(i, j, klo, khi, lua, pin_top);
-                });
+                if (spike) {
+                    auto const& spka = m_spike[mglev].array(mfi);
+                    ParallelFor(amrex::makeSlab(vbx,2,klo), [=] AMREX_GPU_DEVICE (int i, int j, int)
+                    {
+                        Real const as = lua(i,j,klo,0);
+                        Real const ce = lua(i,j,khi,2);
+                        mlterrain::factor_column(i, j, klo, khi, lua, pin_top);
+                        // W = D^{-1} (as e_klo) and V = D^{-1} (ce e_khi).
+                        Real w = as * lua(i,j,klo,1);
+                        spka(i,j,klo,0) = w;
+                        for (int k = klo+1; k <= khi; ++k) {
+                            w = -(lua(i,j,k,0)*w) * lua(i,j,k,1);
+                            spka(i,j,k,0) = w;
+                        }
+                        for (int k = khi-1; k >= klo; --k) {
+                            w = spka(i,j,k,0) - lua(i,j,k+1,2) * w;
+                            spka(i,j,k,0) = w;
+                        }
+                        Real v = ce * lua(i,j,khi,1);
+                        spka(i,j,khi,1) = v;
+                        for (int k = khi-1; k >= klo; --k) {
+                            v = -(lua(i,j,k+1,2) * v);
+                            spka(i,j,k,1) = v;
+                        }
+                    });
+                } else {
+                    ParallelFor(amrex::makeSlab(vbx,2,klo), [=] AMREX_GPU_DEVICE (int i, int j, int)
+                    {
+                        mlterrain::factor_column(i, j, klo, khi, lua, pin_top);
+                    });
+                }
             }
         }
 
@@ -539,8 +560,19 @@ MLTerrainPoisson::applyBC (int amrlev, int mglev, MultiFab& in, BCMode /*bc_mode
     auto const bci = bcInfo(mglev);
     auto& tags = m_bc_tags[mglev];
     if (!tags.is_defined()) {
-        // Disjoint ghost regions outside non-periodic domain faces.
+        // Disjoint ghost regions outside non-periodic domain faces.  On the CPU they are cut
+        // into tiles, which the threads share.
         Vector<BCTag> vtags;
+        auto add_tag = [&vtags] (Box const& b, int li)
+        {
+            if (TilingIfNotGPU()) {
+                for (Box const& c : BoxList(b, FabArrayBase::mfiter_tile_size)) {
+                    vtags.push_back(BCTag{.bx = c, .local_index = li});
+                }
+            } else {
+                vtags.push_back(BCTag{.bx = b, .local_index = li});
+            }
+        };
         for (MFIter mfi(in); mfi.isValid(); ++mfi) {
             Box const& vbx = mfi.validbox();
             for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -551,12 +583,10 @@ MLTerrainPoisson::applyBC (int amrlev, int mglev, MultiFab& in, BCMode /*bc_mode
                     if (bci.bchi[jdim] != 0) { gbx.setBig  (jdim, std::min(gbx.bigEnd  (jdim), bci.hi[jdim])); }
                 }
                 if (bci.bclo[idim] != 0 && vbx.smallEnd(idim) == bci.lo[idim]) {
-                    vtags.push_back(BCTag{.bx = Box(gbx).setRange(idim, bci.lo[idim]-1),
-                                          .local_index = mfi.LocalIndex()});
+                    add_tag(Box(gbx).setRange(idim, bci.lo[idim]-1), mfi.LocalIndex());
                 }
                 if (bci.bchi[idim] != 0 && vbx.bigEnd(idim) == bci.hi[idim]) {
-                    vtags.push_back(BCTag{.bx = Box(gbx).setRange(idim, bci.hi[idim]+1),
-                                          .local_index = mfi.LocalIndex()});
+                    add_tag(Box(gbx).setRange(idim, bci.hi[idim]+1), mfi.LocalIndex());
                 }
             }
         }
