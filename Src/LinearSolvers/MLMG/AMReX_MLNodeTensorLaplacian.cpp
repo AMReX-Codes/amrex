@@ -24,7 +24,7 @@ void
 MLNodeTensorLaplacian::setBeta (Array<Real,AMREX_SPACEDIM> const& a_beta) noexcept // NOLINT(readability-convert-member-functions-to-static)
 {
 #if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(a_beta);
+    m_sigma[0] = Real(1.) - a_beta[0]*a_beta[0];
 #elif (AMREX_SPACEDIM == 2)
     m_sigma[0] = Real(1.) - a_beta[0]*a_beta[0];
     m_sigma[1] =          - a_beta[0]*a_beta[1];
@@ -46,7 +46,7 @@ MLNodeTensorLaplacian::scaledSigma (int amrlev, int mglev) const noexcept
     auto s = m_sigma;
     auto const& dxinv = m_geom[amrlev][mglev].InvCellSizeArray();
 #if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(dxinv);
+    s[0] *= dxinv[0]*dxinv[0];
 #elif (AMREX_SPACEDIM == 2)
     s[0] *= dxinv[0]*dxinv[0];
     s[1] *= dxinv[0]*dxinv[1];
@@ -230,9 +230,6 @@ MLNodeTensorLaplacian::prepareForSolve ()
 void
 MLNodeTensorLaplacian::Fapply (int amrlev, int mglev, MultiFab& out, const MultiFab& in) const
 {
-#if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(amrlev, mglev, out, in);
-#else
     BL_PROFILE("MLNodeTensorLaplacian::Fapply()");
 
     auto const& s = scaledSigma(amrlev, mglev);
@@ -249,7 +246,6 @@ MLNodeTensorLaplacian::Fapply (int amrlev, int mglev, MultiFab& out, const Multi
     if (!Gpu::inNoSyncRegion()) {
         Gpu::streamSynchronize();
     }
-#endif
 }
 
 void
@@ -272,9 +268,6 @@ MLNodeTensorLaplacian::smooth (int amrlev, int mglev, MultiFab& sol, const Multi
 void
 MLNodeTensorLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs) const
 {
-#if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(amrlev, mglev, sol, rhs);
-#else
     BL_PROFILE("MLNodeTensorLaplacian::Fsmooth()");
 
     auto const& s = scaledSigma(amrlev, mglev);
@@ -327,7 +320,6 @@ MLNodeTensorLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const Mult
             }
         }
     }
-#endif
 }
 
 void
