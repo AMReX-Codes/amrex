@@ -5,6 +5,7 @@
 #include <AMReX_Array.H>
 #include <AMReX_Array4.H>
 #include <AMReX_Box.H>
+#include <AMReX_FabArray.H>
 #include <AMReX_GpuQualifiers.H>
 #include <AMReX_IntVect.H>
 
@@ -111,7 +112,7 @@ void mlabeclap_adotx_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<
     y(iv,n) = diag*x(iv,n) - off;
 }
 
-//! x /= the diagonal of A at (i,j,k,n)
+//! x /= the diagonal of A at (i,j,k,n), where it is not zero
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlabeclap_normalize_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<T> const& x,
@@ -119,7 +120,8 @@ void mlabeclap_normalize_drift (int i, int j, [[maybe_unused]] int k, int n, Arr
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
     T off, delta;
-    x(iv,n) /= mlabeclap_drift_row(iv, n, op, Array4<T const>{}, off, delta);
+    T const diag = mlabeclap_drift_row(iv, n, op, Array4<T const>{}, off, delta);
+    if (diag != T(0.0)) { x(iv,n) /= diag; }
 }
 
 /**
@@ -145,10 +147,15 @@ void mlabeclap_relax_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<
     T const diag = mlabeclap_drift_row(iv, n, op, Ax ? Array4<T const>{} : Array4<T const>(phi),
                                        off, delta, m, f, vbox);
     T const res = Ax ? rhs(iv,n) - Ax(iv,n) : rhs(iv,n) - (diag*phi(iv,n) - off);
-    // The sign of a stable diagonal; inflow through a Neumann face, or a cell
-    // that only takes in with A = B = 0, breaks it
-    AMREX_ASSERT((diag - delta) * ((op.beta != T(0.0)) ? op.beta : -op.cscalar) > T(0.0));
-    phi(iv,n) += omega * res / (diag - delta);
+    T const d = diag - delta;
+    // The sign of a stable diagonal. Inflow through a Neumann face breaks it,
+    // and so does a cell with a = 0 and b = 0 on all its faces whose drift
+    // only flows in, where the diagonal is zero. The relaxation leaves such a
+    // cell alone instead of dividing by zero.
+    AMREX_ASSERT(d * ((op.beta != T(0.0)) ? op.beta : -op.cscalar) > T(0.0));
+    if (d != T(0.0)) {
+        phi(iv,n) += omega * res / d;
+    }
 }
 
 /**
