@@ -5,6 +5,8 @@
 #include <AMReX_MLABecLaplacian.H>
 #include <AMReX_MLABecLap_Drift_K.H>
 
+#include <limits>
+
 namespace amrex {
 
 /**
@@ -95,12 +97,12 @@ public:
     }
 
     [[nodiscard]] bool needsUpdate () const override {
-        return m_drift_needs_update || MLABecLaplacianT<MF>::needsUpdate();
+        return (hasDrift() && m_drift_needs_update) || MLABecLaplacianT<MF>::needsUpdate();
     }
     void update () override;
     void prepareForSolve () override;
 
-    //! The matrix-based solvers assemble the ABec part only: not with drift
+    //! Whether the AlgMG solvers can be used: only without drift
     [[nodiscard]] bool supportsAlgMG () const override {
         return !hasDrift() && MLABecLaplacianT<MF>::supportsAlgMG();
     }
@@ -132,14 +134,13 @@ public:
                 const FAB& sol, Location loc,
                 int face_only=0) const override;
 
-    // public for cuda
-
     /**
-     * \brief The drift through the boundary of AMR level \p amrlev: the faces
-     * with a ghost cell from the boundary conditions (mask not covered), so
-     * not the periodic ones. Aborts if it enters through a Neumann face.
+     * \brief The number of components whose drift crosses the boundary of
+     * AMR level \p amrlev, that is the domain boundary (periodic faces
+     * excluded) and the coarse/fine boundary. Velocities at round-off level
+     * do not count.
      *
-     * \return The number of components whose drift crosses the boundary.
+     * Aborts if the drift enters through a Neumann boundary.
      */
     [[nodiscard]] int boundaryDrift (int amrlev) const;
 
@@ -149,10 +150,16 @@ private:
     //! Face velocities on every AMR and MG level, empty without setDriftCoeffs
     Vector<Vector<Array<MF,AMREX_SPACEDIM> > > m_c_coeffs;
     RT m_drift_omega = RT(1.0);
+    //! c changed since the last averaging down and boundaryDrift
     bool m_drift_needs_update = true;
+    //! boundaryDrift of each AMR level, and the boundary conditions it saw
+    Vector<int> m_drift_ncross;
+    Vector<Array<LinOpBCType,AMREX_SPACEDIM> > m_drift_lobc, m_drift_hibc;
+    bool m_drift_cf_neumann = false;
 
     //! Averaging down and singular flags of the drift; after the update of
-    //! MLABecLaplacian
+    //! MLABecLaplacian. The averaging down and boundaryDrift are redone only
+    //! when c or the boundary conditions changed.
     void updateDrift ();
 
     //! The restrictions of the drift term
@@ -194,6 +201,7 @@ MLABecLapDriftT<MF>::define (const Vector<Geometry>& a_geom,
     m_c_scalar = RT(0.0);
     m_c_coeffs.clear();
     m_drift_needs_update = true;
+    m_drift_ncross.clear();
 }
 
 template <typename MF>
@@ -276,44 +284,49 @@ template <typename MF>
 void
 MLABecLapDriftT<MF>::updateDrift ()
 {
-    m_drift_needs_update = false;
     if (m_c_scalar == RT(0.0)) { return; }
     checkDrift();
 
-    // Average down as MLABecLaplacian does b: the MG levels of each AMR level,
-    // then from the coarsest MG level of an AMR level to the next AMR level
-    for (int alev = this->m_num_amr_levels-1; alev >= 0; --alev) {
-        auto& c = m_c_coeffs[alev];
-        for (int mglev = 1; mglev < this->m_num_mg_levels[alev]; ++mglev) {
-            IntVect const ratio = (alev > 0) ? IntVect(this->mg_coarsen_ratio)
-                                             : this->mg_coarsen_ratio_vec[mglev-1];
-            amrex::average_down_faces(amrex::GetArrOfConstPtrs(c[mglev-1]),
-                                      amrex::GetArrOfPtrs(c[mglev]), ratio, 0);
+    bool const cf_neumann = cfNeumann(0);
+    if (m_drift_needs_update || m_drift_lobc != this->m_lobc || m_drift_hibc != this->m_hibc
+        || m_drift_cf_neumann != cf_neumann)
+    {
+        // Average down as MLABecLaplacian does b: the MG levels of each AMR
+        // level, then from the coarsest MG level of an AMR level to the next
+        // AMR level
+        for (int alev = this->m_num_amr_levels-1; alev >= 0; --alev) {
+            auto& c = m_c_coeffs[alev];
+            for (int mglev = 1; mglev < this->m_num_mg_levels[alev]; ++mglev) {
+                IntVect const ratio = (alev > 0) ? IntVect(this->mg_coarsen_ratio)
+                                                 : this->mg_coarsen_ratio_vec[mglev-1];
+                amrex::average_down_faces(amrex::GetArrOfConstPtrs(c[mglev-1]),
+                                          amrex::GetArrOfPtrs(c[mglev]), ratio, 0);
+            }
+            if (alev > 0) {
+                amrex::average_down_faces(amrex::GetArrOfConstPtrs(c.back()),
+                                          amrex::GetArrOfPtrs(m_c_coeffs[alev-1].front()),
+                                          IntVect(this->mg_coarsen_ratio),
+                                          this->m_geom[alev-1][0]);
+            }
         }
-        if (alev > 0) {
-            amrex::average_down_faces(amrex::GetArrOfConstPtrs(c.back()),
-                                      amrex::GetArrOfPtrs(m_c_coeffs[alev-1].front()),
-                                      IntVect(this->mg_coarsen_ratio),
-                                      this->m_geom[alev-1][0]);
+
+        // boundaryDrift also checks the Neumann faces
+        m_drift_ncross.resize(this->m_num_amr_levels);
+        for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
+            m_drift_ncross[alev] = boundaryDrift(alev);
         }
+        m_drift_lobc = this->m_lobc;
+        m_drift_hibc = this->m_hibc;
+        m_drift_cf_neumann = cf_neumann;
+        m_drift_needs_update = false;
     }
 
     // The drift fluxes cancel in the sum over the domain, so the constants
     // stay in the left null space (the one the right-hand side must be
     // orthogonal to), unless the drift crosses the boundary of the level.
-    // boundaryDrift also checks the Neumann faces.
-    bool domain_neumann = false;
-    for (int n = 0; n < this->getNComp(); ++n) {
-        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-            domain_neumann = domain_neumann
-                || this->m_lobc[n][idim] == LinOpBCType::Neumann
-                || this->m_hibc[n][idim] == LinOpBCType::Neumann;
-        }
-    }
     for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
-        if (!this->m_is_singular[alev] && !domain_neumann && !cfNeumann(alev)) { continue; }
-        int const ncross = boundaryDrift(alev);
         if (this->m_is_singular[alev]) {
+            int const ncross = m_drift_ncross[alev];
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ncross == 0 || ncross == this->getNComp(),
                 "MLABecLapDrift: the drift of some components crosses the boundary and "
                 "of others not, so the operator is singular for some components only");
@@ -537,10 +550,11 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
     }
     ParallelAllReduce::Max(bmax.data(), 3*ncomp, ParallelContext::CommunicatorSub());
 
-    // Round-off velocities on the boundary do not count
+    // Round-off velocities on the boundary do not count: the tolerance is
+    // 1000 machine epsilons of max |c|, so it holds in single precision too
     int ncross = 0;
     for (int n = 0; n < ncomp; ++n) {
-        RT const tol = bmax[3*n+2] * RT(1.e-12);
+        RT const tol = bmax[3*n+2] * RT(1000.) * std::numeric_limits<RT>::epsilon();
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bmax[3*n+1] <= tol,
             "MLABecLapDrift: the drift enters through a Neumann face, where the "
             "ghost cell is the cell itself; use a Dirichlet face or c = 0 there");

@@ -126,7 +126,9 @@ is the cell itself and the inflow would be a source proportional to
 :math:`\phi`; the solver aborts if it does. Use a Dirichlet face or
 :math:`\vec{c} = 0` there. :cpp:`setScalars(a, b)`, called on the
 :cpp:`MLABecLapDrift` (it is not virtual), turns the term off again, which
-gives :cpp:`MLABecLaplacian` back.
+gives :cpp:`MLABecLaplacian` back. A cell with :math:`a = 0` and :math:`\beta = 0`
+on all its faces needs the drift to flow out of it through at least one face;
+otherwise its equation has no diagonal term and the smoother cannot update it.
 
 The operator is not symmetric: the smoother relaxes the whole operator
 (Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and the bottom

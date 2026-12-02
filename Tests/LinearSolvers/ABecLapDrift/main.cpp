@@ -12,6 +12,8 @@
 // - Two levels (max_level = 1): the composite solve with the right-hand side
 //   of MLMG::apply must give phi back (consistency of the smoother, the
 //   coarse/fine fluxes and the reflux with the operator).
+// - Then a in A is doubled, which updates the operator but not the drift, and
+//   the solve with the new right-hand side of MLMG::apply must give phi back.
 
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
@@ -250,19 +252,32 @@ int main (int argc, char* argv[])
             }
         }
 
-        for (int lev = 0; lev < nlevels; ++lev) { sol[lev].setVal(Real(0.0)); }
-        mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
+        auto check_solve = [&] (char const* what)
+        {
+            for (int lev = 0; lev < nlevels; ++lev) { sol[lev].setVal(Real(0.0)); }
+            mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
 
-        Real err = 0.0;
+            Real err = 0.0;
+            for (int lev = 0; lev < nlevels; ++lev) {
+                MultiFab::Subtract(sol[lev], phi_exact[lev], 0, 0, 1, 0);
+                err = std::max(err, sol[lev].norminf(0, 0) / phi_exact[lev].norminf(0, 0));
+            }
+            amrex::Print() << "MLABecLapDrift: relative max-norm difference of " << what
+                           << " " << err << " after " << mlmg.getNumIters() << " iterations\n";
+            if (!(err <= max_error)) {
+                amrex::Abort("ABecLapDrift: the solve does not give phi back");
+            }
+        };
+        check_solve("solve");
+
+        // Update the operator through a new a; the drift is set up already
         for (int lev = 0; lev < nlevels; ++lev) {
-            MultiFab::Subtract(sol[lev], phi_exact[lev], 0, 0, 1, 0);
-            err = std::max(err, sol[lev].norminf(0, 0) / phi_exact[lev].norminf(0, 0));
+            acoef[lev].mult(Real(2.0));
+            mlabec.setACoeffs(lev, acoef[lev]);
+            MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
         }
-        amrex::Print() << "MLABecLapDrift: relative max-norm difference of solve "
-                       << err << " after " << mlmg.getNumIters() << " iterations\n";
-        if (!(err <= max_error)) {
-            amrex::Abort("ABecLapDrift: the solve does not give phi back");
-        }
+        mlmg.apply(GetVecOfPtrs(rhs), GetVecOfPtrs(sol));
+        check_solve("solve after an update");
     }
     amrex::Finalize();
 }
