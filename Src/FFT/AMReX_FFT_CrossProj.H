@@ -86,6 +86,8 @@ private:
     IntVect m_domain_lo;
     Geometry m_geom;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cos;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_sin;
 };
 
 template <typename MF>
@@ -122,22 +124,61 @@ void CrossProj<MF>::solve (MF& a_soln, MF const& a_rhs)
                                                   m_geom.Domain().length(1),
                                                   m_geom.Domain().length(2))};
 
+    // Tables of cos and sin per direction, built once on the device of the kernel.
+    if (m_cos[0].empty()) {
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            m_cos[idim].resize(len[idim]);
+            m_sin[idim].resize(len[idim]);
+        }
+        // Use exact cos(pi/2) = 0 so that null modes get a zero symbol.
+#ifdef AMREX_USE_GPU
+        // One launch for all directions.
+        GpuArray<T*,AMREX_SPACEDIM> pc{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
+                                                    m_cos[2].data())};
+        GpuArray<T*,AMREX_SPACEDIM> ps{AMREX_D_DECL(m_sin[0].data(), m_sin[1].data(),
+                                                    m_sin[2].data())};
+        ParallelFor(m_geom.Domain().length().max(), [=] AMREX_GPU_DEVICE (int i)
+        {
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                if (i < len[idim]) {
+                    T a = fac[idim]*T(i);
+                    pc[idim][i] = (2*i == len[idim]) ? T(0) : std::cos(a);
+                    ps[idim][i] = std::sin(a);
+                }
+            }
+        });
+#else
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            int const n = len[idim];
+            auto* pc = m_cos[idim].data();
+            auto* ps = m_sin[idim].data();
+            T const fc = fac[idim];
+            ParallelFor(n, [=] (int i)
+            {
+                T a = fc*T(i);
+                pc[i] = (2*i == n) ? T(0) : std::cos(a);
+                ps[i] = std::sin(a);
+            });
+        }
+#endif
+    }
+    GpuArray<T const*,AMREX_SPACEDIM> cosk{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
+                                                        m_cos[2].data())};
+    GpuArray<T const*,AMREX_SPACEDIM> sink{AMREX_D_DECL(m_sin[0].data(), m_sin[1].data(),
+                                                        m_sin[2].data())};
+
     auto f = [=] AMREX_GPU_DEVICE (int i, int j, int k, CellData < GpuComplex < T >> spectral_data)
     {
         amrex::ignore_unused(j,k);
-        AMREX_D_TERM(T a = fac[0]*T(i);,
-                     T b = fac[1]*T(j);,
-                     T c = fac[2]*T(k));
-        // Use exact cos(pi/2) = 0 so that null modes get a zero symbol.
-        AMREX_D_TERM(T ca = (2*i == len[0]) ? T(0) : std::cos(a);,
-                     T cb = (2*j == len[1]) ? T(0) : std::cos(b);,
-                     T cc = (2*k == len[2]) ? T(0) : std::cos(c));
+        AMREX_D_TERM(T ca = cosk[0][i];,
+                     T cb = cosk[1][j];,
+                     T cc = cosk[2][k]);
 
         // Fourier symbol of the node-centered cross-stencil divergence, up
         // to a common factor that cancels in the projection.
 #if (AMREX_SPACEDIM == 2)
-        T const sx = std::sin(a)*cb*dxfac[0];
-        T const sy = ca*std::sin(b)*dxfac[1];
+        T const sx = sink[0][i]*cb*dxfac[0];
+        T const sy = ca*sink[1][j]*dxfac[1];
 
         T const s2 = sx*sx + sy*sy;
         // Select the denominator instead of guarding the division (see Poisson).
@@ -146,9 +187,9 @@ void CrossProj<MF>::solve (MF& a_soln, MF const& a_rhs)
         spectral_data[0] -= sx * cdiv;
         spectral_data[1] -= sy * cdiv;
 #else
-        T const sx = std::sin(a)*cb*cc*dxfac[0];
-        T const sy = ca*std::sin(b)*cc*dxfac[1];
-        T const sz = ca*cb*std::sin(c)*dxfac[2];
+        T const sx = sink[0][i]*cb*cc*dxfac[0];
+        T const sy = ca*sink[1][j]*cc*dxfac[1];
+        T const sz = ca*cb*sink[2][k]*dxfac[2];
 
         T const s2 = sx*sx + sy*sy + sz*sz;
         // Select the denominator instead of guarding the division (see Poisson).
