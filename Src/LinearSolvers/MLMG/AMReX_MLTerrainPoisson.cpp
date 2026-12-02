@@ -2,7 +2,6 @@
 #include <AMReX_MultiFabUtil.H>
 
 #include <algorithm>
-#include <limits>
 #include <map>
 #include <set>
 
@@ -401,7 +400,7 @@ MLTerrainPoisson::updateCoefs ()
         MFItInfo col_info;
         if (TilingIfNotGPU()) {
             IntVect col_tile = FabArrayBase::mfiter_tile_size;
-            col_tile[2] = std::numeric_limits<int>::max()/2;
+            col_tile[2] = 1024000;
             col_info.EnableTiling(col_tile);
         }
 #ifdef AMREX_USE_OMP
@@ -567,9 +566,7 @@ MLTerrainPoisson::applyBC (int amrlev, int mglev, MultiFab& in, BCMode /*bc_mode
         auto add_tag = [&vtags] (Box const& b, int li)
         {
             if (TilingIfNotGPU()) {
-                BoxList bl(b);
-                bl.maxSize(FabArrayBase::mfiter_tile_size);
-                for (Box const& c : bl) {
+                for (Box const& c : BoxList(b, FabArrayBase::mfiter_tile_size)) {
                     vtags.push_back(BCTag{.bx = c, .local_index = li});
                 }
             } else {
