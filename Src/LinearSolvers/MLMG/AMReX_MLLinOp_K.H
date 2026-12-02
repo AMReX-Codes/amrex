@@ -9,6 +9,26 @@
 
 namespace amrex {
 
+//! y = b - y on a box.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mllinop_resid (Box const& box, Array4<T> const& y,
+                    Array4<std::type_identity_t<T> const> const& b, int ncomp) noexcept
+{
+    const auto lo = amrex::lbound(box);
+    const auto hi = amrex::ubound(box);
+    for (int n = 0; n < ncomp; ++n) {
+        for         (int k = lo.z; k <= hi.z; ++k) {
+            for     (int j = lo.y; j <= hi.y; ++j) {
+                AMREX_PRAGMA_SIMD
+                for (int i = lo.x; i <= hi.x; ++i) {
+                    y(i,j,k,n) = b(i,j,k,n) - y(i,j,k,n);
+                }
+            }
+        }
+    }
+}
+
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mllinop_apply_bc_x (int side, Box const& box, int blen,

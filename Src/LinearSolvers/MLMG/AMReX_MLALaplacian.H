@@ -26,6 +26,8 @@ public:
     using RT  = typename MF::value_type;
 
     using BCType = LinOpBCType;
+    using BCMode    = typename MLLinOpT<MF>::BCMode;
+    using StateMode = typename MLLinOpT<MF>::StateMode;
     using Location  = typename MLLinOpT<MF>::Location;
 
     //! Construct an empty operator; call define() before use.
@@ -101,6 +103,10 @@ public:
     [[nodiscard]] bool isBottomSingular () const final { return m_is_singular[0]; }
     //! Apply the ALaplacian to \p in (writing \p out) on (\p amrlev,\p mglev).
     void Fapply (int amrlev, int mglev, MF& out, const MF& in) const final;
+    //! Compute `resid = b - A(in)` in one pass.
+    void applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                        BCMode bc_mode, StateMode s_mode,
+                        const MLMGBndryT<MF>* bndry=nullptr) const final;
     //! Run a smoothing sweep on (\p amrlev,\p mglev).  \p redblack selects the red (0) or black (1) half of the grid.
     void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs, int redblack) const final;
     /**
@@ -165,6 +171,11 @@ private:
     //! Mixed precision: give the single precision copy scalars scaled so
     //! that its diagonal is O(1).
     void setSPScale ();
+
+public: // for cuda
+
+    //! Fapply, followed by `out = b - out` in the same pass if \p b is not null.
+    void Fapply_doit (int amrlev, int mglev, MF& out, const MF& in, const MF* b) const;
 };
 
 template <typename MF>
@@ -424,7 +435,31 @@ void
 MLALaplacianT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) const
 {
     BL_PROFILE("MLALaplacian::Fapply()");
+    Fapply_doit(amrlev, mglev, out, in, nullptr);
+}
 
+template <typename MF>
+void
+MLALaplacianT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                  BCMode bc_mode, StateMode s_mode,
+                                  const MLMGBndryT<MF>* bndry) const
+{
+    // A derived operator may have its own apply.
+    if (typeid(*this) != typeid(MLALaplacianT<MF>)) {
+        MLCellLinOpT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLALaplacian::applyResidual()");
+
+    this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry);
+    Fapply_doit(amrlev, mglev, resid, in, &b);
+}
+
+template <typename MF>
+void
+MLALaplacianT<MF>::Fapply_doit (int amrlev, int mglev, MF& out, const MF& in, const MF* b) const
+{
     const int ncomp = this->getNComp();
 
     const MF& acoef = m_a_coeffs[amrlev][mglev];
@@ -455,17 +490,21 @@ MLALaplacianT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) const
         const auto& xfab = in.array(mfi);
         const auto& yfab = out.array(mfi);
         const auto& afab = acoef.array(mfi);
+        // Null without b.
+        const auto& bfab = b ? b->const_array(mfi) : Array4<RT const>{};
 
 #if (AMREX_SPACEDIM != 3)
         if (this->m_has_metric_term) {
             AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE ( bx, tbx,
             {
                 mlalap_adotx_m(tbx, yfab, xfab, afab, dxinv, ascalar, bscalar, dx, probxlo, ncomp);
+                if (bfab) { mllinop_resid(tbx, yfab, bfab, ncomp); }
             });
         } else {
             AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE ( bx, tbx,
             {
                 mlalap_adotx(tbx, yfab, xfab, afab, dxinv, ascalar, bscalar, ncomp);
+                if (bfab) { mllinop_resid(tbx, yfab, bfab, ncomp); }
             });
         }
 #else
@@ -474,14 +513,17 @@ MLALaplacianT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) const
             const auto& xfab2d = this->compactify(xfab);
             const auto& yfab2d = this->compactify(yfab);
             const auto& afab2d = this->compactify(afab);
+            const auto& bfab2d = b ? this->compactify(bfab) : Array4<RT const>{};
             AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE ( bx2d, tbx2d,
             {
                 TwoD::mlalap_adotx(tbx2d, yfab2d, xfab2d, afab2d, dhinv, ascalar, bscalar, ncomp);
+                if (bfab2d) { mllinop_resid(tbx2d, yfab2d, bfab2d, ncomp); }
             });
         } else {
             AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE ( bx, tbx,
             {
                 mlalap_adotx(tbx, yfab, xfab, afab, dxinv, ascalar, bscalar, ncomp);
+                if (bfab) { mllinop_resid(tbx, yfab, bfab, ncomp); }
             });
         }
 #endif

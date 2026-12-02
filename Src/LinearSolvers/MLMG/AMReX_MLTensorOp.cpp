@@ -227,13 +227,43 @@ void
 MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                    StateMode s_mode, const MLMGBndryT<MF>* bndry) const
 {
-#if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(amrlev,mglev,out,in,bc_mode,s_mode,bndry);
-#else
     BL_PROFILE("MLTensorOp::apply()");
+    apply_doit(amrlev, mglev, out, in, nullptr, bc_mode, s_mode, bndry);
+}
 
+template <typename MF>
+void
+MLTensorOpT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                BCMode bc_mode, StateMode s_mode,
+                                const MLMGBndryT<MF>* bndry) const
+{
+#if (AMREX_SPACEDIM == 1)
+    MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+#else
+    // A derived operator may have its own apply.  MG levels without cross
+    // terms use the default too, which the parent forwards to.
+    if (typeid(*this) != typeid(MLTensorOpT<MF>) || mglev >= m_kappa[amrlev].size()) {
+        MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLTensorOp::applyResidual()");
+
+    apply_doit(amrlev, mglev, resid, in, &b, bc_mode, s_mode, bndry);
+#endif
+}
+
+template <typename MF>
+void
+MLTensorOpT<MF>::apply_doit (int amrlev, int mglev, MF& out, MF& in, const MF* b, BCMode bc_mode,
+                             StateMode s_mode, const MLMGBndryT<MF>* bndry) const
+{
+#if (AMREX_SPACEDIM == 1)
+    amrex::ignore_unused(amrlev,mglev,out,in,b,bc_mode,s_mode,bndry);
+#else
     if (mglev >= m_kappa[amrlev].size()) {
         // No cross terms: the scalar stencil only needs the face ghost cells.
+        AMREX_ASSERT(b == nullptr);
         in.FillBoundary(0, AMREX_SPACEDIM, this->m_geom[amrlev][mglev].periodicity(), true);
         this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry, true);
         this->Fapply(amrlev, mglev, out, in);
@@ -269,6 +299,8 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
             const Box& bx = mfi.tilebox();
             Array4<RT> const axfab = out.array(mfi);
             Array4<RT const> const vfab = in.const_array(mfi);
+            // Null without b.
+            Array4<RT const> const bfab = b ? b->const_array(mfi) : foo;
             AMREX_D_TERM(Array4<RT const> const etaxfab = etamf[0].const_array(mfi);,
                          Array4<RT const> const etayfab = etamf[1].const_array(mfi);,
                          Array4<RT const> const etazfab = etamf[2].const_array(mfi););
@@ -355,12 +387,14 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                 {
                     mltensor_cross_terms_os(tbx, axfab, AMREX_D_DECL(fxfab,fyfab,fzfab),
                                             osm, dxinv, bscalar);
+                    if (bfab) { mllinop_resid(tbx, axfab, bfab, AMREX_SPACEDIM); }
                 });
             } else {
                 AMREX_LAUNCH_HOST_DEVICE_LAMBDA ( bx, tbx,
                 {
                     mltensor_cross_terms(tbx, axfab, AMREX_D_DECL(fxfab,fyfab,fzfab),
                                          dxinv, bscalar);
+                    if (bfab) { mllinop_resid(tbx, axfab, bfab, AMREX_SPACEDIM); }
                 });
             }
         }

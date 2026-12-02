@@ -219,6 +219,135 @@ MLEBABecLap::Fapply (int amrlev, int mglev, MultiFab& out, const MultiFab& in) c
     }
 }
 
+void
+MLEBABecLap::applyResidual (int amrlev, int mglev, MultiFab& resid, MultiFab& in, const MultiFab& b,
+                            BCMode bc_mode, StateMode s_mode, const MLMGBndry* bndry) const
+{
+    const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(m_factory[amrlev][mglev].get());
+    const bool treat_phi_as_on_centroid = (m_phi_loc == Location::CellCentroid) && (mglev == 0);
+
+    // A derived operator may have its own apply.
+    if (typeid(*this) != typeid(MLEBABecLap) || !factory || treat_phi_as_on_centroid ||
+        m_overset_mask[amrlev][mglev])
+    {
+        MLCellLinOpT<MultiFab>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLEBABecLap::applyResidual()");
+
+    applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry);
+
+    const MultiFab& acoef = m_a_coeffs[amrlev][mglev];
+    AMREX_D_TERM(const MultiFab& bxcoef = m_b_coeffs[amrlev][mglev][0];,
+                 const MultiFab& bycoef = m_b_coeffs[amrlev][mglev][1];,
+                 const MultiFab& bzcoef = m_b_coeffs[amrlev][mglev][2];);
+    const iMultiFab& ccmask = m_cc_mask[amrlev][mglev];
+
+    const auto dxinvarr = m_geom[amrlev][mglev].InvCellSizeArray();
+
+    const auto& flags = factory->getMultiEBCellFlagFab();
+
+    const bool is_eb_dirichlet =  isEBDirichlet();
+    const bool is_eb_inhomog = m_is_eb_inhomog && (!this->m_precond_mode);
+
+    const int ncomp = getNComp();
+
+    const Real ascalar = m_a_scalar;
+    const Real bscalar = m_b_scalar;
+
+    const bool beta_on_centroid = (m_beta_loc == Location::FaceCentroid);
+    const bool  phi_on_centroid = (m_phi_loc  == Location::CellCentroid);
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && resid.isFusingCandidate())
+    {
+        MultiArray4<Real const> fooma;
+        auto const& xma = in.const_arrays();
+        auto const& rma = resid.arrays();
+        auto const& bma = b.const_arrays();
+        auto const& ama = acoef.const_arrays();
+        AMREX_D_TERM(auto const& bxma = bxcoef.const_arrays();,
+                     auto const& byma = bycoef.const_arrays();,
+                     auto const& bzma = bzcoef.const_arrays(););
+        auto const& ccmma = ccmask.const_arrays();
+        auto const ebdata_ma = factory->getEBDataArrays();
+        auto const& bebma = (is_eb_dirichlet)
+            ? m_eb_b_coeffs[amrlev][mglev]->const_arrays() : fooma;
+        auto const& phiebma = (is_eb_dirichlet && is_eb_inhomog)
+            ? m_eb_phi[amrlev]->const_arrays() : fooma;
+
+        amrex::ParallelFor(resid, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+        {
+            mlebabeclap_adotx(i, j, k, n, rma[box_no], xma[box_no], ama[box_no],
+                              AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                              ccmma[box_no], ebdata_ma.get(box_no), bebma[box_no],
+                              is_eb_dirichlet, phiebma[box_no],
+                              is_eb_inhomog, dxinvarr,
+                              ascalar, bscalar, beta_on_centroid, phi_on_centroid);
+            rma[box_no](i,j,k,n) = bma[box_no](i,j,k,n) - rma[box_no](i,j,k,n);
+        });
+        if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+    }
+    else
+#endif
+    {
+        Array4<Real const> foo;
+        MFItInfo mfi_info;
+        if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(resid, mfi_info); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            Array4<Real const> const& xfab = in.const_array(mfi);
+            Array4<Real> const& rfab = resid.array(mfi);
+            Array4<Real const> const& bfab = b.const_array(mfi);
+            Array4<Real const> const& afab = acoef.const_array(mfi);
+            AMREX_D_TERM(Array4<Real const> const& bxfab = bxcoef.const_array(mfi);,
+                         Array4<Real const> const& byfab = bycoef.const_array(mfi);,
+                         Array4<Real const> const& bzfab = bzcoef.const_array(mfi););
+
+            auto fabtyp = flags[mfi].getType(bx);
+
+            if (fabtyp == FabType::covered) {
+                AMREX_HOST_DEVICE_PARALLEL_FOR_4D( bx, ncomp, i, j, k, n,
+                {
+                    rfab(i,j,k,n) = bfab(i,j,k,n);
+                });
+            } else if (fabtyp == FabType::regular) {
+                AMREX_HOST_DEVICE_PARALLEL_FOR_4D( bx, ncomp, i, j, k, n,
+                {
+                    mlabeclap_adotx(i,j,k,n, rfab, xfab, afab,
+                                    AMREX_D_DECL(bxfab,byfab,bzfab),
+                                    dxinvarr, ascalar, bscalar);
+                    rfab(i,j,k,n) = bfab(i,j,k,n) - rfab(i,j,k,n);
+                });
+            } else {
+                Array4<int const> const& ccmfab = ccmask.const_array(mfi);
+                auto const& ebdata = factory->getEBData(mfi);
+                Array4<Real const> const& bebfab = (is_eb_dirichlet)
+                    ? m_eb_b_coeffs[amrlev][mglev]->const_array(mfi) : foo;
+                Array4<Real const> const& phiebfab = (is_eb_dirichlet && is_eb_inhomog)
+                    ? m_eb_phi[amrlev]->const_array(mfi) : foo;
+                AMREX_HOST_DEVICE_PARALLEL_FOR_4D( bx, ncomp, i, j, k, n,
+                {
+                    mlebabeclap_adotx(i, j, k, n, rfab, xfab, afab,
+                                      AMREX_D_DECL(bxfab,byfab,bzfab),
+                                      ccmfab, ebdata, bebfab,
+                                      is_eb_dirichlet,
+                                      phiebfab,
+                                      is_eb_inhomog, dxinvarr,
+                                      ascalar, bscalar, beta_on_centroid, phi_on_centroid);
+                    rfab(i,j,k,n) = bfab(i,j,k,n) - rfab(i,j,k,n);
+                });
+            }
+        }
+    }
+}
+
 // Red-black sweep over one box. On GPU, launch over the half box hbx and map
 // ic back to i, so that only the cells of this color get a thread. On the
 // host, loop over the full box; the kernels skip the other color. Uses hbx,

@@ -246,6 +246,10 @@ public:
     //! Apply the discrete operator to \p in on (\p amrlev,\p mglev) and store the result in \p out.
     void apply (int amrlev, int mglev, MultiFab& out, MultiFab& in, BCMode bc_mode,
                         StateMode s_mode, const MLMGBndry* bndry=nullptr) const override;
+    //! Compute `resid = b - A(in)` in one pass.
+    void applyResidual (int amrlev, int mglev, MultiFab& resid, MultiFab& in, const MultiFab& b,
+                        BCMode bc_mode, StateMode s_mode,
+                        const MLMGBndry* bndry=nullptr) const override;
     //! Compute gradients from the solution \p sol on level \p amrlev at location \p loc.
     void compGrad (int amrlev, const Array<MultiFab*,AMREX_SPACEDIM>& grad,
                            MultiFab& sol, Location loc) const final;
