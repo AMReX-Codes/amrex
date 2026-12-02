@@ -232,9 +232,15 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
 #else
     BL_PROFILE("MLTensorOp::apply()");
 
-    MLABecLaplacianT<MF>::apply(amrlev, mglev, out, in, bc_mode, s_mode, bndry);
+    if (mglev >= m_kappa[amrlev].size()) {
+        // No cross terms: the scalar stencil only needs the face ghost cells.
+        in.FillBoundary(0, AMREX_SPACEDIM, this->m_geom[amrlev][mglev].periodicity(), true);
+        this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry, true);
+        this->Fapply(amrlev, mglev, out, in);
+        return;
+    }
 
-    if (mglev >= m_kappa[amrlev].size()) { return; }
+    MLABecLaplacianT<MF>::apply(amrlev, mglev, out, in, bc_mode, s_mode, bndry);
 
     applyBCTensor(amrlev, mglev, in, bc_mode, s_mode, bndry);
 
@@ -360,6 +366,24 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
         }
     }
 #endif
+}
+
+template <typename MF>
+void
+MLTensorOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
+                         bool skip_fillboundary, int niter) const
+{
+    BL_PROFILE("MLTensorOp::smooth()");
+    for (int i = 0; i < niter; ++i) {
+        for (int redblack = 0; redblack < 2; ++redblack) {
+            if (!skip_fillboundary) {
+                sol.FillBoundary(0, AMREX_SPACEDIM, this->m_geom[amrlev][mglev].periodicity(), true);
+            }
+            this->applyBC(amrlev, mglev, sol, BCMode::Homogeneous, StateMode::Solution, nullptr, true);
+            this->Fsmooth(amrlev, mglev, sol, rhs, redblack);
+            skip_fillboundary = false;
+        }
+    }
 }
 
 template <typename MF>
