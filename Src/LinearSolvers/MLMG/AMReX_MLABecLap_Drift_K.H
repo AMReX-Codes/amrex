@@ -61,6 +61,9 @@ struct MLABecLapDriftCoeffsMA
  * \brief The row of cell (iv,n): returns the diagonal, and sets \p off to the
  * sum of the neighbor weights times \p x (when \p x is given) and \p delta to
  * the boundary folding of mlabeclap_relax_drift (when \p m is).
+ *
+ * It includes the A and B terms of MLABecLaplacian's stencil, so that apply,
+ * normalize and the relaxation use exactly the same row.
  */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
