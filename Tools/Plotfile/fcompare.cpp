@@ -369,7 +369,7 @@ int main_main()
             geom.emplace_back(pf_a.probDomain(ilev), &rb,
                               pf_a.coordSys(), isper.data());
             levsteps.push_back(pf_a.levelStep(ilev));
-            rr.emplace_back(pf_a.refRatio(ilev));
+            rr.emplace_back(pf_a.refRatioVect(ilev));
         }
         WriteMultiLevelPlotfile ("diffs", nlevels, GetVecOfConstPtrs(mf_array),
                                  plot_names, geom, pf_a.time(),

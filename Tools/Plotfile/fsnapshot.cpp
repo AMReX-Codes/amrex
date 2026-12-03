@@ -197,9 +197,9 @@ void main_main()
         datamf[idir].define(ba, DistributionMapping{ba}, 1, 0);
     }
 
-    Vector<int> rr(max_level+1,1);
+    Vector<IntVect> rr(max_level+1,IntVect(1));
     for (int ilev = max_level-1; ilev >= 0; --ilev) {
-        rr[ilev] = rr[ilev+1] * pf.refRatio(ilev);
+        rr[ilev] = rr[ilev+1] * pf.refRatioVect(ilev);
     }
 
     Real gmx = std::numeric_limits<Real>::lowest();
@@ -210,7 +210,7 @@ void main_main()
         gmx = std::max(gmx, pltmf.max(0));
         gmn = std::min(gmn, pltmf.min(0));
         if (ilev < max_level) {
-            IntVect ratio{pf.refRatio(ilev)};
+            IntVect ratio = pf.refRatioVect(ilev);
             for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                 ratio[idim] = 1;
             }
@@ -219,7 +219,7 @@ void main_main()
                 const auto& m = mask.array(mfi);
                 const auto& plt = pltmf.array(mfi);
                 const Box& bx = mfi.validbox();
-                IntVect rrlev {rr[ilev]};
+                IntVect rrlev = rr[ilev];
                 for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                     rrlev[idim] = 1;
                 }

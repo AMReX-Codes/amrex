@@ -118,7 +118,7 @@ int main(int argc, char* argv[])
             }
 
             if (ilev < fine_level) {
-                IntVect ratio{pf.refRatio(ilev)};
+                IntVect ratio = pf.refRatioVect(ilev);
                 for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                     ratio[idim] = 1;
                 }
