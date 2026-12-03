@@ -640,7 +640,7 @@ FabArrayBase::getCPC (const IntVect& dstng, const FabArrayBase& src, const IntVe
 namespace {
 
 // A copy to the ghost cells dbx of a box from the ghost cells of a neighbor,
-// which is given by its index in GhostSrcFinder::nbrs.
+// which is given by its index in GhostSrcFinder::m_nbrs.
 struct GhostSrcTag
 {
     int inb;
@@ -721,8 +721,8 @@ public:
     // Find the neighbors and the tags of box krcv.
     void define (int krcv);
 
-    std::vector<Neighbor> nbrs;
-    std::vector<GhostSrcTag> tags; // no cell is in more than one
+    std::vector<Neighbor> m_nbrs;
+    std::vector<GhostSrcTag> m_tags; // no cell is in more than one
 
 private:
     struct Part { Box bx; int rank; int sector; };
@@ -760,8 +760,8 @@ private:
 
 void GhostSrcFinder::define (int krcv)
 {
-    tags.clear();
-    nbrs.clear();
+    m_tags.clear();
+    m_nbrs.clear();
 
     const BoxArray& ba = *m_ba;
     const Box& vbx = ba[krcv];
@@ -778,7 +778,7 @@ void GhostSrcFinder::define (int krcv)
         for (auto const& is : m_isects)
         {
             const Box& bx = ba[is.first] - pit;
-            nbrs.push_back({is.first, pit, bx});
+            m_nbrs.push_back({is.first, pit, bx});
             const Box& b = bx & gbx;
             if (!b.ok()) { continue; }
             for_each_rank_part(b, vbx, [&] (Box const& part, int rank, int sector)
@@ -813,10 +813,10 @@ void GhostSrcFinder::define (int krcv)
 
     // The part of gbx with the valid and source cells of each neighbor.
     m_sbx.clear();
-    for (auto const& nb : nbrs) {
+    for (auto const& nb : m_nbrs) {
         m_sbx.push_back(amrex::grow(nb.bx,m_ng_src) & gbx);
     }
-    const int nnbrs = static_cast<int>(nbrs.size());
+    const int nnbrs = static_cast<int>(m_nbrs.size());
 
     for (auto const& dst : m_dsts)
     {
@@ -826,7 +826,7 @@ void GhostSrcFinder::define (int krcv)
         {
             const Box& sbx = m_sbx[inb] & dst.bx;
             if (!sbx.ok()) { continue; }
-            for_each_rank_part(sbx, nbrs[inb].bx, [&] (Box const& src, int rank, int)
+            for_each_rank_part(sbx, m_nbrs[inb].bx, [&] (Box const& src, int rank, int)
             {
                 if (rank > 0 && rank < dst.rank) { m_srcs.push_back({src, rank, inb}); }
             });
@@ -847,7 +847,7 @@ void GhostSrcFinder::define (int krcv)
             }
             m_bl_done.join(m_bl);
             for (auto const& b : m_bl) {
-                tags.push_back({src.inb, b});
+                m_tags.push_back({src.inb, b});
             }
         }
     }
@@ -910,7 +910,7 @@ void define_fb_ghost_src (FabArrayBase::FB& fb, FabArrayBase const& fa)
         const int dst_owner = dm[krcv];
 
         finder.define(krcv);
-        auto const& nbrs = finder.nbrs;
+        auto const& nbrs = finder.m_nbrs;
         const int nnbrs = static_cast<int>(nbrs.size());
 
         bl_local.clear();
@@ -958,7 +958,7 @@ void define_fb_ghost_src (FabArrayBase::FB& fb, FabArrayBase const& fa)
 
             // The ghost cells that are sources in the neighbor.
             bool has_ghost_src = false;
-            for (auto const& tag : finder.tags) {
+            for (auto const& tag : finder.m_tags) {
                 if (tag.inb == inb) {
                     bl.push_back(tag.dbx);
                     has_ghost_src = true;
