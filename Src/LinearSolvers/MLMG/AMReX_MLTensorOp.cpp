@@ -240,9 +240,9 @@ MLTensorOpT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const 
 #if (AMREX_SPACEDIM == 1)
     MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
 #else
-    // A derived operator may have its own apply.  MG levels without cross
-    // terms use the default too, which the parent forwards to.
-    if (typeid(*this) != typeid(MLTensorOpT<MF>) || mglev >= m_kappa[amrlev].size()) {
+    // MG levels without cross terms use the default, which the parent
+    // forwards to.
+    if (mglev >= m_kappa[amrlev].size()) {
         MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
         return;
     }
