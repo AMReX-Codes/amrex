@@ -36,6 +36,8 @@ public:
     using RT  = typename MF::value_type;
 
     using BCType = LinOpBCType;
+    using BCMode    = typename MLLinOpT<MF>::BCMode;
+    using StateMode = typename MLLinOpT<MF>::StateMode;
     using Location  = typename MLLinOpT<MF>::Location;
 
     //! Construct an empty operator; call define() before using it.
@@ -114,6 +116,10 @@ public:
     [[nodiscard]] bool isBottomSingular () const final { return m_is_singular[0]; }
     //! Apply the discrete Laplacian to \p in at (\p amrlev,\p mglev), storing the result in \p out.
     void Fapply (int amrlev, int mglev, MF& out, const MF& in) const final;
+    //! Compute `resid = b - A(in)` in one pass.
+    void applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                        BCMode bc_mode, StateMode s_mode,
+                        const MLMGBndryT<MF>* bndry=nullptr) const final;
     //! Perform a smoothing sweep on (\p amrlev,\p mglev).  \p redblack selects the red (0) or black (1) half of the grid.
     void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs, int redblack) const final;
     /**
@@ -388,6 +394,66 @@ MLPoissonT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) const
                 }
 #endif
             }
+        }
+    }
+}
+
+template <typename MF>
+void
+MLPoissonT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                               BCMode bc_mode, StateMode s_mode,
+                               const MLMGBndryT<MF>* bndry) const
+{
+    // A derived operator may have its own apply.
+    if (typeid(*this) != typeid(MLPoissonT<MF>) || this->m_overset_mask[amrlev][mglev] ||
+        this->m_has_metric_term || this->hasHiddenDimension())
+    {
+        MLCellLinOpT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLPoisson::applyResidual()");
+
+    this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry);
+
+    const Real* dxinv = this->m_geom[amrlev][mglev].InvCellSize();
+
+    AMREX_D_TERM(const RT dhx = RT(dxinv[0]*dxinv[0]);,
+                 const RT dhy = RT(dxinv[1]*dxinv[1]);,
+                 const RT dhz = RT(dxinv[2]*dxinv[2]););
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && resid.isFusingCandidate()) {
+        auto const& xma = in.const_arrays();
+        auto const& rma = resid.arrays();
+        auto const& bma = b.const_arrays();
+        ParallelFor(resid,
+        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
+        {
+            mlpoisson_adotx(AMREX_D_DECL(i,j,k), rma[box_no], xma[box_no],
+                            AMREX_D_DECL(dhx,dhy,dhz));
+            rma[box_no](i,j,k) = bma[box_no](i,j,k) - rma[box_no](i,j,k);
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+    } else
+#endif
+    {
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(resid, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            const auto& xfab = in.const_array(mfi);
+            const auto& rfab = resid.array(mfi);
+            const auto& bfab = b.const_array(mfi);
+            AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bx, i, j, k,
+            {
+                mlpoisson_adotx(AMREX_D_DECL(i,j,k), rfab, xfab, AMREX_D_DECL(dhx,dhy,dhz));
+                rfab(i,j,k) = bfab(i,j,k) - rfab(i,j,k);
+            });
         }
     }
 }

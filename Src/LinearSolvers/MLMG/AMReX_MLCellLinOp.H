@@ -216,6 +216,17 @@ public:
      */
     void apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                         StateMode s_mode, const MLMGBndryT<MF>* bndry=nullptr) const override;
+
+    /**
+     * \brief Compute `resid = b - A(in)` on the valid region, with boundary
+     * conditions applied to `in` as in apply().
+     *
+     * The default calls apply() and subtracts.  An operator may override it
+     * to compute the residual in a single pass.
+     */
+    virtual void applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                BCMode bc_mode, StateMode s_mode,
+                                const MLMGBndryT<MF>* bndry=nullptr) const;
     /**
      * \brief Perform `niter` smoothing iterations on the supplied residual equation.
      *
@@ -1599,6 +1610,16 @@ MLCellLinOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
 
 template <typename MF>
 void
+MLCellLinOpT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                 BCMode bc_mode, StateMode s_mode,
+                                 const MLMGBndryT<MF>* bndry) const
+{
+    apply(amrlev, mglev, resid, in, bc_mode, s_mode, bndry);
+    MF::Xpay(resid, RT(-1.0), b, 0, 0, this->getNComp(), IntVect(0));
+}
+
+template <typename MF>
+void
 MLCellLinOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
                           bool skip_fillboundary, int niter) const
 {
@@ -1620,16 +1641,13 @@ MLCellLinOpT<MF>::solutionResidual (int amrlev, MF& resid, MF& x, const MF& b,
                                     const MF* crse_bcdata)
 {
     BL_PROFILE("MLCellLinOp::solutionResidual()");
-    const int ncomp = this->getNComp();
     if (crse_bcdata != nullptr) {
         updateSolBC(amrlev, *crse_bcdata);
     }
     const int mglev = 0;
-    apply(amrlev, mglev, resid, x, BCMode::Inhomogeneous, StateMode::Solution,
-          m_bndry_sol[amrlev].get());
-
     AMREX_ASSERT(resid.nComp() == b.nComp());
-    MF::Xpay(resid, RT(-1.0), b, 0, 0, ncomp, IntVect(0));
+    applyResidual(amrlev, mglev, resid, x, b, BCMode::Inhomogeneous, StateMode::Solution,
+                  m_bndry_sol[amrlev].get());
 }
 
 template <typename MF>
@@ -1647,7 +1665,6 @@ MLCellLinOpT<MF>::correctionResidual (int amrlev, int mglev, MF& resid, MF& x, c
                                       BCMode bc_mode, const MF* crse_bcdata)
 {
     BL_PROFILE("MLCellLinOp::correctionResidual()");
-    const int ncomp = this->getNComp();
     if (bc_mode == BCMode::Inhomogeneous)
     {
         if (crse_bcdata)
@@ -1655,16 +1672,14 @@ MLCellLinOpT<MF>::correctionResidual (int amrlev, int mglev, MF& resid, MF& x, c
             AMREX_ASSERT(mglev == 0 && amrlev > 0);
             updateCorBC(amrlev, *crse_bcdata);
         }
-        apply(amrlev, mglev, resid, x, BCMode::Inhomogeneous, StateMode::Correction,
-              m_bndry_cor[amrlev].get());
+        applyResidual(amrlev, mglev, resid, x, b, BCMode::Inhomogeneous, StateMode::Correction,
+                      m_bndry_cor[amrlev].get());
     }
     else
     {
         AMREX_ASSERT(crse_bcdata == nullptr);
-        apply(amrlev, mglev, resid, x, BCMode::Homogeneous, StateMode::Correction, nullptr);
+        applyResidual(amrlev, mglev, resid, x, b, BCMode::Homogeneous, StateMode::Correction, nullptr);
     }
-
-    MF::Xpay(resid, Real(-1.0), b, 0, 0, ncomp, IntVect(0));
 }
 
 template <typename MF>

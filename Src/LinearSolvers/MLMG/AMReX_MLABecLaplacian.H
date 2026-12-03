@@ -26,6 +26,8 @@ public:
     using RT  = typename MF::value_type;
 
     using BCType = LinOpBCType;
+    using BCMode    = typename MLLinOpT<MF>::BCMode;
+    using StateMode = typename MLLinOpT<MF>::StateMode;
     using Location  = typename MLLinOpT<MF>::Location;
 
     //! Construct an empty operator; call define() before solving.
@@ -188,6 +190,10 @@ public:
      * storing L(\p in) in \p out.
      */
     void Fapply (int amrlev, int mglev, MF& out, const MF& in) const override;
+    //! Compute `resid = b - A(in)` in one pass.
+    void applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                        BCMode bc_mode, StateMode s_mode,
+                        const MLMGBndryT<MF>* bndry=nullptr) const override;
     /**
      * \brief Perform one smoothing pass on (\p amrlev,\p mglev) updating
      * \p sol against \p rhs.  \p redblack selects the red (0) or black (1)
@@ -1050,6 +1056,85 @@ MLABecLaplacianT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) cons
                                     dxinv, ascalar, bscalar);
                 });
             }
+        }
+    }
+}
+
+template <typename MF>
+void
+MLABecLaplacianT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                     BCMode bc_mode, StateMode s_mode,
+                                     const MLMGBndryT<MF>* bndry) const
+{
+    // A derived operator may have its own apply.
+    if (typeid(*this) != typeid(MLABecLaplacianT<MF>) || this->m_overset_mask[amrlev][mglev] ||
+        this->hasHiddenDimension())
+    {
+        MLCellLinOpT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLABecLaplacian::applyResidual()");
+
+    this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry);
+
+    const MF& acoef = m_a_coeffs[amrlev][mglev];
+    AMREX_D_TERM(const MF& bxcoef = m_b_coeffs[amrlev][mglev][0];,
+                 const MF& bycoef = m_b_coeffs[amrlev][mglev][1];,
+                 const MF& bzcoef = m_b_coeffs[amrlev][mglev][2];);
+
+    const GpuArray<RT,AMREX_SPACEDIM> dxinv
+        {AMREX_D_DECL(static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(0)),
+                      static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(1)),
+                      static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(2)))};
+
+    const RT ascalar = m_a_scalar;
+    const RT bscalar = m_b_scalar;
+
+    const int ncomp = this->getNComp();
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        const auto& xma = in.const_arrays();
+        const auto& rma = resid.arrays();
+        const auto& bma = b.const_arrays();
+        const auto& ama = acoef.const_arrays();
+        AMREX_D_TERM(const auto& bxma = bxcoef.const_arrays();,
+                     const auto& byma = bycoef.const_arrays();,
+                     const auto& bzma = bzcoef.const_arrays(););
+        ParallelFor(resid, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+        {
+            mlabeclap_adotx(i,j,k,n, rma[box_no], xma[box_no], ama[box_no],
+                            AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                            dxinv, ascalar, bscalar);
+            rma[box_no](i,j,k,n) = bma[box_no](i,j,k,n) - rma[box_no](i,j,k,n);
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+    } else
+#endif
+    {
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(resid, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.tilebox();
+            const auto& xfab = in.const_array(mfi);
+            const auto& rfab = resid.array(mfi);
+            const auto& bfab = b.const_array(mfi);
+            const auto& afab = acoef.const_array(mfi);
+            AMREX_D_TERM(const auto& bxfab = bxcoef.const_array(mfi);,
+                         const auto& byfab = bycoef.const_array(mfi);,
+                         const auto& bzfab = bzcoef.const_array(mfi););
+            AMREX_HOST_DEVICE_PARALLEL_FOR_4D(bx, ncomp, i, j, k, n,
+            {
+                mlabeclap_adotx(i,j,k,n, rfab, xfab, afab, AMREX_D_DECL(bxfab,byfab,bzfab),
+                                dxinv, ascalar, bscalar);
+                rfab(i,j,k,n) = bfab(i,j,k,n) - rfab(i,j,k,n);
+            });
         }
     }
 }
