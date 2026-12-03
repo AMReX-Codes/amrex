@@ -51,6 +51,17 @@ void poly_interp_coeff (T xInt, T const* AMREX_RESTRICT x, T* AMREX_RESTRICT c) 
     }
 }
 
+//! Maximum order of the Dirichlet boundary extrapolation: \p maxorder, but at
+//! most 3 when the boundary value is more than 1.5 cells from the face (\p bcl
+//! times \p dxinv, e.g. 2 at ratio-4 coarse/fine faces). Order 4 there makes
+//! multigrid diverge.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+int lo_bc_maxorder (int maxorder, T bcl, T dxinv) noexcept
+{
+    return ((maxorder > 3) && (bcl*dxinv > T(1.51))) ? 3 : maxorder;
+}
+
 }
 
 #endif

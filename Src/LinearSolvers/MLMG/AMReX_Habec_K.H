@@ -41,6 +41,7 @@ namespace amrex::detail {
     void comp_bf (Real& bf1, Real& bf2, Real& bf3, Real sb, Real h, int bct, Real bcl,
                   int order)
     {
+        order = lo_bc_maxorder(order, bcl, Real(1.0)/h);
         if (order == 4 && bct == AMREX_LO_DIRICHLET) {
             Real const fac = sb / (h*h);
             Real x[4] = {-bcl/h, Real(0.5), Real(1.5), Real(2.5)};

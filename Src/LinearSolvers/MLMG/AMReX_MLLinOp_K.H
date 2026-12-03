@@ -47,7 +47,7 @@ void mllinop_apply_bc_x (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
         GpuArray<T,4> x{{-bcl * dxinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -123,7 +123,7 @@ void mllinop_apply_bc_x (int side, int i, int j, int k, int blen,
         }
         case AMREX_LO_DIRICHLET:
         {
-            const int NX = amrex::min(blen+1, maxorder);
+            const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
             GpuArray<T,4> x{{-bcl * dxinv, T(0.5), T(1.5), T(2.5)}};
             GpuArray<T,4> coef{};
             poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -194,7 +194,7 @@ void mllinop_apply_bc_y (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
         GpuArray<T,4> x{{-bcl * dyinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -246,7 +246,7 @@ void mllinop_apply_bc_y (int side, int i, int j, int k, int blen,
         }
         case AMREX_LO_DIRICHLET:
         {
-            const int NX = amrex::min(blen+1, maxorder);
+            const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
             GpuArray<T,4> x{{-bcl * dyinv, T(0.5), T(1.5), T(2.5)}};
             GpuArray<T,4> coef{};
             poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -317,7 +317,7 @@ void mllinop_apply_bc_z (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
         GpuArray<T,4> x{{-bcl * dzinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -369,7 +369,7 @@ void mllinop_apply_bc_z (int side, int i, int j, int k, int blen,
         }
         case AMREX_LO_DIRICHLET:
         {
-            const int NX = amrex::min(blen+1, maxorder);
+            const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
             GpuArray<T,4> x{{-bcl * dzinv, T(0.5), T(1.5), T(2.5)}};
             GpuArray<T,4> coef{};
             poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -435,7 +435,7 @@ void mllinop_comp_interp_coef0_x (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
         GpuArray<T,4> x{{-bcl * dxinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -472,7 +472,7 @@ void mllinop_comp_interp_coef0_x (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
         GpuArray<T,4> x{{-bcl * dxinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -516,7 +516,7 @@ void mllinop_comp_interp_coef0_y (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
         GpuArray<T,4> x{{-bcl * dyinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -553,7 +553,7 @@ void mllinop_comp_interp_coef0_y (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
         GpuArray<T,4> x{{-bcl * dyinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -597,7 +597,7 @@ void mllinop_comp_interp_coef0_z (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
         GpuArray<T,4> x{{-bcl * dzinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -634,7 +634,7 @@ void mllinop_comp_interp_coef0_z (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
         GpuArray<T,4> x{{-bcl * dzinv, T(0.5), T(1.5), T(2.5)}};
         GpuArray<T,4> coef{};
         poly_interp_coeff(-T(0.5), x.data(), NX, coef.data());
@@ -681,7 +681,7 @@ void mllinop_comp_interp_coef0_x_eb (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
         GpuArray<Real,4> x{{-bcl * dxinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
@@ -737,7 +737,7 @@ void mllinop_comp_interp_coef0_x_eb (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dxinv));
         GpuArray<Real,4> x{{-bcl * dxinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
@@ -800,7 +800,7 @@ void mllinop_comp_interp_coef0_y_eb (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
         GpuArray<Real,4> x{{-bcl * dyinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
@@ -856,7 +856,7 @@ void mllinop_comp_interp_coef0_y_eb (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dyinv));
         GpuArray<Real,4> x{{-bcl * dyinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
@@ -919,7 +919,7 @@ void mllinop_comp_interp_coef0_z_eb (int side, Box const& box, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
         GpuArray<Real,4> x{{-bcl * dzinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
@@ -975,7 +975,7 @@ void mllinop_comp_interp_coef0_z_eb (int side, int i, int j, int k, int blen,
     }
     case AMREX_LO_DIRICHLET:
     {
-        const int NX = amrex::min(blen+1, maxorder);
+        const int NX = amrex::min(blen+1, lo_bc_maxorder(maxorder, bcl, dzinv));
         GpuArray<Real,4> x{{-bcl * dzinv, Real(0.5), Real(1.5), Real(2.5)}};
         Array2D<Real, 0, 3, 0, 2> coef{};
         for (int r = 0; r <= maxorder-2; ++r) {
