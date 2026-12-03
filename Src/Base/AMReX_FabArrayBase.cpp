@@ -637,16 +637,421 @@ FabArrayBase::getCPC (const IntVect& dstng, const FabArrayBase& src, const IntVe
 // Some stuff for fill boundary
 //
 
+namespace {
+
+// Width of the ghost cells that are sources, see FabArrayBase::setFaceGhostSource().
+IntVect ghost_src_width (Array<bool,AMREX_SPACEDIM> const& face_ghost_src, IntVect const& nghost)
+{
+    IntVect ng_src(0);
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        if (face_ghost_src[d]) { ng_src[d] = nghost[d]; }
+    }
+    return ng_src;
+}
+
+// A copy to the ghost cells dbx of a box from the ghost cells of a neighbor,
+// which is given by its index in GhostSrcFinder::nbrs.
+struct GhostSrcTag
+{
+    int inb;
+    Box dbx;
+};
+
+// Split box b into parts that are each on one side of box ref in every
+// direction, and call f(part, rank, sector). The rank is the number of
+// directions in which the part is outside ref, and the sector tells on which
+// side of ref it is in each direction.
+template <typename F>
+void for_each_rank_part (Box const& b, Box const& ref, F const& f)
+{
+    // In each direction, the non-empty ones of below, inside and above ref.
+    int lo[AMREX_SPACEDIM][3];
+    int hi[AMREX_SPACEDIM][3];
+    int side[AMREX_SPACEDIM][3];
+    int n[AMREX_SPACEDIM];
+    for (int d = 0, stride = 1; d < AMREX_SPACEDIM; ++d, stride *= 3) {
+        const int blo = b.smallEnd(d), bhi = b.bigEnd(d);
+        const int rlo = ref.smallEnd(d), rhi = ref.bigEnd(d);
+        int m = 0;
+        if (blo < rlo) {
+            lo[d][m] = blo; hi[d][m] = std::min(bhi,rlo-1); side[d][m] = 0; ++m;
+        }
+        if (std::max(blo,rlo) <= std::min(bhi,rhi)) {
+            lo[d][m] = std::max(blo,rlo); hi[d][m] = std::min(bhi,rhi); side[d][m] = stride; ++m;
+        }
+        if (bhi > rhi) {
+            lo[d][m] = std::max(blo,rhi+1); hi[d][m] = bhi; side[d][m] = 2*stride; ++m;
+        }
+        if (m == 0) { return; }
+        n[d] = m;
+    }
+    int idx[AMREX_SPACEDIM] = {};
+    Box part = b;
+    while (true) {
+        int rank = 0;
+        int sector = 0;
+        for (int d = 0, stride = 1; d < AMREX_SPACEDIM; ++d, stride *= 3) {
+            part.setSmall(d, lo[d][idx[d]]);
+            part.setBig  (d, hi[d][idx[d]]);
+            if (side[d][idx[d]] != stride) { ++rank; }
+            sector += side[d][idx[d]];
+        }
+        f(part, rank, sector);
+        int d = 0;
+        for (; d < AMREX_SPACEDIM; ++d) {
+            if (++idx[d] < n[d]) { break; }
+            idx[d] = 0;
+        }
+        if (d == AMREX_SPACEDIM) { break; }
+    }
+}
+
+// Finds the ghost cells of a box that are filled from the ghost cells of
+// other boxes, see FabArrayBase::setFaceGhostSource(). ng_src is nghost in the
+// source directions and zero in the others. The rank of a cell in a box is
+// the number of directions in which it is outside the valid box. A cell is
+// filled from one box where it is a source of lower rank, the lowest there
+// is. The sender and the receiver must both use this class, so that their
+// tags match.
+class GhostSrcFinder
+{
+public:
+    // A box with valid or source cells in the grown receiving box. bx is its
+    // valid box shifted to where the receiving box sees it, so a source cell
+    // is the destination cell plus shift.
+    struct Neighbor { int k; IntVect shift; Box bx; };
+
+    GhostSrcFinder (BoxArray const& ba, IntVect const& nghost, IntVect const& ng_src,
+                    std::vector<IntVect> const& pshifts)
+        : m_ba(&ba), m_nghost(nghost), m_ng_src(ng_src), m_pshifts(&pshifts),
+          m_bl(ba.ixType()), m_bl_tmp(ba.ixType()), m_bl_diff(ba.ixType()),
+          m_bl_done(ba.ixType())
+    {}
+
+    // Find the neighbors and the tags of box krcv.
+    void define (int krcv);
+
+    std::vector<Neighbor> nbrs;
+    std::vector<GhostSrcTag> tags; // no cell is in more than one
+
+private:
+    struct Part { Box bx; int rank; int sector; };
+    struct Source { Box bx; int rank; int inb; };
+
+    static constexpr int nsectors = AMREX_D_TERM(3,*3,*3);
+
+    void remove (Box const& b) // remove b from m_bl
+    {
+        m_bl_tmp.clear();
+        for (auto const& c : m_bl) {
+            if (c.intersects(b)) {
+                amrex::boxDiff(m_bl_diff, c, b);
+                m_bl_tmp.join(m_bl_diff);
+            } else {
+                m_bl_tmp.push_back(c);
+            }
+        }
+        std::swap(m_bl, m_bl_tmp);
+    }
+
+    BoxArray const* m_ba;
+    IntVect m_nghost;
+    IntVect m_ng_src;
+    std::vector<IntVect> const* m_pshifts;
+
+    // work space
+    std::vector< std::pair<int,Box> > m_isects;
+    std::vector<Part> m_valid_parts;
+    std::vector<Part> m_dsts;
+    std::vector<Source> m_srcs;
+    std::vector<Box> m_sbx;
+    BoxList m_bl, m_bl_tmp, m_bl_diff, m_bl_done;
+};
+
+void GhostSrcFinder::define (int krcv)
+{
+    tags.clear();
+    nbrs.clear();
+
+    const BoxArray& ba = *m_ba;
+    const Box& vbx = ba[krcv];
+    const Box& gbx = amrex::grow(vbx, m_nghost);
+
+    // Only the ghost cells outside in more than one direction can be
+    // destinations. Find the parts of them that are valid in some box, and
+    // the sectors that a single box covers, which is the common case.
+    m_valid_parts.clear();
+    bool covered[nsectors] = {};
+    for (auto const& pit : *m_pshifts)
+    {
+        ba.intersections(gbx+pit, m_isects, false, m_ng_src);
+        for (auto const& is : m_isects)
+        {
+            const Box& bx = ba[is.first] - pit;
+            nbrs.push_back({is.first, pit, bx});
+            const Box& b = bx & gbx;
+            if (!b.ok()) { continue; }
+            for_each_rank_part(b, vbx, [&] (Box const& part, int rank, int sector)
+            {
+                if (rank < 2 || covered[sector]) { return; }
+                bool full = true;
+                for (int d = 0, m = sector; d < AMREX_SPACEDIM; ++d, m /= 3) {
+                    const int len = (m%3 == 1) ? vbx.length(d) : m_nghost[d];
+                    full = full && (part.length(d) == len);
+                }
+                if (full) {
+                    covered[sector] = true;
+                } else {
+                    m_valid_parts.push_back({part, rank, sector});
+                }
+            });
+        }
+    }
+
+    m_dsts.clear();
+    for_each_rank_part(gbx, vbx, [&] (Box const& part, int rank, int sector)
+    {
+        if (rank < 2 || covered[sector]) { return; }
+        m_bl.clear();
+        m_bl.push_back(part);
+        for (auto const& vp : m_valid_parts) {
+            if (vp.sector == sector) { remove(vp.bx); }
+        }
+        for (auto const& b : m_bl) { m_dsts.push_back({b, rank, sector}); }
+    });
+    if (m_dsts.empty()) { return; }
+
+    // The part of gbx with the valid and source cells of each neighbor.
+    m_sbx.clear();
+    for (auto const& nb : nbrs) {
+        m_sbx.push_back(amrex::grow(nb.bx,m_ng_src) & gbx);
+    }
+    const int nnbrs = static_cast<int>(nbrs.size());
+
+    for (auto const& dst : m_dsts)
+    {
+        // The sources of lower rank than dst that overlap it.
+        m_srcs.clear();
+        for (int inb = 0; inb < nnbrs; ++inb)
+        {
+            const Box& sbx = m_sbx[inb] & dst.bx;
+            if (!sbx.ok()) { continue; }
+            for_each_rank_part(sbx, nbrs[inb].bx, [&] (Box const& src, int rank, int)
+            {
+                if (rank > 0 && rank < dst.rank) { m_srcs.push_back({src, rank, inb}); }
+            });
+        }
+
+        m_bl_done.clear();
+        for (auto const& src : m_srcs)
+        {
+            m_bl.clear();
+            m_bl.push_back(src.bx);
+            // Remove the cells that are sources of lower rank in some box,
+            // and those that have a source already.
+            for (auto const& low : m_srcs) {
+                if (low.rank < src.rank && low.bx.intersects(src.bx)) { remove(low.bx); }
+            }
+            for (auto const& done : m_bl_done) {
+                if (done.intersects(src.bx)) { remove(done); }
+            }
+            m_bl_done.join(m_bl);
+            for (auto const& b : m_bl) {
+                tags.push_back({src.inb, b});
+            }
+        }
+    }
+}
+
+// Build the FillBoundary or FillBoundaryAndSync metadata with ghost cell
+// sources, see FabArrayBase::setFaceGhostSource().
+void define_fb_ghost_src (FabArrayBase::FB& fb, FabArrayBase const& fa)
+{
+    const int                  MyProc = ParallelDescriptor::MyProc();
+    const BoxArray&            ba     = fa.boxArray();
+    const DistributionMapping& dm     = fa.DistributionMap();
+    const Vector<int>&         imap   = fa.IndexArray();
+    const int nlocal = static_cast<int>(imap.size());
+
+    const IntVect& nghost = fb.m_ngrow;
+    const IntVect& ng_src = ghost_src_width(fb.m_face_ghost_src, nghost);
+    const bool override_sync = fb.m_override_sync;
+
+    // A ghost cell source can be nghost away from the box it belongs to.
+    const std::vector<IntVect>& pshifts = fb.m_period.shiftIntVect
+        (nghost+ng_src+ba.ixType().toIntVect());
+
+    GhostSrcFinder finder(ba, nghost, ng_src, pshifts);
+
+    // With override_sync, no cell is in more than one tag.
+    bool check_local = false, check_remote = false;
+    if (!override_sync) {
+#if defined(AMREX_USE_GPU)
+        check_local = true;
+        check_remote = true;
+#elif defined(AMREX_USE_OMP)
+        if (omp_get_max_threads() > 1) {
+            check_local = true;
+            check_remote = true;
+        }
+#endif
+        if (ParallelDescriptor::TeamSize() > 1) {
+            check_local = true;
+        }
+    }
+
+    fb.m_threadsafe_loc = true;
+    fb.m_threadsafe_rcv = true;
+
+    BoxList bl(ba.ixType());
+    BoxList bl_tmp(ba.ixType());
+    BoxList bl_local(ba.ixType());
+    BoxList bl_remote(ba.ixType());
+
+    // Make the tags of box krcv, which is a box of this process if is_local
+    // is true, and a box that this process sends to otherwise.
+    auto tag_box = [&] (int krcv, bool is_local)
+    {
+        const Box& vbx = ba[krcv];
+        const Box& gbx = amrex::grow(vbx, nghost);
+        const int dst_owner = dm[krcv];
+
+        finder.define(krcv);
+        auto const& nbrs = finder.nbrs;
+        const int nnbrs = static_cast<int>(nbrs.size());
+
+        bl_local.clear();
+        bl_remote.clear();
+
+        for (int inb = 0; inb < nnbrs; ++inb)
+        {
+            const int ksnd = nbrs[inb].k;
+            const IntVect& shift = nbrs[inb].shift;
+            const int src_owner = dm[ksnd];
+
+            const bool is_local_copy = is_local && ParallelDescriptor::sameTeam(src_owner);
+            const bool is_recv = is_local && !is_local_copy && (MyProc == dst_owner);
+            const bool is_send = !is_local && (MyProc == src_owner);
+            if (!is_local_copy && !is_recv && !is_send) { continue; }
+
+            // The ghost cells that are valid in the neighbor.
+            bl.clear();
+            const Box& dst_bx = nbrs[inb].bx & gbx;
+            if (dst_bx.ok() && (ksnd != krcv || shift != 0)) {
+                if (!override_sync) {
+                    bl = amrex::boxDiff(dst_bx, vbx);
+                } else {
+                    // The same rule as in FB::tag_one_box.
+                    if (ksnd < krcv || (ksnd == krcv && shift < IntVect::TheZeroVector())) {
+                        bl.push_back(dst_bx); // valid cells are allowed to override valid cells
+                    } else {
+                        bl = amrex::boxDiff(dst_bx, vbx); // exclude valid cells
+                    }
+                    for (auto const& o_nb : nbrs) {
+                        const Box& o_dst_bx = o_nb.bx & gbx;
+                        if ((o_nb.k < ksnd || (o_nb.k == ksnd && o_nb.shift < shift))
+                            && (o_nb.k != krcv || o_nb.shift != 0)
+                            && o_dst_bx.intersects(dst_bx))
+                        {
+                            bl_tmp.clear();
+                            for (auto const& b : bl) {
+                                bl_tmp.join(amrex::boxDiff(b, o_dst_bx));
+                            }
+                            std::swap(bl, bl_tmp);
+                        }
+                    }
+                }
+            }
+
+            // The ghost cells that are sources in the neighbor.
+            bool has_ghost_src = false;
+            for (auto const& tag : finder.tags) {
+                if (tag.inb == inb) {
+                    bl.push_back(tag.dbx);
+                    has_ghost_src = true;
+                }
+            }
+            if (has_ghost_src) { bl.simplify(); }
+
+            for (auto const& b : bl)
+            {
+                if (is_local_copy) {
+                    const BoxList tilelist(b, FabArrayBase::comm_tile_size);
+                    for (auto const& tbx : tilelist) {
+                        fb.m_LocTags->emplace_back(tbx, tbx+shift, krcv, ksnd);
+                    }
+                    if (check_local) { bl_local.push_back(b); }
+                } else if (is_recv) {
+                    (*fb.m_RcvTags)[src_owner].emplace_back(b, b+shift, krcv, ksnd);
+                    if (check_remote) { bl_remote.push_back(b); }
+                } else {
+                    (*fb.m_SndTags)[dst_owner].emplace_back(b, b+shift, krcv, ksnd);
+                }
+            }
+        }
+
+        if (check_local && (bl_local.size() > 1)
+            && ! BoxArray(bl_local).isDisjoint())
+        {
+            fb.m_threadsafe_loc = false;
+            check_local = false; // No need to check anymore
+        }
+
+        if (check_remote && (bl_remote.size() > 1)
+            && ! BoxArray(bl_remote).isDisjoint())
+        {
+            fb.m_threadsafe_rcv = false;
+            check_remote = false; // No need to check anymore
+        }
+    };
+
+    for (int i = 0; i < nlocal; ++i) {
+        tag_box(imap[i], true);
+    }
+
+    if (ParallelDescriptor::NProcs() > 1)
+    {
+        // The boxes of other processes that the boxes here may send to. A
+        // box can send without its valid box reaching their ghost cells.
+        std::set<int> receivers;
+        std::vector< std::pair<int,Box> > isects;
+        for (int i = 0; i < nlocal; ++i) {
+            const Box& bxsnd = amrex::grow(ba[imap[i]], ng_src);
+            for (auto const& pit : pshifts) {
+                ba.intersections(bxsnd+pit, isects, false, nghost);
+                for (auto const& is : isects) {
+                    if (!ParallelDescriptor::sameTeam(dm[is.first])) {
+                        receivers.insert(is.first);
+                    }
+                }
+            }
+        }
+        for (int krcv : receivers) {
+            tag_box(krcv, false);
+        }
+
+        // We need to fix the order so that the send and recv processes match.
+        for (auto* tags : {fb.m_SndTags.get(), fb.m_RcvTags.get()}) {
+            for (auto& kv : *tags) {
+                std::sort(kv.second.begin(), kv.second.end());
+            }
+        }
+    }
+}
+
+}
+
 FabArrayBase::FB::FB (const FabArrayBase& fa, const IntVect& nghost,
                       bool cross, const Periodicity& period,
                       bool enforce_periodicity_only, bool override_sync,
-                      bool multi_ghost, IntVect const& sumboundary_src_nghost)
+                      bool multi_ghost, IntVect const& sumboundary_src_nghost,
+                      Array<bool,AMREX_SPACEDIM> const& face_ghost_src)
     : m_id(comm_meta_data_id++),
       m_typ(fa.boxArray().ixType()), m_crse_ratio(fa.boxArray().crseRatio()),
       m_ngrow(nghost), m_sb_snghost(sumboundary_src_nghost),
       m_cross(cross), m_epo(enforce_periodicity_only),
       m_override_sync(override_sync),  m_period(period),
-      m_multi_ghost(multi_ghost)
+      m_multi_ghost(multi_ghost), m_face_ghost_src(face_ghost_src)
 {
     BL_PROFILE("FabArrayBase::FB::FB()");
 
@@ -655,7 +1060,11 @@ FabArrayBase::FB::FB (const FabArrayBase& fa, const IntVect& nghost,
     m_RcvTags = std::make_unique<CopyComTag::MapOfCopyComTagContainers>();
 
     if (!fa.IndexArray().empty()) {
-        if (enforce_periodicity_only) {
+        const Array<bool,AMREX_SPACEDIM> no_face_ghost_src{};
+        if (m_face_ghost_src != no_face_ghost_src) {
+            BL_ASSERT(!m_cross && !m_epo && !m_multi_ghost && !m_sb_snghost.allGE(0));
+            define_fb_ghost_src(*this, fa);
+        } else if (enforce_periodicity_only) {
             BL_ASSERT(m_cross==false);
             define_epo(fa);
         } else if (override_sync) {
@@ -1312,6 +1721,18 @@ FabArrayBase::getFB (const IntVect& nghost, const Periodicity& period,
     BL_PROFILE("FabArrayBase::getFB()");
 
     BL_ASSERT(getBDKey() == m_bdkey);
+
+    // Only FillBoundary without cross and FillBoundaryAndSync use the ghost
+    // cell sources, and only in more than one dimension.
+    Array<bool,AMREX_SPACEDIM> face_ghost_src{};
+    if (AMREX_SPACEDIM > 1 && !cross && !enforce_periodicity_only &&
+        !sumboundary_src_nghost.allGE(0))
+    {
+        for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+            face_ghost_src[dir] = m_face_ghost_src[dir] && (nghost[dir] > 0);
+        }
+    }
+
     std::pair<FBCacheIter,FBCacheIter> er_it = m_TheFBCache.equal_range(m_bdkey);
     for (auto it = er_it.first; it != er_it.second; ++it)
     {
@@ -1321,6 +1742,7 @@ FabArrayBase::getFB (const IntVect& nghost, const Periodicity& period,
             it->second->m_sb_snghost == sumboundary_src_nghost   &&
             it->second->m_cross      == cross                    &&
             it->second->m_multi_ghost== m_multi_ghost            &&
+            it->second->m_face_ghost_src == face_ghost_src       &&
             it->second->m_epo        == enforce_periodicity_only &&
             it->second->m_override_sync == override_sync         &&
             it->second->m_period     == period              )
@@ -1333,7 +1755,8 @@ FabArrayBase::getFB (const IntVect& nghost, const Periodicity& period,
 
     // Have to build a new one
     FB* new_fb = new FB(*this, nghost, cross, period, enforce_periodicity_only,
-                        override_sync, m_multi_ghost, sumboundary_src_nghost);
+                        override_sync, m_multi_ghost, sumboundary_src_nghost,
+                        face_ghost_src);
 
 #ifdef AMREX_MEM_PROFILING
     m_FBC_stats.bytes += new_fb->bytes();

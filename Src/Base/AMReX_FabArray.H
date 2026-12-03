@@ -4202,7 +4202,11 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
         }
     }
 
+    // The mask does not use ghost cell sources, see setFaceGhostSource().
+    const auto face_ghost_src = m_face_ghost_src;
+    m_face_ghost_src = {};
     const FabArrayBase::FB& TheFB = this->getFB(ngrow,period);
+    m_face_ghost_src = face_ghost_src;
     setVal(covered, TheFB, 0, ncomp);
 }
 
