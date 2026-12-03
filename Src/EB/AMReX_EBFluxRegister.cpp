@@ -193,6 +193,8 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim)
     {
         Real fac = dt/dx[idim];
+        // Only the tile's faces; the flux FAB may be larger than the tile.
+        const Box fbx = amrex::surroundingNodes(tbx,idim) & flux[idim]->box();
         const Box& lobx = amrex::adjCellLo(cbx, idim);
         const Box& hibx = amrex::adjCellHi(cbx, idim);
         for (FArrayBox* cfp : cfp_fabs)
@@ -204,7 +206,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,lobx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_xlo(i,j,k,n, cfa, fx, vfrac, apx, fac, ratio);
+                        eb_flux_reg_fineadd_va_xlo(i,j,k,n, cfa, fx, fbx, vfrac, apx, fac, ratio);
                     });
                 }
 #if (AMREX_SPACEDIM >= 2)
@@ -212,7 +214,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,lobx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_ylo(i,j,k,n, cfa, fy, vfrac, apy, fac, ratio);
+                        eb_flux_reg_fineadd_va_ylo(i,j,k,n, cfa, fy, fbx, vfrac, apy, fac, ratio);
                     });
                 }
 #if (AMREX_SPACEDIM == 3)
@@ -220,7 +222,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,lobx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_zlo(i,j,k,n, cfa, fz, vfrac, apz, fac, ratio);
+                        eb_flux_reg_fineadd_va_zlo(i,j,k,n, cfa, fz, fbx, vfrac, apz, fac, ratio);
                     });
                 }
 #endif
@@ -232,7 +234,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,hibx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_xhi(i,j,k,n, cfa, fx, vfrac, apx, fac, ratio);
+                        eb_flux_reg_fineadd_va_xhi(i,j,k,n, cfa, fx, fbx, vfrac, apx, fac, ratio);
                     });
                 }
 #if (AMREX_SPACEDIM >= 2)
@@ -240,7 +242,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,hibx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_yhi(i,j,k,n, cfa, fy, vfrac, apy, fac, ratio);
+                        eb_flux_reg_fineadd_va_yhi(i,j,k,n, cfa, fy, fbx, vfrac, apy, fac, ratio);
                     });
                 }
 #if (AMREX_SPACEDIM == 3)
@@ -248,7 +250,7 @@ EBFluxRegister::FineAdd (const MFIter& mfi,
                 {
                     AMREX_HOST_DEVICE_FOR_4D_FLAG(runon,hibx_is,numcomp,i,j,k,n,
                     {
-                        eb_flux_reg_fineadd_va_zhi(i,j,k,n, cfa, fz, vfrac, apz, fac, ratio);
+                        eb_flux_reg_fineadd_va_zhi(i,j,k,n, cfa, fz, fbx, vfrac, apz, fac, ratio);
                     });
                 }
 #endif
