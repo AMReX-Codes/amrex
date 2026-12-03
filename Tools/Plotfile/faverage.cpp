@@ -11,8 +11,6 @@
 
 using namespace amrex;
 
-std::string inputs_name = "";
-
 void PrintUsage ();
 
 
@@ -72,27 +70,27 @@ int main(int argc, char* argv[])
         Vector<Real> h(nbins);
 
         for (auto i = 0; i < nbins; i++) {
-            h[i] = problo[dim-1] + (i + 0.5) * dx_fine[dim-1];
+            h[i] = problo[dim-1] + (static_cast<Real>(i) + Real(0.5)) * dx_fine[dim-1];
         }
 
         // find variable indices
         const Vector<std::string>& var_names_pf = pf.varNames();
 
         // density can be call "density" in Castro or "rho" in MAESTROeX
-        int dens_comp = std::distance(var_names_pf.cbegin(),
-                                  std::ranges::find(var_names_pf, "density"));
+        auto dens_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                        std::ranges::find(var_names_pf, "density")));
 
         if (dens_comp == var_names_pf.size()) {
-            dens_comp = std::distance(var_names_pf.cbegin(),
-                                      std::ranges::find(var_names_pf, "rho"));
+            dens_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                       std::ranges::find(var_names_pf, "rho")));
         }
 
         if (dens_comp == var_names_pf.size() && do_favre) {
             amrex::Error("density not found");
         }
 
-        int var_comp = std::distance(var_names_pf.cbegin(),
-                                  std::ranges::find(var_names_pf, varname));
+        auto var_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                       std::ranges::find(var_names_pf, varname)));
 
         if (var_comp == var_names_pf.size()) {
             amrex::Error("variable " + varname + " not found");
@@ -252,7 +250,7 @@ int main(int argc, char* argv[])
         // write the data in columns
         const auto SMALL = 1.e-20;
         for (auto i = 0; i < nbins; i++) {
-            if (std::abs(var_bin[i]) < SMALL) var_bin[i] = 0.0;
+            if (std::abs(var_bin[i]) < SMALL) { var_bin[i] = 0.0; }
 
             slicefile << std::setw(w) << h[i] << std::setw(w) << var_bin[i] << '\n';
         }
