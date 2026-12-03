@@ -45,7 +45,7 @@ public:
      * \brief Configure the symmetric tensor `sigma`.
      *
      * For 2D the array stores {xx, xy, yy}; for 3D it stores
-     * {xx, xy, xz, yy, yz, zz}.
+     * {xx, xy, xz, yy, yz, zz}. For 1D only the first element (xx) is used.
      *
      * \param a_sigma Components of the symmetric tensor.
      */
