@@ -7,6 +7,7 @@ project(AMReX-PlotfileTools
 
 # List of plotfile targets
 set(_exe_names
+   faverage
    fboxinfo
    fcompare
    fconvert

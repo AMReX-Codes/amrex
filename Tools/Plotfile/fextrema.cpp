@@ -73,7 +73,7 @@ void main_main()
                     vvmax[ivar] = mf.max(0,0,false);
                 }
             } else {
-                IntVect ratio{pf.refRatio(ilev)};
+                IntVect ratio = pf.refRatioVect(ilev);
                 for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                     ratio[idim] = 1;
                 }
