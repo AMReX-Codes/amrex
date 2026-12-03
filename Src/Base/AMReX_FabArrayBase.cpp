@@ -639,16 +639,6 @@ FabArrayBase::getCPC (const IntVect& dstng, const FabArrayBase& src, const IntVe
 
 namespace {
 
-// Width of the ghost cells that are sources, see FabArrayBase::setFaceGhostSource().
-IntVect ghost_src_width (Array<bool,AMREX_SPACEDIM> const& face_ghost_src, IntVect const& nghost)
-{
-    IntVect ng_src(0);
-    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-        if (face_ghost_src[d]) { ng_src[d] = nghost[d]; }
-    }
-    return ng_src;
-}
-
 // A copy to the ghost cells dbx of a box from the ghost cells of a neighbor,
 // which is given by its index in GhostSrcFinder::nbrs.
 struct GhostSrcTag
@@ -874,7 +864,10 @@ void define_fb_ghost_src (FabArrayBase::FB& fb, FabArrayBase const& fa)
     const int nlocal = static_cast<int>(imap.size());
 
     const IntVect& nghost = fb.m_ngrow;
-    const IntVect& ng_src = ghost_src_width(fb.m_face_ghost_src, nghost);
+    // Width of the ghost cells that are sources
+    IntVect const ng_src{AMREX_D_DECL(fb.m_face_ghost_src[0] ? nghost[0] : 0,
+                                      fb.m_face_ghost_src[1] ? nghost[1] : 0,
+                                      fb.m_face_ghost_src[2] ? nghost[2] : 0)};
     const bool override_sync = fb.m_override_sync;
 
     // A ghost cell source can be nghost away from the box it belongs to.
