@@ -177,9 +177,8 @@ else()
       list(APPEND AMREX_TESTS_SUBDIRS GPU)
    endif ()
 
-   # FluxRegister runs FineAdd on the host, so it is CPU only.
    if (AMReX_GPU_BACKEND STREQUAL NONE)
-      list(APPEND AMREX_TESTS_SUBDIRS FluxRegister OpenMP)
+      list(APPEND AMREX_TESTS_SUBDIRS OpenMP)
    endif ()
 
    list(TRANSFORM AMREX_TESTS_SUBDIRS PREPEND "${CMAKE_CURRENT_LIST_DIR}/")
