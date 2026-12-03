@@ -230,7 +230,7 @@ void main_main()
                         const auto& data = datamf[idir].array(0); // there is only one box
                         IntVect rrslice = rrlev;
                         rrslice[idir] = 1;
-                        amrex::For(ibox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                        amrex::ParallelFor(ibox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                         {
                             if (m(i,j,k) == 0) { // not covered by fine
                                 const Real d = plt(i,j,k);
@@ -249,6 +249,7 @@ void main_main()
                     }
                 }
             }
+            Gpu::streamSynchronize(); // pltmf and mask are destroyed after this
         } else {
             for (MFIter mfi(pltmf); mfi.isValid(); ++mfi) {
                 const auto& plt = pltmf.array(mfi);
@@ -264,6 +265,7 @@ void main_main()
                     }
                 }
             }
+            Gpu::streamSynchronize(); // pltmf is destroyed after this
         }
     }
 
@@ -322,6 +324,7 @@ void main_main()
             }
         }
 
+        Gpu::streamSynchronize(); // intdat is read on the host below
         storePPM(ppmfile, intdat.dataPtr(), width, height, r, g, b);
     }
 }
