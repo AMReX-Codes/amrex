@@ -27,6 +27,7 @@
 #include <AMReX_Print.H>
 #include <AMReX_Reduce.H>
 
+#include <limits>
 #include <string>
 
 using namespace amrex;
@@ -36,7 +37,7 @@ namespace {
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 bool same (Real a, Real b)
 {
-    return amrex::Math::abs(a-b) <= Real(1.e-10);
+    return amrex::Math::abs(a-b) <= Real(100.0) * std::numeric_limits<Real>::epsilon();
 }
 
 //! Whether \p a has the same values at \p iv and \p ivc. True if it holds neither.
@@ -208,11 +209,11 @@ void main_main ()
                        {AMREX_D_DECL(0,0,0)});
 
 #if (AMREX_SPACEDIM == 3)
-    RealArray const normal{0.7547095802227719, -0.6560590289905074, 0.0};
+    RealArray const normal{0.7547095802227719_rt, -0.6560590289905074_rt, 0.0_rt};
 #else
     RealArray const normal{1.0, 0.0};
 #endif
-    RealArray const point{AMREX_D_DECL(0.513, 0.5, 0.5)};
+    RealArray const point{AMREX_D_DECL(0.513_rt, 0.5_rt, 0.5_rt)};
     EB2::PlaneIF plane(point, normal);
     auto gshop = EB2::makeShop(plane);
 
