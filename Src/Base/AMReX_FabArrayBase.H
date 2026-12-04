@@ -2,6 +2,7 @@
 #define BL_FABARRAYBASE_H_
 #include <AMReX_Config.H>
 
+#include <AMReX_Array.H>
 #include <AMReX_BoxArray.H>
 #include <AMReX_DataAllocator.H>
 #include <AMReX_DistributionMapping.H>
@@ -151,9 +152,45 @@ public:
      * \brief Record whether this FabArrayBase participates in multi-ghost exchanges.
      *
      * For grow widths greater than one, multi-ghost mode includes overlapping
-     * ghost-node regions in FillBoundary metadata.
+     * ghost-node regions in FillBoundary metadata. It cannot be used together
+     * with setFaceGhostSource().
      */
-    void setMultiGhost(bool a_multi_ghost) {m_multi_ghost = a_multi_ghost;}
+    void setMultiGhost(bool a_multi_ghost) {
+        const Array<bool,AMREX_SPACEDIM> none{};
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!a_multi_ghost || m_face_ghost_src == none,
+            "FabArrayBase: setMultiGhost and setFaceGhostSource cannot be used together");
+        m_multi_ghost = a_multi_ghost;
+    }
+
+    /**
+     * \brief Let FillBoundary use face ghost cells as sources.
+     *
+     * A face ghost cell is outside its valid box in one direction only. If
+     * a_face_ghost_src[d] is true, FillBoundary and FillBoundaryAndSync copy
+     * the face ghost cells in direction d to the ghost cells of other boxes
+     * that are outside their valid box in more than one direction and do not
+     * overlap any valid cell. In 3D, edge ghost cells in two such directions
+     * fill the corner ghost cells of other boxes that overlap no face ghost
+     * cell in such a direction. If several boxes can be the source of a cell,
+     * which one is used is unspecified. Ghost cells of the same kind in
+     * different boxes are not made consistent, for example the face ghost
+     * nodes that two nodal boxes share. It cannot be used together with
+     * setMultiGhost(), and NonLocalBC::FillBoundary does not use it. The
+     * setting belongs to this FabArray. An alias does not inherit it, and it
+     * can change when the FabArray is assigned to or swapped, so set it
+     * again in these cases.
+     */
+    void setFaceGhostSource (Array<bool,AMREX_SPACEDIM> const& a_face_ghost_src) {
+        const Array<bool,AMREX_SPACEDIM> none{};
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_multi_ghost || a_face_ghost_src == none,
+            "FabArrayBase: setMultiGhost and setFaceGhostSource cannot be used together");
+        m_face_ghost_src = a_face_ghost_src;
+    }
+
+    //! Directions whose face ghost cells are sources for FillBoundary.
+    [[nodiscard]] Array<bool,AMREX_SPACEDIM> const& faceGhostSource () const noexcept {
+        return m_face_ghost_src;
+    }
 
     // These are provided for convenience to keep track of how many
     // ghost cells are up to date.  The number of filled ghost cells
@@ -541,6 +578,7 @@ public:
     mutable BDKey       m_bdkey;
     IntVect             n_filled;  // Note that IntVect is zero by default.
     bool                m_multi_ghost = false;
+    Array<bool,AMREX_SPACEDIM> m_face_ghost_src{};
 
     //
     // Tiling
@@ -589,7 +627,8 @@ public:
         FB (const FabArrayBase& fa, const IntVect& nghost,
             bool cross, const Periodicity& period,
             bool enforce_periodicity_only, bool override_sync,
-            bool multi_ghost, IntVect const& sumboundary_src_nghost);
+            bool multi_ghost, IntVect const& sumboundary_src_nghost,
+            Array<bool,AMREX_SPACEDIM> const& face_ghost_src = {});
 
         std::uint64_t m_id = std::numeric_limits<std::uint64_t>::max();
         IndexType    m_typ;
@@ -603,6 +642,7 @@ public:
         //
         Long         m_nuse{0};
         bool         m_multi_ghost = false;
+        Array<bool,AMREX_SPACEDIM> m_face_ghost_src{};
         //
 #if defined(__CUDACC__) && defined (AMREX_USE_CUDA)
         CudaGraph<CopyMemory> m_localCopy;

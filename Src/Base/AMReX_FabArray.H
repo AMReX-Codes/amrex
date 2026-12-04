@@ -1414,7 +1414,8 @@ public:
     * the length of periodic is provided, periodic boundaries are also
     * filled.  Note that FabArray itself does not contains any periodicity
     * information.  FillBoundary expects that its cell-centered version of
-    * its BoxArray is non-overlapping.
+    * its BoxArray is non-overlapping.  See setFaceGhostSource() for using
+    * face ghost cells as sources too.
     */
     template <typename BUF=value_type>
     void FillBoundary (bool cross = false);
@@ -1611,8 +1612,8 @@ public:
      * across periodic boundaries, regardless of whether the corresponding
      * cells are valid.
      *
-     * This differs from FillBoundary, which only fills from valid cells,
-     * and does not fill from ghost cells.  The BoxArray is allowed to be
+     * This differs from FillBoundary, which only fills from valid cells
+     * unless setFaceGhostSource() is used.  The BoxArray is allowed to be
      * overlapping.
     */
     void EnforcePeriodicity (const Periodicity& period);
@@ -4202,7 +4203,11 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
         }
     }
 
+    // The mask does not use ghost cell sources, see setFaceGhostSource().
+    const auto face_ghost_src = m_face_ghost_src;
+    m_face_ghost_src = {};
     const FabArrayBase::FB& TheFB = this->getFB(ngrow,period);
+    m_face_ghost_src = face_ghost_src;
     setVal(covered, TheFB, 0, ncomp);
 }
 
