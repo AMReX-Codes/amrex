@@ -84,6 +84,7 @@ MLNodeLaplacianT<MF>::compSyncResidualCoarse (MF& sync_resid, const MF& a_phi,
     const auto& sigma_orig = m_sigma[0][0][0];
     // Anisotropic (mapped) path: capture per-axis sigmas.
     const bool aniso_sigma = m_use_mapped && (sigma_orig != nullptr)
+        && (this->m_coarsening_strategy != CoarseningStrategy::RAP)
         AMREX_D_TERM(, && (m_sigma[0][0][1] != nullptr),
                      && (m_sigma[0][0][2] != nullptr));
     AMREX_D_TERM(,
@@ -424,6 +425,7 @@ MLNodeLaplacianT<MF>::compSyncResidualFine (MF& sync_resid, const MF& phi, const
     const auto& sigma_orig = m_sigma[0][0][0];
     // Per-axis sigma for the anisotropic (mapped) path.
     const bool aniso_sigma = m_use_mapped && (sigma_orig != nullptr)
+        && (this->m_coarsening_strategy != CoarseningStrategy::RAP)
         AMREX_D_TERM(, && (m_sigma[0][0][1] != nullptr),
                      && (m_sigma[0][0][2] != nullptr));
     AMREX_D_TERM(,
@@ -900,6 +902,7 @@ MLNodeLaplacianT<MF>::reflux (int crse_amrlev,
         if (fsigma) {
             Array4<RT const> const& sigarr = fsigma->const_array(mfi);
             const bool aniso_sigma = m_use_mapped && (fsigma != nullptr)
+                && (this->m_coarsening_strategy != CoarseningStrategy::RAP)
                 AMREX_D_TERM(, && (m_sigma[crse_amrlev+1][0][1] != nullptr),
                              && (m_sigma[crse_amrlev+1][0][2] != nullptr));
             AMREX_D_TERM(,
@@ -1010,6 +1013,7 @@ MLNodeLaplacianT<MF>::reflux (int crse_amrlev,
 
     const auto& csigma = m_sigma[crse_amrlev][0][0];
     const bool aniso_csigma = m_use_mapped && (csigma != nullptr)
+        && (this->m_coarsening_strategy != CoarseningStrategy::RAP)
         AMREX_D_TERM(, && (m_sigma[crse_amrlev][0][1] != nullptr),
                      && (m_sigma[crse_amrlev][0][2] != nullptr));
 
