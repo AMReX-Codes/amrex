@@ -201,12 +201,31 @@ local_copy_cpu (FabArray<FAB>& dest, const FabArray<FAB>& src, int dcomp, int sc
         const auto& tag = local_tags[itag];
         auto const& sfab =  src.const_array(tag.srcIndex);
         auto const& dfab = dest.array      (tag.dstIndex);
-        amrex::LoopConcurrentOnCpu(tag.dbox, ncomp, [=] (int i, int j, int k, int n) noexcept
+        auto const f = [=] (int i, int j, int k, int n) noexcept
         {
             Dim3 const di{.x = i, .y = j, .z = k};
             auto const si = dtos(di);
             dfab(i,j,k,dcomp+n) = detail::call_projection(proj, sfab, si, scomp+n, di);
-        });
+        };
+#ifdef AMREX_USE_OMP
+        // The local tags are small tiles already.
+        amrex::LoopConcurrentOnCpu(tag.dbox, ncomp, f);
+#else
+        auto const lo = amrex::lbound(tag.dbox);
+        auto const hi = amrex::ubound(tag.dbox);
+        // One tile, unless the DTOS asks for cache blocking.
+        Dim3 ts = amrex::length(tag.dbox);
+        if constexpr (requires { DTOS::CopyTileSize(); }) { ts = DTOS::CopyTileSize(); }
+        for (int k0 = lo.z; k0 <= hi.z; k0 += ts.z) {
+        for (int j0 = lo.y; j0 <= hi.y; j0 += ts.y) {
+        for (int i0 = lo.x; i0 <= hi.x; i0 += ts.x) {
+            Dim3 const tlo{.x = i0, .y = j0, .z = k0};
+            Dim3 const thi{.x = std::min(i0+ts.x-1,hi.x),
+                           .y = std::min(j0+ts.y-1,hi.y),
+                           .z = std::min(k0+ts.z-1,hi.z)};
+            amrex::LoopConcurrentOnCpu(tlo, thi, ncomp, f);
+        }}}
+#endif
     }
 }
 
@@ -250,11 +269,24 @@ unpack_recv_buffer_cpu (FabArray<FAB>& mf, int dcomp, int ncomp, Vector<char*> c
             auto const& tag = *tags[itag].second;
             auto const& dfab = mf.array(tag.dstIndex);
             auto const& sfab = amrex::makeArray4((T const*)(tags[itag].first), tag.sbox, ncomp);
-            amrex::LoopConcurrentOnCpu(tag.dbox, ncomp, [=](int i, int j, int k, int n) noexcept {
-                Dim3 const di{.x = i, .y = j, .z = k};
-                auto const si = dtos(di);
-                dfab(i, j, k, dcomp + n) = detail::call_projection(proj, sfab, si, n, di);
-            });
+            auto const lo = amrex::lbound(tag.dbox);
+            auto const hi = amrex::ubound(tag.dbox);
+            // One tile, unless the DTOS asks for cache blocking.
+            Dim3 ts = amrex::length(tag.dbox);
+            if constexpr (requires { DTOS::CopyTileSize(); }) { ts = DTOS::CopyTileSize(); }
+            for (int k0 = lo.z; k0 <= hi.z; k0 += ts.z) {
+            for (int j0 = lo.y; j0 <= hi.y; j0 += ts.y) {
+            for (int i0 = lo.x; i0 <= hi.x; i0 += ts.x) {
+                Dim3 const tlo{.x = i0, .y = j0, .z = k0};
+                Dim3 const thi{.x = std::min(i0+ts.x-1,hi.x),
+                               .y = std::min(j0+ts.y-1,hi.y),
+                               .z = std::min(k0+ts.z-1,hi.z)};
+                amrex::LoopConcurrentOnCpu(tlo, thi, ncomp, [=](int i, int j, int k, int n) noexcept {
+                    Dim3 const di{.x = i, .y = j, .z = k};
+                    auto const si = dtos(di);
+                    dfab(i, j, k, dcomp + n) = detail::call_projection(proj, sfab, si, n, di);
+                });
+            }}}
         }
         return;
     }
@@ -266,11 +298,24 @@ unpack_recv_buffer_cpu (FabArray<FAB>& mf, int dcomp, int ncomp, Vector<char*> c
         for (auto const& tag : cctc) {
             auto const& dfab = mf.array(tag.dstIndex);
             auto const& sfab = amrex::makeArray4((T const*)(dptr), tag.sbox, ncomp);
-            amrex::LoopConcurrentOnCpu(tag.dbox, ncomp, [=](int i, int j, int k, int n) noexcept {
-                Dim3 const di{.x = i, .y = j, .z = k};
-                auto const si = dtos(di);
-                dfab(i, j, k, dcomp + n) = detail::call_projection(proj, sfab, si, n, di);
-            });
+            auto const lo = amrex::lbound(tag.dbox);
+            auto const hi = amrex::ubound(tag.dbox);
+            // One tile, unless the DTOS asks for cache blocking.
+            Dim3 ts = amrex::length(tag.dbox);
+            if constexpr (requires { DTOS::CopyTileSize(); }) { ts = DTOS::CopyTileSize(); }
+            for (int k0 = lo.z; k0 <= hi.z; k0 += ts.z) {
+            for (int j0 = lo.y; j0 <= hi.y; j0 += ts.y) {
+            for (int i0 = lo.x; i0 <= hi.x; i0 += ts.x) {
+                Dim3 const tlo{.x = i0, .y = j0, .z = k0};
+                Dim3 const thi{.x = std::min(i0+ts.x-1,hi.x),
+                               .y = std::min(j0+ts.y-1,hi.y),
+                               .z = std::min(k0+ts.z-1,hi.z)};
+                amrex::LoopConcurrentOnCpu(tlo, thi, ncomp, [=](int i, int j, int k, int n) noexcept {
+                    Dim3 const di{.x = i, .y = j, .z = k};
+                    auto const si = dtos(di);
+                    dfab(i, j, k, dcomp + n) = detail::call_projection(proj, sfab, si, n, di);
+                });
+            }}}
             dptr += tag.sbox.numPts() * ncomp * sizeof(T);
             AMREX_ASSERT(dptr <= recv_data[ircv] + recv_size[ircv]);
         }
