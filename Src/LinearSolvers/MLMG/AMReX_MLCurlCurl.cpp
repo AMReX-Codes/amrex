@@ -398,7 +398,9 @@ MLCurlCurl::apply (int amrlev, int mglev, MF& out, MF& in, BCMode /*bc_mode*/,
 
 #ifdef AMREX_USE_GPU
     if (Gpu::inLaunchRegion()) {
-        // One launch per component for all boxes, same kernels as below.
+        // One launch over the nodes of all boxes for the three components,
+        // same kernels as below. A component skips the nodes past its
+        // last valid edge.
         auto const& xout = out[0].arrays();
         auto const& yout = out[1].arrays();
         auto const& zout = out[2].arrays();
@@ -416,61 +418,71 @@ MLCurlCurl::apply (int amrlev, int mglev, MF& out, MF& in, BCMode /*bc_mode*/,
             afy = m_acoefs[amrlev][mglev][1]->const_arrays();
             afz = m_acoefs[amrlev][mglev][2]->const_arrays();
         }
-        ParallelFor(out[0], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        AMREX_D_TERM(int const ngx = out[0].nGrow(0);,
+                     int const ngy = out[1].nGrow(1);,
+                     int const ngz = out[2].nGrow(2);)
+        ParallelFor(out[0], IndexType::TheNodeType(),
+        [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
         {
-            if (dinfo.is_dirichlet_x_edge(i,j,k)) {
-                xout[bno](i,j,k) = Real(0.0);
-            } else {
-                Real beta = bcx ? bcx[bno](i,j,k) : b;
-                if (has_alpha) {
-                    mlcurlcurl_adotx_x_alpha(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],
-                                             afy[bno],afz[bno],beta,dxinv);
+            if (i < xout[bno].end.vect[0] - ngx) {
+                if (dinfo.is_dirichlet_x_edge(i,j,k)) {
+                    xout[bno](i,j,k) = Real(0.0);
                 } else {
-                    mlcurlcurl_adotx_x(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv);
+                    Real beta = bcx ? bcx[bno](i,j,k) : b;
+                    if (has_alpha) {
+                        mlcurlcurl_adotx_x_alpha(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],
+                                                 afy[bno],afz[bno],beta,dxinv);
+                    } else {
+                        mlcurlcurl_adotx_x(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv);
+                    }
                 }
             }
-        });
-        ParallelFor(out[1], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
-        {
-            if (dinfo.is_dirichlet_y_edge(i,j,k)) {
-                yout[bno](i,j,k) = Real(0.0);
-            } else {
-                Real beta = bcy ? bcy[bno](i,j,k) : b;
-                if (has_alpha) {
-                    mlcurlcurl_adotx_y_alpha(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],
-                                             afx[bno],afz[bno],beta,dxinv
-#if (AMREX_SPACEDIM < 3)
-                                             ,coord
+#if (AMREX_SPACEDIM >= 2)
+            if (j < yout[bno].end.vect[1] - ngy)
 #endif
-                                             );
+            {
+                if (dinfo.is_dirichlet_y_edge(i,j,k)) {
+                    yout[bno](i,j,k) = Real(0.0);
                 } else {
-                    mlcurlcurl_adotx_y(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+                    Real beta = bcy ? bcy[bno](i,j,k) : b;
+                    if (has_alpha) {
+                        mlcurlcurl_adotx_y_alpha(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],
+                                                 afx[bno],afz[bno],beta,dxinv
 #if (AMREX_SPACEDIM < 3)
-                                       ,coord
+                                                 ,coord
 #endif
-                                      );
+                                                 );
+                    } else {
+                        mlcurlcurl_adotx_y(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+#if (AMREX_SPACEDIM < 3)
+                                           ,coord
+#endif
+                                          );
+                    }
                 }
             }
-        });
-        ParallelFor(out[2], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
-        {
-            if (dinfo.is_dirichlet_z_edge(i,j,k)) {
-                zout[bno](i,j,k) = Real(0.0);
-            } else {
-                Real beta = bcz ? bcz[bno](i,j,k) : b;
-                if (has_alpha) {
-                    mlcurlcurl_adotx_z_alpha(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],
-                                             afx[bno],afy[bno],beta,dxinv
-#if (AMREX_SPACEDIM < 3)
-                                             ,coord
+#if (AMREX_SPACEDIM == 3)
+            if (k < zout[bno].end.vect[2] - ngz)
 #endif
-                                             );
+            {
+                if (dinfo.is_dirichlet_z_edge(i,j,k)) {
+                    zout[bno](i,j,k) = Real(0.0);
                 } else {
-                    mlcurlcurl_adotx_z(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+                    Real beta = bcz ? bcz[bno](i,j,k) : b;
+                    if (has_alpha) {
+                        mlcurlcurl_adotx_z_alpha(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],
+                                                 afx[bno],afy[bno],beta,dxinv
 #if (AMREX_SPACEDIM < 3)
-                                       ,coord
+                                                 ,coord
 #endif
-                                      );
+                                                 );
+                    } else {
+                        mlcurlcurl_adotx_z(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+#if (AMREX_SPACEDIM < 3)
+                                           ,coord
+#endif
+                                          );
+                    }
                 }
             }
         });
@@ -892,18 +904,28 @@ void MLCurlCurl::compresid (int amrlev, int mglev, MF& resid, MF const& b) const
 
 #ifdef AMREX_USE_GPU
     if (Gpu::inLaunchRegion()) {
-        for (int idim = 0; idim < 3; ++idim) {
-            auto const& rma = resid[idim].arrays();
-            auto const& bma = b[idim].const_arrays();
-            ParallelFor(resid[idim], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
-            {
-                if (dinfo.is_dirichlet_edge(idim,i,j,k)) {
-                    rma[bno](i,j,k) = Real(0.0);
-                } else {
-                    rma[bno](i,j,k) = bma[bno](i,j,k) - rma[bno](i,j,k);
+        // One launch over the nodes of all boxes, as in apply.
+        GpuArray<MultiArray4<Real>,3> const rma{resid[0].arrays(), resid[1].arrays(),
+                                                resid[2].arrays()};
+        GpuArray<MultiArray4<Real const>,3> const bma{b[0].const_arrays(), b[1].const_arrays(),
+                                                      b[2].const_arrays()};
+        IntVect const ng{AMREX_D_DECL(resid[0].nGrow(0), resid[1].nGrow(1), resid[2].nGrow(2))};
+        ParallelFor(resid[0], IndexType::TheNodeType(),
+        [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        {
+            IntVect const iv(AMREX_D_DECL(i,j,k));
+            for (int idim = 0; idim < 3; ++idim) {
+                auto const& r = rma[idim][bno];
+                if (idim < AMREX_SPACEDIM && iv[idim] >= r.end.vect[idim] - ng[idim]) {
+                    continue;
                 }
-            });
-        }
+                if (dinfo.is_dirichlet_edge(idim,i,j,k)) {
+                    r(i,j,k) = Real(0.0);
+                } else {
+                    r(i,j,k) = bma[idim][bno](i,j,k) - r(i,j,k);
+                }
+            }
+        });
         if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
         return;
     }
