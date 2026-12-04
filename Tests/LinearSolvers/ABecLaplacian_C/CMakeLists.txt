@@ -63,6 +63,16 @@ foreach(D IN LISTS AMReX_SPACEDIM)
            RUNTIME_SUBDIR com_mixed
            CMDLINE_PARAMS_AFTER_INPUTS ${_ctest_params} multigrid_types=geometric
                                        use_algmg_bottom=0 mixed_precision=1 max_error=${_com_max_error})
+
+        # The same composite problem with the fine levels extended to the
+        # low y face (Neumann).  The interpolated correction must respect the
+        # Neumann face: V-cycles then converge as fast as with the fine levels
+        # in the middle (7 iterations), and max_iter makes MLMG abort if not.
+        setup_test(${D} _sources _input_files
+           BASE_NAME LinearSolvers_ABecLaplacian_C_neumann_face
+           RUNTIME_SUBDIR neumann_face
+           CMDLINE_PARAMS_AFTER_INPUTS ${_ctest_params} fine_lo_face=1 max_fmg_iter=0
+                                       max_iter=9 max_error=${_com_max_error})
     endif ()
 
     # A composite solve with ref_ratio 4 and maxorder 4.  A single precision
