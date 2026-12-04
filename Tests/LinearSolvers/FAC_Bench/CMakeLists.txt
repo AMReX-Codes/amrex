@@ -1,4 +1,9 @@
 # A benchmark, built but not run by ctest (see main.cpp for its parameters).
+# Its problems are set up in double precision.
+if (AMReX_PRECISION STREQUAL "SINGLE")
+    return()
+endif ()
+
 foreach(D IN LISTS AMReX_SPACEDIM)
     if (NOT D EQUAL 3)
         continue()
