@@ -3,6 +3,8 @@
 #include <AMReX_Config.H>
 
 #include <AMReX_FArrayBox.H>
+
+#include <limits>
 #ifdef AMREX_USE_EB
 #include <AMReX_EBCellFlag.H>
 #endif
