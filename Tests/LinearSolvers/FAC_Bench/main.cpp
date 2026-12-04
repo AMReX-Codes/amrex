@@ -1,7 +1,7 @@
 // Benchmark for MLFAC, the FAC preconditioner for a multi-level
 // MLABecLaplacian. It is built but not run by ctest.
 //
-// It solves one of two problems, chosen with prob:
+// It solves one of three problems, chosen with prob:
 //
 //  - fac (the default): the hierarchy, coefficients and right-hand side of
 //    Tests/LinearSolvers/FAC;
@@ -11,7 +11,10 @@
 //    a sphere, f made from a known solution, Dirichlet (that solution) on the
 //    low x and high y faces and Neumann elsewhere, and each fine level
 //    covering the middle half of the next coarser one. The error against the
-//    known solution is printed too.
+//    known solution is printed too;
+//  - fac_abeccoef: prob = fac (hierarchy, homogeneous boundaries and f)
+//    with the a and b of abeclap_c, so that the two problems differ only in
+//    the hierarchy, the boundaries and f.
 //
 // to the relative tolerance tol_rel from a zero initial guess with
 //
@@ -30,7 +33,8 @@
 // (1e-10), max_fmg_iter (0), nrep (5), napply (20), verbose (1), and for
 // prob = fac only: alpha, beta (1), contrast (2: b varies as
 // exp(contrast * a smooth field in [-1, 1])), lo_bc / hi_bc (dirichlet
-// periodic neumann / dirichlet periodic dirichlet). For example, on 8 GPUs:
+// periodic neumann / dirichlet periodic dirichlet; also for fac_abeccoef).
+// For example, on 8 GPUs:
 //
 //   mpiexec -n 8 ./Test_LinearSolvers_FAC_Bench_3d n_cell=256 max_grid_size=64
 //
@@ -150,12 +154,19 @@ int main (int argc, char* argv[])
                 beta = 1.0;
                 lo_bc_s = {"dirichlet", "neumann", "neumann"};
                 hi_bc_s = {"neumann", "dirichlet", "neumann"};
+            } else if (prob == "fac_abeccoef") {
+                // prob = fac with the coefficients of abeclap_c
+                alpha = 1.e-3;
+                beta = 1.0;
+                pp.queryarr("lo_bc", lo_bc_s);
+                pp.queryarr("hi_bc", hi_bc_s);
             } else {
                 amrex::Abort("unknown prob " + prob);
             }
         }
         AMREX_ALWAYS_ASSERT(n_cell % 32 == 0);
         bool const abeclap_c = prob == "abeclap_c";
+        bool const step_coef = abeclap_c || prob == "fac_abeccoef"; // abeclap_c's a and b
 
         Array<LinOpBCType,AMREX_SPACEDIM> lo_bc{};
         Array<LinOpBCType,AMREX_SPACEDIM> hi_bc{};
@@ -215,7 +226,7 @@ int main (int argc, char* argv[])
 
         Vector<MultiFab> sol(nlevs);
         Vector<MultiFab> rhs(nlevs);
-        Vector<MultiFab> exact(abeclap_c ? nlevs : 0);
+        Vector<MultiFab> exact(step_coef ? nlevs : 0);
         for (int lev = 0; lev < nlevs; ++lev) {
             sol[lev].define(grids[lev], dmap[lev], 1, 1);
             rhs[lev].define(grids[lev], dmap[lev], 1, 0);
@@ -227,14 +238,15 @@ int main (int argc, char* argv[])
             for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                 bcoef[d].define(amrex::convert(grids[lev], IntVect::TheDimensionVector(d)), dmap[lev], 1, 0);
             }
-            // the Dirichlet values, in the ghost cells (zero for prob = fac)
+            // the Dirichlet values, in the ghost cells (zero but for abeclap_c)
             MultiFab bcval(grids[lev], dmap[lev], 1, 1);
             bcval.setVal(0.0);
-            if (abeclap_c) {
-                // As ABecLaplacian_C's actual_init_abeclap (initProb_K.H): b is a
-                // smooth step from 1 to sigma = 10 across the sphere r = 0.25
-                // (width w = 0.05), set at cell centres with one ghost cell and
-                // averaged to the faces; f is made from the exact solution.
+            if (step_coef) {
+                // As ABecLaplacian_C's actual_init_abeclap (initProb_K.H): a = 1;
+                // b is a smooth step from 1 to sigma = 10 across the sphere
+                // r = 0.25 (width w = 0.05), set at cell centres with one ghost
+                // cell and averaged to the faces. For abeclap_c, also f, made
+                // from the exact solution, and the Dirichlet values.
                 exact[lev].define(grids[lev], dmap[lev], 1, 0);
                 MultiFab bcell(grids[lev], dmap[lev], 1, 1);
                 auto const& aa = acoef.arrays();
@@ -244,6 +256,7 @@ int main (int argc, char* argv[])
                 auto const& bva = bcval.arrays();
                 Real const bs = beta;
                 Real const as = alpha;
+                bool const with_exact = abeclap_c;
                 ParallelFor(bcell, IntVect(1), [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
                 {
                     constexpr Real w = 0.05;
@@ -269,6 +282,7 @@ int main (int argc, char* argv[])
                         Real const ex = std::cos(tpi*x) * std::cos(tpi*y) * std::cos(tpi*z)
                             + 0.25 * std::cos(fpi*x) * std::cos(fpi*y) * std::cos(fpi*z);
                         aa[b](i,j,k) = 1.;
+                        if (!with_exact) { return; }
                         ea[b](i,j,k) = ex;
                         ra[b](i,j,k) = bc * bs * fac * (std::cos(tpi*x) * std::cos(tpi*y) * std::cos(tpi*z)
                                                        + std::cos(fpi*x) * std::cos(fpi*y) * std::cos(fpi*z))
@@ -279,7 +293,7 @@ int main (int argc, char* argv[])
                                          + (z-zc) * (tpi * std::cos(tpi*x) * std::cos(tpi*y) * std::sin(tpi*z)
                                                      + pi * std::cos(fpi*x) * std::cos(fpi*y) * std::sin(fpi*z)))
                             + as * ex;
-                    } else {
+                    } else if (with_exact) {
                         // the Dirichlet value: the exact solution on the domain face
                         Real const xb = amrex::Clamp(x, Real(0.), Real(1.));
                         Real const yb = amrex::Clamp(y, Real(0.), Real(1.));
@@ -289,18 +303,25 @@ int main (int argc, char* argv[])
                     }
                 });
                 amrex::average_cellcenter_to_face(GetArrOfPtrs(bcoef), bcell, geom[lev]);
-            } else {
+            }
+            if (!abeclap_c) {
+                // prob = fac's f, and its a unless step_coef
                 auto const& aa = acoef.arrays();
                 auto const& ra = rhs[lev].arrays();
+                bool const fac_a = !step_coef;
                 ParallelFor(acoef, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
                 {
                     Real const x = (i+0.5)*dx[0];
                     Real const y = (j+0.5)*dx[1];
                     Real const z = (k+0.5)*dx[2];
-                    aa[b](i,j,k) = 1.0 + 0.5*std::sin(6.0*x + 2.0*y) * std::cos(4.0*z);
+                    if (fac_a) {
+                        aa[b](i,j,k) = 1.0 + 0.5*std::sin(6.0*x + 2.0*y) * std::cos(4.0*z);
+                    }
                     ra[b](i,j,k) = std::exp(-40.0*((x-0.6)*(x-0.6) + (y-0.55)*(y-0.55) + (z-0.2)*(z-0.2)))
                         - 0.5*std::exp(-60.0*((x-0.3)*(x-0.3) + (y-0.4)*(y-0.4) + (z-0.7)*(z-0.7)));
                 });
+            }
+            if (!step_coef) {
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                     auto const& ba = bcoef[d].arrays();
                     IntVect const nodal = IntVect::TheDimensionVector(d);
