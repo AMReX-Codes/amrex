@@ -1459,11 +1459,11 @@ AMR operator that :cpp:`MLMG` solves. Going down, each AMR level is smoothed
 with red-black Gauss-Seidel and its residual is restricted to the next
 coarser level; level 0 is solved approximately by one geometric V-cycle;
 going up, each level adds the interpolated coarse correction and is smoothed
-again. An MLMG V-cycle also runs a multigrid cycle on each AMR level's own
-grids, coarsened by factors of 2 until they reach the resolution of the next
-coarser AMR level. FAC only smooths each AMR level at its own resolution and
-does all of its multigrid coarsening on level 0, so a cycle needs fewer
-kernel launches and less communication.
+again. With refinement ratio 2, an :cpp:`MLMG` V-cycle has the same
+structure; :cpp:`MLFAC` does each step with fewer kernel launches and less
+communication, so one cycle is cheaper, especially on GPUs. This makes it a
+cheaper GMRES preconditioner than an :cpp:`MLMG` V-cycle, though :cpp:`MLMG`
+on its own may still be the faster solver.
 The cycle is a fixed linear map, so it can precondition GMRES:
 
 .. highlight:: c++
