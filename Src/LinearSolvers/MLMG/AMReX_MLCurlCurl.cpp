@@ -252,8 +252,8 @@ void MLCurlCurl::setDirichletNodesToZero (int amrlev, int mglev, MF& a_mf) const
         auto const idxtype = mf.ixType();
         Box const domain = amrex::convert(m_geom[amrlev][mglev].Domain(), idxtype);
 
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
+#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#pragma omp parallel
 #endif
         for (MFIter mfi(mf,mfi_info); mfi.isValid(); ++mfi) {
             auto const& vbx = mfi.validbox();
@@ -395,6 +395,89 @@ MLCurlCurl::apply (int amrlev, int mglev, MF& out, MF& in, BCMode /*bc_mode*/,
     auto dinfo = getDirichletInfo(amrlev,mglev);
     auto coord = m_coord;
     amrex::ignore_unused(coord);
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        // One launch per component for all boxes, same kernels as below.
+        auto const& xout = out[0].arrays();
+        auto const& yout = out[1].arrays();
+        auto const& zout = out[2].arrays();
+        auto const& xin = in[0].const_arrays();
+        auto const& yin = in[1].const_arrays();
+        auto const& zin = in[2].const_arrays();
+        MultiArray4<Real const> bcx, bcy, bcz, afx, afy, afz;
+        if (has_beta) {
+            bcx = m_bcoefs[amrlev][mglev][0]->const_arrays();
+            bcy = m_bcoefs[amrlev][mglev][1]->const_arrays();
+            bcz = m_bcoefs[amrlev][mglev][2]->const_arrays();
+        }
+        if (has_alpha) {
+            afx = m_acoefs[amrlev][mglev][0]->const_arrays();
+            afy = m_acoefs[amrlev][mglev][1]->const_arrays();
+            afz = m_acoefs[amrlev][mglev][2]->const_arrays();
+        }
+        ParallelFor(out[0], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        {
+            if (dinfo.is_dirichlet_x_edge(i,j,k)) {
+                xout[bno](i,j,k) = Real(0.0);
+            } else {
+                Real beta = bcx ? bcx[bno](i,j,k) : b;
+                if (has_alpha) {
+                    mlcurlcurl_adotx_x_alpha(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],
+                                             afy[bno],afz[bno],beta,dxinv);
+                } else {
+                    mlcurlcurl_adotx_x(i,j,k,xout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv);
+                }
+            }
+        });
+        ParallelFor(out[1], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        {
+            if (dinfo.is_dirichlet_y_edge(i,j,k)) {
+                yout[bno](i,j,k) = Real(0.0);
+            } else {
+                Real beta = bcy ? bcy[bno](i,j,k) : b;
+                if (has_alpha) {
+                    mlcurlcurl_adotx_y_alpha(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],
+                                             afx[bno],afz[bno],beta,dxinv
+#if (AMREX_SPACEDIM < 3)
+                                             ,coord
+#endif
+                                             );
+                } else {
+                    mlcurlcurl_adotx_y(i,j,k,yout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+#if (AMREX_SPACEDIM < 3)
+                                       ,coord
+#endif
+                                      );
+                }
+            }
+        });
+        ParallelFor(out[2], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        {
+            if (dinfo.is_dirichlet_z_edge(i,j,k)) {
+                zout[bno](i,j,k) = Real(0.0);
+            } else {
+                Real beta = bcz ? bcz[bno](i,j,k) : b;
+                if (has_alpha) {
+                    mlcurlcurl_adotx_z_alpha(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],
+                                             afx[bno],afy[bno],beta,dxinv
+#if (AMREX_SPACEDIM < 3)
+                                             ,coord
+#endif
+                                             );
+                } else {
+                    mlcurlcurl_adotx_z(i,j,k,zout[bno],xin[bno],yin[bno],zin[bno],beta,adxinv
+#if (AMREX_SPACEDIM < 3)
+                                       ,coord
+#endif
+                                      );
+                }
+            }
+        });
+        if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+        return;
+    }
+#endif
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -807,6 +890,25 @@ void MLCurlCurl::compresid (int amrlev, int mglev, MF& resid, MF const& b) const
 {
     auto dinfo = getDirichletInfo(amrlev,mglev);
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        for (int idim = 0; idim < 3; ++idim) {
+            auto const& rma = resid[idim].arrays();
+            auto const& bma = b[idim].const_arrays();
+            ParallelFor(resid[idim], [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+            {
+                if (dinfo.is_dirichlet_edge(idim,i,j,k)) {
+                    rma[bno](i,j,k) = Real(0.0);
+                } else {
+                    rma[bno](i,j,k) = bma[bno](i,j,k) - rma[bno](i,j,k);
+                }
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+        return;
+    }
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -1001,6 +1103,27 @@ Real MLCurlCurl::xdoty (int amrlev, int mglev, const MF& x, const MF& y,
 
 Real MLCurlCurl::normInf (int /*amrlev*/, MF const& mf, bool local) const
 {
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        // One reduction (one sync) for all components; max is exact.
+        Math::detail::AbsNanToInf<Real> const absinf{};
+        ReduceOps<ReduceOpMax> reduce_op;
+        ReduceData<Real> reduce_data(reduce_op);
+        for (auto const& cmf : mf) {
+            auto const& ma = cmf.const_arrays();
+            reduce_op.eval(cmf, IntVect(0), reduce_data,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) -> GpuTuple<Real>
+            {
+                return absinf(ma[b](i,j,k));
+            });
+        }
+        auto r = std::max(amrex::get<0>(reduce_data.value(reduce_op)), Real(0.0));
+        if (!local) {
+            ParallelAllReduce::Max(r, ParallelContext::CommunicatorSub());
+        }
+        return r;
+    }
+#endif
     return amrex::norminf(mf, 0, m_ncomp, IntVect(0), local);
 }
 
@@ -1109,65 +1232,132 @@ void MLCurlCurl::applyBC (int amrlev, int mglev, MF& in, CurlCurlStateType type)
         mfs[imf] = in.data() + imf;
     }
     FillBoundary(mfs, this->m_geom[amrlev][mglev].periodicity());
-    for (auto* mf : mfs) {
-        applyPhysBC(amrlev, mglev, *mf, type);
-    }
+    applyPhysBC(amrlev, mglev, mfs, type);
 }
 
-void MLCurlCurl::applyPhysBC (int amrlev, int mglev, MultiFab& mf, CurlCurlStateType type) const
+void MLCurlCurl::applyPhysBC (int amrlev, int mglev, Vector<MultiFab*> const& mfs,
+                              CurlCurlStateType type) const
 {
     if (CurlCurlStateType::b == type) { return; }
 
-    auto const idxtype = mf.ixType();
-    Box const domain = amrex::convert(this->m_geom[amrlev][mglev].Domain(), idxtype);
-    Box const gdomain = amrex::convert
-        (this->m_geom[amrlev][mglev].growPeriodicDomain(1), idxtype);
+    bool has_symmetry = false;
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        if (m_lobc[0][idim] == LinOpBCType::symmetry ||
+            m_hibc[0][idim] == LinOpBCType::symmetry) {
+            has_symmetry = true;
+        }
+    }
+    if (!has_symmetry) { return; }
 
     MFItInfo mfi_info{};
 
 #ifdef AMREX_USE_GPU
+    // Tags of all MultiFabs go into one launch. The box carries the index type.
     Vector<Array4BoxOrientationTag<RT>> tags;
+    Vector<Array4BoxOffsetTag<RT>> tags2;
     mfi_info.DisableDeviceSync();
 #endif
 
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
+    for (auto* pmf : mfs) {
+        auto& mf = *pmf;
+        auto const idxtype = mf.ixType();
+        Box const domain = amrex::convert(this->m_geom[amrlev][mglev].Domain(), idxtype);
+        Box const gdomain = amrex::convert
+            (this->m_geom[amrlev][mglev].growPeriodicDomain(1), idxtype);
+
+#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#pragma omp parallel
 #endif
-    for (MFIter mfi(mf,mfi_info); mfi.isValid(); ++mfi) {
-        auto const& vbx = mfi.validbox();
-        auto const& a = mf.array(mfi);
-        for (OrientationIter oit; oit; ++oit) {
-            Orientation const face = oit();
-            int const idim = face.coordDir();
-            bool is_symmetric = face.isLow()
-                ? m_lobc[0][idim] == LinOpBCType::symmetry
-                : m_hibc[0][idim] == LinOpBCType::symmetry;
-            if (domain[face] == vbx[face] && is_symmetric &&
-                ((type == CurlCurlStateType::x) ||
-                 (type == CurlCurlStateType::r && idxtype.nodeCentered(idim)))) // transverse direction only
-            {
-                Box b = vbx;
-                for (int jdim = 0; jdim < AMREX_SPACEDIM; ++jdim) {
-                    if (jdim == idim) {
-                        int shift = face.isLow() ? -1 : 1;
-                        b.setRange(jdim, domain[face] + shift, 1);
-                    } else {
-                        if (b.smallEnd(jdim) > gdomain.smallEnd(jdim)) {
-                            b.growLo(jdim);
+        for (MFIter mfi(mf,mfi_info); mfi.isValid(); ++mfi) {
+            auto const& vbx = mfi.validbox();
+            auto const& a = mf.array(mfi);
+            for (OrientationIter oit; oit; ++oit) {
+                Orientation const face = oit();
+                int const idim = face.coordDir();
+                bool is_symmetric = face.isLow()
+                    ? m_lobc[0][idim] == LinOpBCType::symmetry
+                    : m_hibc[0][idim] == LinOpBCType::symmetry;
+                if (domain[face] == vbx[face] && is_symmetric &&
+                    ((type == CurlCurlStateType::x) ||
+                     (type == CurlCurlStateType::r && idxtype.nodeCentered(idim)))) // transverse direction only
+                {
+                    Box b = vbx;
+                    for (int jdim = 0; jdim < AMREX_SPACEDIM; ++jdim) {
+                        if (jdim == idim) {
+                            int shift = face.isLow() ? -1 : 1;
+                            b.setRange(jdim, domain[face] + shift, 1);
+                        } else {
+                            if (b.smallEnd(jdim) > gdomain.smallEnd(jdim)) {
+                                b.growLo(jdim);
+                            }
+                            if (b.bigEnd(jdim) < gdomain.bigEnd(jdim)) {
+                                b.growHi(jdim);
+                            }
                         }
-                        if (b.bigEnd(jdim) < gdomain.bigEnd(jdim)) {
-                            b.growHi(jdim);
+                    }
+#ifdef AMREX_USE_GPU
+                    tags.emplace_back(Array4BoxOrientationTag<RT>{.fab = a, .bx = b, .face = face});
+#else
+                    amrex::LoopOnCpu(b, [&] (int i, int j, int k)
+                    {
+                        mlcurlcurl_bc_symmetry(i, j, k, face, idxtype, a);
+                    });
+#endif
+                }
+            }
+        }
+
+        if (CurlCurlStateType::r == type) { // fix domain edges
+            auto sinfo = getSymmetryInfo(amrlev,mglev);
+
+#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
+#pragma omp parallel
+#endif
+            for (MFIter mfi(mf,mfi_info); mfi.isValid(); ++mfi) {
+                auto const& vbx = mfi.validbox();
+                auto const& a = mf.array(mfi);
+                for (int idim = 0; idim < AMREX_SPACEDIM-1; ++idim) {
+                    for (int jdim = idim+1; jdim < AMREX_SPACEDIM; ++jdim) {
+                        if (idxtype.nodeCentered(idim) &&
+                            idxtype.nodeCentered(jdim))
+                        {
+                            for (int iside = 0; iside < 2; ++iside) {
+                                int ii = (iside == 0) ? vbx.smallEnd(idim) : vbx.bigEnd(idim);
+                                for (int jside = 0; jside < 2; ++jside) {
+                                    int jj = (jside == 0) ? vbx.smallEnd(jdim) : vbx.bigEnd(jdim);
+                                    if (sinfo.is_symmetric(idim,iside,ii) &&
+                                        sinfo.is_symmetric(jdim,jside,jj))
+                                    {
+                                        IntVect oiv(0);
+                                        oiv[idim] = (iside == 0) ? 2 : -2;
+                                        oiv[jdim] = (jside == 0) ? 2 : -2;
+                                        Dim3 offset = oiv.dim3();
+
+                                        Box b = vbx;
+                                        if (iside == 0) {
+                                            b.setRange(idim,vbx.smallEnd(idim)-1);
+                                        } else {
+                                            b.setRange(idim,vbx.bigEnd(idim)+1);
+                                        }
+                                        if (jside == 0) {
+                                            b.setRange(jdim,vbx.smallEnd(jdim)-1);
+                                        } else {
+                                            b.setRange(jdim,vbx.bigEnd(jdim)+1);
+                                        }
+#ifdef AMREX_USE_GPU
+                                        tags2.emplace_back(Array4BoxOffsetTag<RT>{.fab = a, .bx = b, .offset = offset});
+#else
+                                        amrex::LoopOnCpu(b, [&] (int i, int j, int k)
+                                        {
+                                            a(i,j,k) = a(i+offset.x,j+offset.y,k+offset.z);
+                                        });
+#endif
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-#ifdef AMREX_USE_GPU
-                tags.emplace_back(Array4BoxOrientationTag<RT>{.fab = a, .bx = b, .face = face});
-#else
-                amrex::LoopOnCpu(b, [&] (int i, int j, int k)
-                {
-                    mlcurlcurl_bc_symmetry(i, j, k, face, idxtype, a);
-                });
-#endif
             }
         }
     }
@@ -1176,76 +1366,14 @@ void MLCurlCurl::applyPhysBC (int amrlev, int mglev, MultiFab& mf, CurlCurlState
     ParallelFor(tags,
     [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxOrientationTag<RT> const& tag) noexcept
     {
-        mlcurlcurl_bc_symmetry(i, j, k, tag.face, idxtype, tag.fab);
+        mlcurlcurl_bc_symmetry(i, j, k, tag.face, tag.bx.ixType(), tag.fab);
     });
-#endif
-
-    if (CurlCurlStateType::r == type) { // fix domain edges
-        auto sinfo = getSymmetryInfo(amrlev,mglev);
-
-#ifdef AMREX_USE_GPU
-        Vector<Array4BoxOffsetTag<RT>> tags2;
-#endif
-
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
-#endif
-        for (MFIter mfi(mf,mfi_info); mfi.isValid(); ++mfi) {
-            auto const& vbx = mfi.validbox();
-            auto const& a = mf.array(mfi);
-            for (int idim = 0; idim < AMREX_SPACEDIM-1; ++idim) {
-                for (int jdim = idim+1; jdim < AMREX_SPACEDIM; ++jdim) {
-                    if (idxtype.nodeCentered(idim) &&
-                        idxtype.nodeCentered(jdim))
-                    {
-                        for (int iside = 0; iside < 2; ++iside) {
-                            int ii = (iside == 0) ? vbx.smallEnd(idim) : vbx.bigEnd(idim);
-                            for (int jside = 0; jside < 2; ++jside) {
-                                int jj = (jside == 0) ? vbx.smallEnd(jdim) : vbx.bigEnd(jdim);
-                                if (sinfo.is_symmetric(idim,iside,ii) &&
-                                    sinfo.is_symmetric(jdim,jside,jj))
-                                {
-                                    IntVect oiv(0);
-                                    oiv[idim] = (iside == 0) ? 2 : -2;
-                                    oiv[jdim] = (jside == 0) ? 2 : -2;
-                                    Dim3 offset = oiv.dim3();
-
-                                    Box b = vbx;
-                                    if (iside == 0) {
-                                        b.setRange(idim,vbx.smallEnd(idim)-1);
-                                    } else {
-                                        b.setRange(idim,vbx.bigEnd(idim)+1);
-                                    }
-                                    if (jside == 0) {
-                                        b.setRange(jdim,vbx.smallEnd(jdim)-1);
-                                    } else {
-                                        b.setRange(jdim,vbx.bigEnd(jdim)+1);
-                                    }
-#ifdef AMREX_USE_GPU
-                                    tags2.emplace_back(Array4BoxOffsetTag<RT>{.fab = a, .bx = b, .offset = offset});
-#else
-                                    amrex::LoopOnCpu(b, [&] (int i, int j, int k)
-                                    {
-                                        a(i,j,k) = a(i+offset.x,j+offset.y,k+offset.z);
-                                    });
-#endif
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-#ifdef AMREX_USE_GPU
-        ParallelFor(tags2,
-        [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxOffsetTag<RT> const& tag)
-        {
-            tag.fab(i,j,k) = tag.fab(i+tag.offset.x,j+tag.offset.y,k+tag.offset.z);
-        });
-#endif
-    }
-#ifdef AMREX_USE_GPU
+    // The edge fix runs after the symmetry fill, as before.
+    ParallelFor(tags2,
+    [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxOffsetTag<RT> const& tag)
+    {
+        tag.fab(i,j,k) = tag.fab(i+tag.offset.x,j+tag.offset.y,k+tag.offset.z);
+    });
     if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
 #endif
 }
