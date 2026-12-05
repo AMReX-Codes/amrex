@@ -4,10 +4,19 @@
 
 namespace amrex {
 
+/**
+ * \brief Linear interpolation of cell-centered data by a factor of 2.
+ *
+ * The coarse neighbors of cell (ic,jc,kc) that it reads are clamped to the
+ * index range [clo, chi]: across a face where the range ends, the coarse
+ * value next to the face stands in for the one outside it (an even
+ * reflection, as for a Neumann boundary).
+ */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
-                            Array4<T const> const& cc, int nc) noexcept
+                            Array4<T const> const& cc, int nc,
+                            Dim3 const& clo, Dim3 const& chi) noexcept
 {
     const auto lo = amrex::lbound(bx);
     const auto hi = amrex::ubound(bx);
@@ -15,26 +24,36 @@ void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
     for (int n = 0; n < nc; ++n) {
         for (int k = lo.z; k <= hi.z; ++k) {
             const int kc = k/2;
-            const int koff = 2*(k-kc*2)-1;
+            const int kn = amrex::Clamp(kc+2*(k-kc*2)-1, clo.z, chi.z);
             for (int j = lo.y; j <= hi.y; ++j) {
                 const int jc = j/2;
-                const int joff = 2*(j-jc*2)-1;
+                const int jn = amrex::Clamp(jc+2*(j-jc*2)-1, clo.y, chi.y);
                 AMREX_PRAGMA_SIMD
                 for (int i = lo.x; i <= hi.x; ++i) {
                     const int ic = i/2;
-                    const int ioff = 2*(i-ic*2)-1;
-                    ff(i,j,k,n) = T(0.421875)*cc(ic     ,jc     ,kc     ,n)
-                        +         T(0.140625)*cc(ic+ioff,jc     ,kc     ,n)
-                        +         T(0.140625)*cc(ic     ,jc+joff,kc     ,n)
-                        +         T(0.140625)*cc(ic     ,jc     ,kc+koff,n)
-                        +         T(0.046875)*cc(ic     ,jc+joff,kc+koff,n)
-                        +         T(0.046875)*cc(ic+ioff,jc     ,kc+koff,n)
-                        +         T(0.046875)*cc(ic+ioff,jc+joff,kc     ,n)
-                        +         T(0.015625)*cc(ic+ioff,jc+joff,kc+koff,n);
+                    const int in = amrex::Clamp(ic+2*(i-ic*2)-1, clo.x, chi.x);
+                    ff(i,j,k,n) = T(0.421875)*cc(ic,jc,kc,n)
+                        +         T(0.140625)*cc(in,jc,kc,n)
+                        +         T(0.140625)*cc(ic,jn,kc,n)
+                        +         T(0.140625)*cc(ic,jc,kn,n)
+                        +         T(0.046875)*cc(ic,jn,kn,n)
+                        +         T(0.046875)*cc(in,jc,kn,n)
+                        +         T(0.046875)*cc(in,jn,kc,n)
+                        +         T(0.015625)*cc(in,jn,kn,n);
                 }
             }
         }
     }
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
+                            Array4<T const> const& cc, int nc) noexcept
+{
+    constexpr int lmin = std::numeric_limits<int>::lowest();
+    constexpr int lmax = std::numeric_limits<int>::max();
+    mlmg_lin_cc_interp_r2(bx, ff, cc, nc, Dim3{lmin,lmin,lmin}, Dim3{lmax,lmax,lmax});
 }
 
 template <typename T>

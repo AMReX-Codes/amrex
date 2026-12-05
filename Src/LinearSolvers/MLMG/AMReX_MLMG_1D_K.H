@@ -4,10 +4,19 @@
 
 namespace amrex {
 
+/**
+ * \brief Linear interpolation of cell-centered data by a factor of 2.
+ *
+ * The coarse neighbors of cell ic that it reads are clamped to the
+ * index range [clo, chi]: across a face where the range ends, the coarse
+ * value next to the face stands in for the one outside it (an even
+ * reflection, as for a Neumann boundary).
+ */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
-                            Array4<T const> const& cc, int nc) noexcept
+                            Array4<T const> const& cc, int nc,
+                            Dim3 const& clo, Dim3 const& chi) noexcept
 {
     const auto lo = amrex::lbound(bx);
     const auto hi = amrex::ubound(bx);
@@ -16,10 +25,20 @@ void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
         AMREX_PRAGMA_SIMD
         for (int i = lo.x; i <= hi.x; ++i) {
             const int ic = i/2;
-            const int ioff = 2*(i-ic*2)-1;
-            ff(i,0,0,n) = T(0.75)*cc(ic,0,0,n) + T(0.25)*cc(ic+ioff,0,0,n);
+            const int in = amrex::Clamp(ic+2*(i-ic*2)-1, clo.x, chi.x);
+            ff(i,0,0,n) = T(0.75)*cc(ic,0,0,n) + T(0.25)*cc(in,0,0,n);
         }
     }
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
+                            Array4<T const> const& cc, int nc) noexcept
+{
+    constexpr int lmin = std::numeric_limits<int>::lowest();
+    constexpr int lmax = std::numeric_limits<int>::max();
+    mlmg_lin_cc_interp_r2(bx, ff, cc, nc, Dim3{lmin,lmin,lmin}, Dim3{lmax,lmax,lmax});
 }
 
 template <typename T>
