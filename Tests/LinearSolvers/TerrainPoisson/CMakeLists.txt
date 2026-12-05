@@ -9,10 +9,12 @@ setup_test(3 _sources _input_files)
 
 # More cases on the same executable: boxes split in z, with each line
 # solver, unequal sizes that coarsen by 3 and 5 after boxes become odd,
-# boxes whose first coarsening must be by 3, a hidden direction, and ghost
-# nodes below the ground that copy the ground.
+# boxes whose first coarsening must be by 3, a hidden direction, ghost
+# nodes below the ground that copy the ground, a strongly stretched mesh,
+# and Neumann faces all around with a top face that slopes (as is, and
+# on the stretched mesh with ghost nodes that copy the boundary nodes).
 set(_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/3d)
-foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden ground_ghost)
+foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden ground_ghost stretched neumann neumann_ghost)
     set(_name LinearSolvers_TerrainPoisson_${_case}_3d)
     if (_case STREQUAL "oddsize")
         set(_args "n_cell=40 24 32" "max_grid_size_v=20 12 32")
@@ -22,6 +24,13 @@ foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden ground_
         set(_args "n_cell=1 32 32" "max_grid_size_v=1 16 32" hidden_direction=0)
     elseif (_case STREQUAL "ground_ghost")
         set(_args ground_ghost_copy=1)
+    elseif (_case STREQUAL "stretched")
+        set(_args stretch=6.0)
+    elseif (_case STREQUAL "neumann")
+        set(_args "bc_lo=neumann neumann neumann" "bc_hi=neumann neumann neumann" top_height=60.0)
+    elseif (_case STREQUAL "neumann_ghost")
+        set(_args "bc_lo=neumann neumann neumann" "bc_hi=neumann neumann neumann" top_height=60.0
+                  stretch=6.0 ground_ghost_copy=1)
     else ()
         string(REPLACE "zsplit_" "" _solver ${_case})
         set(_args "max_grid_size_v=16 16 8" zsplit_solver=${_solver} bottom_solver=bicgstab)

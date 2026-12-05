@@ -48,8 +48,13 @@ int main (int argc, char* argv[])
         pp.query("hill_height", hill_height);
         pp.query("hill_shift", hill_shift);
         pp.query("stretch", stretch);
-        // If true, the ghost nodes below the ground copy the ground instead
-        // of following the mapping.  The operator must not depend on them.
+        // Height of a bump on the top surface (0 for a flat top), so that
+        // the coordinate surfaces slope at the top face too.
+        Real top_height = Real(0.);
+        pp.query("top_height", top_height);
+        // If true, the ghost nodes below the ground, and above a Neumann
+        // top, copy the boundary nodes instead of following the mapping.
+        // The operator must not depend on them.
         bool ground_ghost_copy = false;
         pp.query("ground_ghost_copy", ground_ghost_copy);
 
@@ -89,10 +94,14 @@ int main (int argc, char* argv[])
         pp.query("reltol", reltol);
         Real check_tol = std::is_same_v<Real,double> ? Real(1.e-7) : Real(5.e-2);
         pp.query("check_tol", check_tol);
-        // Largest first-row horizontal gradient of z allowed, relative to the
-        // largest ground slope (the even reflection gives about 0.5).
-        Real ground_tol = Real(0.05);
+        // Largest horizontal gradient of z allowed in the row of cells next
+        // to a Neumann bottom or top face, relative to the largest slope of
+        // that face (the even reflection gives about 0.5).
+        Real ground_tol = Real(0.005);
         pp.query("ground_tol", ground_tol);
+        // Largest error allowed in the z-face flux of z, which is -1.
+        Real zflux_tol = Real(0.005);
+        pp.query("zflux_tol", zflux_tol);
 
         amrex::InitRandom(seed);
 
@@ -132,9 +141,12 @@ int main (int argc, char* argv[])
                 Real hx = Real(0.5) - Real(0.5)*std::cos(Real(2.)*Math::pi<Real>()*(x/Lx-hill_shift));
                 Real hy = Real(0.5) - Real(0.5)*std::cos(Real(2.)*Math::pi<Real>()*(y/Ly-hill_shift));
                 Real h = hill_height*hx*hy;
+                Real tx = Real(0.5) - Real(0.5)*std::cos(Real(2.)*Math::pi<Real>()*(x/Lx-hill_shift-Real(0.35)));
+                Real ty = Real(0.5) - Real(0.5)*std::cos(Real(2.)*Math::pi<Real>()*(y/Ly-hill_shift-Real(0.35)));
+                Real t = Lz + top_height*tx*ty;
                 Real zeta = (stretch == Real(0.)) ? s*Lz
                     : Lz*(std::exp(stretch*s)-Real(1.))/(std::exp(stretch)-Real(1.));
-                z(i,j,k) = h + zeta*(Lz-h)/Lz;
+                z(i,j,k) = h + zeta*(t-h)/Lz;
             });
             if (ground_ghost_copy && mfi.validbox().smallEnd(2) == domain.smallEnd(2)) {
                 int const k0 = domain.smallEnd(2);
@@ -143,6 +155,16 @@ int main (int argc, char* argv[])
                 ParallelFor(b, [=] AMREX_GPU_DEVICE (int i, int j, int)
                 {
                     z(i,j,k0-1) = z(i,j,k0);
+                });
+            }
+            if (ground_ghost_copy && hibc[2] == LinOpBCType::Neumann
+                && mfi.validbox().bigEnd(2) == domain.bigEnd(2)) {
+                int const k1 = domain.bigEnd(2)+1;
+                Box b = mfi.fabbox();
+                b.setRange(2, k1+1);
+                ParallelFor(b, [=] AMREX_GPU_DEVICE (int i, int j, int)
+                {
+                    z(i,j,k1+1) = z(i,j,k1);
                 });
             }
         }
@@ -245,13 +267,28 @@ int main (int argc, char* argv[])
         mlmg.apply({&rhs}, {&phi_exact});
         MultiFab::Divide(rhs, detJ, 0, 0, 1, 0);
 
-        // On a Neumann bottom, phi = z (the physical height of the cell
-        // centers) has no x- or y-gradient at constant height, also in the
-        // first row of cells.  The x- and y-fluxes there must be small
-        // compared with the slopes of the coordinate surfaces; dropping the
-        // slope term below the first-row cell centers would leave about half
-        // of the slope.
-        if (lobc[2] == LinOpBCType::Neumann) {
+        // phi = z (the physical height of the cell centers) has no x- or
+        // y-gradient at constant height, and its z-face flux is -1.
+        //
+        // In the row of cells next to a Neumann bottom or top face, the x- and
+        // y-fluxes must be small compared with the slopes of the coordinate
+        // surfaces; dropping the slope term on the boundary edge would leave
+        // about half of the slope.  On a mesh stretched in z, taking that
+        // term with the height of the boundary cell instead of the distance
+        // between the two cell centers would leave (r-1)/4 of the slope, r
+        // being the ratio of the two cell heights.
+        //
+        // The z-face flux holds the x- and y-gradients at constant height on
+        // the faces either side.  On a Neumann x- or y-face that gradient is
+        // zero; keeping its slope term there would leave half of the slope
+        // squared in the z-face flux of the cells next to that face.
+        //
+        // z is not zero on a Dirichlet x- or y-face, and a domain one cell
+        // tall keeps the even reflection, so neither is checked.
+        bool const z_is_valid = domain.length(2) > 1
+            && lobc[0] != LinOpBCType::Dirichlet && hibc[0] != LinOpBCType::Dirichlet
+            && lobc[1] != LinOpBCType::Dirichlet && hibc[1] != LinOpBCType::Dirichlet;
+        if (z_is_valid) {
             MultiFab phiz(ba, dm, 1, 1);
             phiz.setVal(Real(0.0));
             for (MFIter mfi(phiz); mfi.isValid(); ++mfi) {
@@ -268,46 +305,79 @@ int main (int argc, char* argv[])
                 flux[idim].define(amrex::convert(ba,IntVect::TheDimensionVector(idim)), dm, 1, 0);
             }
             mlmg.getFluxes({GetArrOfPtrs(flux)}, {&phiz}, MLMG::Location::FaceCenter);
-            // Largest first-row flux and largest slope, over the x- and y-faces.
-            Real fmax = Real(0.0);
-            Real smax = Real(0.0);
-            for (int idim = 0; idim < 2; ++idim) {
-                if (idim == hidden_direction) { continue; }
-                Box bot = amrex::convert(domain, IntVect::TheDimensionVector(idim));
-                bot.setBig(2, domain.smallEnd(2));
-                ReduceOps<ReduceOpMax,ReduceOpMax> reduce_op;
-                ReduceData<Real,Real> reduce_data(reduce_op);
-                for (MFIter mfi(flux[idim]); mfi.isValid(); ++mfi) {
-                    Box const b = mfi.validbox() & bot;
-                    if (b.isEmpty()) { continue; }
-                    auto const& f = flux[idim].const_array(mfi);
-                    auto const& z = zp.const_array(mfi);
-                    Real const hinv = dxinv[idim];
-                    reduce_op.eval(b, reduce_data,
-                    [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real,Real>
-                    {
-                        // Slope of the ground across the face.
-                        Real const s = (idim == 0)
-                            ? Real(0.5) * (z(i+1,j,k) + z(i+1,j+1,k) - z(i-1,j,k) - z(i-1,j+1,k)) * Real(0.5) * hinv
-                            : Real(0.5) * (z(i,j+1,k) + z(i+1,j+1,k) - z(i,j-1,k) - z(i+1,j-1,k)) * Real(0.5) * hinv;
-                        return {std::abs(f(i,j,k)), std::abs(s)};
-                    });
-                }
-                auto const r = reduce_data.value(reduce_op);
-                fmax = std::max(fmax, amrex::get<0>(r));
-                smax = std::max(smax, amrex::get<1>(r));
-            }
-            ParallelDescriptor::ReduceRealMax(fmax);
-            ParallelDescriptor::ReduceRealMax(smax);
-            if (smax == Real(0.)) {
-                amrex::Abort("First-row horizontal gradient of z: the ground is flat, nothing is tested");
-            }
+
+            // Largest x- or y-flux in cell row krow, relative to the largest
+            // slope of the coordinate surface at z-node knode.
+            auto row_ratio = [&] (int krow, int knode, std::string const& name)
             {
+                Real fmax = Real(0.0);
+                Real smax = Real(0.0);
+                for (int idim = 0; idim < 2; ++idim) {
+                    if (idim == hidden_direction) { continue; }
+                    Box row = amrex::convert(domain, IntVect::TheDimensionVector(idim));
+                    row.setRange(2, krow);
+                    ReduceOps<ReduceOpMax,ReduceOpMax> reduce_op;
+                    ReduceData<Real,Real> reduce_data(reduce_op);
+                    for (MFIter mfi(flux[idim]); mfi.isValid(); ++mfi) {
+                        Box const b = mfi.validbox() & row;
+                        if (b.isEmpty()) { continue; }
+                        auto const& f = flux[idim].const_array(mfi);
+                        auto const& z = zp.const_array(mfi);
+                        Real const hinv = dxinv[idim];
+                        reduce_op.eval(b, reduce_data,
+                        [=] AMREX_GPU_DEVICE (int i, int j, int) -> GpuTuple<Real,Real>
+                        {
+                            // Slope of the coordinate surface across the face.
+                            Real const s = (idim == 0)
+                                ? Real(0.5) * (z(i+1,j,knode) + z(i+1,j+1,knode) - z(i-1,j,knode) - z(i-1,j+1,knode)) * Real(0.5) * hinv
+                                : Real(0.5) * (z(i,j+1,knode) + z(i+1,j+1,knode) - z(i,j-1,knode) - z(i+1,j-1,knode)) * Real(0.5) * hinv;
+                            return {std::abs(f(i,j,krow)), std::abs(s)};
+                        });
+                    }
+                    auto const r = reduce_data.value(reduce_op);
+                    fmax = std::max(fmax, amrex::get<0>(r));
+                    smax = std::max(smax, amrex::get<1>(r));
+                }
+                ParallelDescriptor::ReduceRealMax(fmax);
+                ParallelDescriptor::ReduceRealMax(smax);
+                if (smax == Real(0.)) {
+                    amrex::Abort(name + " horizontal gradient of z: the face is flat, nothing is tested");
+                }
                 Real const ratio = fmax / smax;
-                amrex::Print() << "First-row horizontal gradient of z: " << ratio
+                amrex::Print() << name << " horizontal gradient of z: " << ratio
                                << " of the largest slope\n";
                 if (!(ratio < ground_tol)) {
-                    amrex::Abort("First-row horizontal gradient of z failed");
+                    amrex::Abort(name + " horizontal gradient of z failed");
+                }
+            };
+            if (lobc[2] == LinOpBCType::Neumann) {
+                row_ratio(domain.smallEnd(2), domain.smallEnd(2), "First-row");
+            }
+            if (hibc[2] == LinOpBCType::Neumann && top_height != Real(0.)) {
+                row_ratio(domain.bigEnd(2), domain.bigEnd(2)+1, "Last-row");
+            }
+
+            // The z-face flux on the z-faces inside the domain.
+            {
+                Box inside = amrex::convert(domain, IntVect::TheDimensionVector(2));
+                inside.grow(2, -1);
+                ReduceOps<ReduceOpMax> reduce_op;
+                ReduceData<Real> reduce_data(reduce_op);
+                for (MFIter mfi(flux[2]); mfi.isValid(); ++mfi) {
+                    Box const b = mfi.validbox() & inside;
+                    if (b.isEmpty()) { continue; }
+                    auto const& f = flux[2].const_array(mfi);
+                    reduce_op.eval(b, reduce_data,
+                    [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real>
+                    {
+                        return {std::abs(f(i,j,k) + Real(1.0))};
+                    });
+                }
+                Real zerr = amrex::get<0>(reduce_data.value(reduce_op));
+                ParallelDescriptor::ReduceRealMax(zerr);
+                amrex::Print() << "z-face flux of z: max error " << zerr << "\n";
+                if (!(zerr < zflux_tol)) {
+                    amrex::Abort("z-face flux of z failed");
                 }
             }
         }
