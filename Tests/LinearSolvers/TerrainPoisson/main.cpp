@@ -48,6 +48,10 @@ int main (int argc, char* argv[])
         pp.query("hill_height", hill_height);
         pp.query("hill_shift", hill_shift);
         pp.query("stretch", stretch);
+        // If true, the ghost nodes below the ground copy the ground instead
+        // of following the mapping.  The operator must not depend on them.
+        bool ground_ghost_copy = false;
+        pp.query("ground_ghost_copy", ground_ghost_copy);
 
         // Perturbation of the face area factors, as from map factors.
         Real area_noise = Real(0.1);
@@ -132,6 +136,15 @@ int main (int argc, char* argv[])
                     : Lz*(std::exp(stretch*s)-Real(1.))/(std::exp(stretch)-Real(1.));
                 z(i,j,k) = h + zeta*(Lz-h)/Lz;
             });
+            if (ground_ghost_copy && mfi.validbox().smallEnd(2) == domain.smallEnd(2)) {
+                int const k0 = domain.smallEnd(2);
+                Box b = mfi.fabbox();
+                b.setRange(2, k0-1);
+                ParallelFor(b, [=] AMREX_GPU_DEVICE (int i, int j, int)
+                {
+                    z(i,j,k0-1) = z(i,j,k0);
+                });
+            }
         }
 
         // Area and volume factors as in ERF.
@@ -233,10 +246,10 @@ int main (int argc, char* argv[])
         MultiFab::Divide(rhs, detJ, 0, 0, 1, 0);
 
         // On a Neumann bottom, phi = z (the physical height of the cell
-        // centres) has no x- or y-gradient at constant height, also in the
+        // centers) has no x- or y-gradient at constant height, also in the
         // first row of cells.  The x- and y-fluxes there must be small
         // compared with the slopes of the coordinate surfaces; dropping the
-        // slope term below the first-row cell centres would leave about half
+        // slope term below the first-row cell centers would leave about half
         // of the slope.
         if (lobc[2] == LinOpBCType::Neumann) {
             MultiFab phiz(ba, dm, 1, 1);
@@ -261,7 +274,7 @@ int main (int argc, char* argv[])
             for (int idim = 0; idim < 2; ++idim) {
                 if (idim == hidden_direction) { continue; }
                 Box bot = amrex::convert(domain, IntVect::TheDimensionVector(idim));
-                bot.setBig(2, 0);
+                bot.setBig(2, domain.smallEnd(2));
                 ReduceOps<ReduceOpMax,ReduceOpMax> reduce_op;
                 ReduceData<Real,Real> reduce_data(reduce_op);
                 for (MFIter mfi(flux[idim]); mfi.isValid(); ++mfi) {

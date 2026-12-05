@@ -1309,6 +1309,7 @@ zero normal flux does not make :math:`\partial \phi / \partial z` zero
 where the face slopes.  The slope term of the x- and y-gradients in the
 first row of cells therefore takes :math:`\partial \phi / \partial \zeta`
 at the face from the cells above it, rather than from an even reflection.
+The ghost nodes of the heights below a Neumann bottom face are not used.
 A Neumann top face keeps the even reflection.
 Only a single AMR level is supported, and its grids must cover the domain.
 Boxes that span the whole domain in the z-direction are fastest, but boxes

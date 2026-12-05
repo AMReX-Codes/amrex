@@ -35,23 +35,35 @@ struct Metrics
     Array4<Real const> zf;
 };
 
+// On a Neumann domain bottom (bottom is true), h_zeta at the boundary node
+// is taken from the first cell, i.e., as if the ghost node below were
+// extrapolated linearly, so the ghost nodes below the domain do not matter.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real metric_rx (int i, int j, int k, Array4<Real const> const& zp, Real dxinv) noexcept
+Real metric_rx (int i, int j, int k, Array4<Real const> const& zp, Real dxinv,
+                bool bottom) noexcept
 {
     Real h_xi   = Real(0.25) * ( zp(i+1,j  ,k) - zp(i-1,j  ,k)
                                 +zp(i+1,j+1,k) - zp(i-1,j+1,k) ) * dxinv;
-    Real h_zeta = ( zp(i,j  ,k+1) - zp(i,j  ,k-1)
-                   +zp(i,j+1,k+1) - zp(i,j+1,k-1) );
+    Real h_zeta = bottom
+        ? Real(2.0) * ( zp(i,j  ,k+1) - zp(i,j  ,k)
+                       +zp(i,j+1,k+1) - zp(i,j+1,k) )
+        : ( zp(i,j  ,k+1) - zp(i,j  ,k-1)
+           +zp(i,j+1,k+1) - zp(i,j+1,k-1) );
     return h_xi / h_zeta;
 }
 
+// As metric_rx.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real metric_ry (int i, int j, int k, Array4<Real const> const& zp, Real dyinv) noexcept
+Real metric_ry (int i, int j, int k, Array4<Real const> const& zp, Real dyinv,
+                bool bottom) noexcept
 {
     Real h_eta  = Real(0.25) * ( zp(i  ,j+1,k) - zp(i  ,j-1,k)
                                 +zp(i+1,j+1,k) - zp(i+1,j-1,k) ) * dyinv;
-    Real h_zeta = ( zp(i  ,j,k+1) - zp(i  ,j,k-1)
-                   +zp(i+1,j,k+1) - zp(i+1,j,k-1) );
+    Real h_zeta = bottom
+        ? Real(2.0) * ( zp(i  ,j,k+1) - zp(i  ,j,k)
+                       +zp(i+1,j,k+1) - zp(i+1,j,k) )
+        : ( zp(i  ,j,k+1) - zp(i  ,j,k-1)
+           +zp(i+1,j,k+1) - zp(i+1,j,k-1) );
     return h_eta / h_zeta;
 }
 
