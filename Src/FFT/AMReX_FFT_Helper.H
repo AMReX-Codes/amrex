@@ -1935,7 +1935,7 @@ namespace detail
     }
 
     template <typename FA>
-    typename FA::FABType::value_type * get_fab (FA& fa)
+    auto get_fab (FA& fa) -> decltype(fa.fabPtr(0))
     {
         auto myproc = ParallelContext::MyProcSub();
         if (myproc < fa.size()) {

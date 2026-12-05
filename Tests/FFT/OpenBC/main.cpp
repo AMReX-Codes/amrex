@@ -100,10 +100,25 @@ void test_convolution (Box const& domain, int max_grid_size)
 
     auto const lo = amrex::lbound(domain);
     FFT::OpenBCSolver<Real> solver(domain);
-    // The Green's function is called with absolute indices.
+    // Tabulate the Green's function where this process evaluates it. It is
+    // called with absolute indices.
+    Box const gbox = solver.greensFunctionBox();
+    AMREX_ALWAYS_ASSERT(gbox.isEmpty() ||
+                        Box(domain.smallEnd(), domain.smallEnd()+solver.PaddedLength()-1,
+                            domain.ixType()).contains(gbox));
+    FArrayBox gfab;
+    if (gbox.ok()) {
+        gfab.resize(gbox, 1, The_Async_Arena());
+        auto const& g = gfab.array();
+        amrex::ParallelFor(gbox, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+        {
+            g(i,j,k) = test_greens_function(i-lo.x, j-lo.y, k-lo.z);
+        });
+    }
+    auto const& g = gfab.const_array();
     solver.setGreensFunction([=] AMREX_GPU_DEVICE (int i, int j, int k) -> Real
     {
-        return test_greens_function(i-lo.x, j-lo.y, k-lo.z);
+        return g(i,j,k);
     });
     solver.solve(phi, rho);
 

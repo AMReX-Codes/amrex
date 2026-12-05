@@ -41,9 +41,25 @@ public:
      *
      * \tparam F Callable type satisfying `T(int i, int j, int k)`.
      * \param greens_function Functor that evaluates the physical-space Green's function.
+     *
+     * \note With FFT::Info::twod_mode, the function must not depend on `k`,
+     *       which is not a z index of the domain.
      */
     template <class F>
     void setGreensFunction (F const& greens_function);
+
+    /**
+     * \brief Index box in which this process evaluates the Green's function.
+     *
+     * setGreensFunction() calls its functor only at indices in this box. A caller
+     * can use it to prepare data the functor needs, such as a table.
+     *
+     * \note With FFT::Info::twod_mode, the z range of the box is that of the
+     *       functor's `k`. It is not a z range of the domain.
+     *
+     * \return The box, or an empty box if this process makes no calls.
+     */
+    [[nodiscard]] Box greensFunctionBox () const;
 
     /**
      * \brief Solve for \p phi given right-hand side \p rho.
@@ -259,6 +275,48 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
 
         m_r2c.prepare_openbc();
     }
+}
+
+template <typename T>
+Box OpenBCSolver<T>::greensFunctionBox () const
+{
+    // The box is set up as in setGreensFunction.
+    auto const& rx = m_info.twod_mode ? m_r2c_green->m_rx : m_r2c.m_rx;
+    auto const* infab = detail::get_fab(rx);
+    // An empty result has the index type of a non-empty one.
+    Box const empty_box(IntVect(1), IntVect(0), rx.ixType());
+    if (!infab) { return empty_box; }
+
+    auto lo = m_domain.smallEnd();
+#if (AMREX_SPACEDIM == 3)
+    // m_r2c_green's domain starts at z = 0.
+    if (m_info.twod_mode) { lo[2] = 0; }
+#endif
+    auto const& len = m_padded_length;
+    auto box = infab->box();
+    int ndims = m_info.twod_mode ? AMREX_SPACEDIM-1 : AMREX_SPACEDIM;
+    for (int idim = 0; idim < ndims; ++idim) {
+        if (box.smallEnd(idim) == lo[idim] && box.length(idim) == 2*len[idim]) {
+            box.growHi(idim, -len[idim]+1); // +1 to include the middle plane
+        }
+    }
+    box.shift(-lo);
+
+    // The kernel skips i == len and evaluates i > len at 2*len-i.
+    for (int idim = 0; idim < ndims; ++idim) {
+        int b = box.smallEnd(idim);
+        int e = box.bigEnd(idim);
+        if (b == len[idim]) { ++b; }
+        if (e == len[idim]) { --e; }
+        if (b > e) { return empty_box; }
+        int const bb = (b > len[idim]) ? 2*len[idim]-b : b;
+        int const ee = (e > len[idim]) ? 2*len[idim]-e : e;
+        box.setSmall(idim, std::min(bb,ee));
+        // A box with indices on both sides of len reaches len-1.
+        box.setBig(idim, (b < len[idim] && e > len[idim]) ? len[idim]-1 : std::max(bb,ee));
+    }
+    box.shift(lo);
+    return box;
 }
 
 template <typename T>
