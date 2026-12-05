@@ -35,23 +35,35 @@ struct Metrics
     Array4<Real const> zf;
 };
 
+// On a Neumann domain bottom (bottom is true), h_zeta at the boundary node
+// is taken from the first cell, i.e., as if the ghost node below were
+// extrapolated linearly, so the ghost nodes below the domain do not matter.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real metric_rx (int i, int j, int k, Array4<Real const> const& zp, Real dxinv) noexcept
+Real metric_rx (int i, int j, int k, Array4<Real const> const& zp, Real dxinv,
+                bool bottom) noexcept
 {
     Real h_xi   = Real(0.25) * ( zp(i+1,j  ,k) - zp(i-1,j  ,k)
                                 +zp(i+1,j+1,k) - zp(i-1,j+1,k) ) * dxinv;
-    Real h_zeta = ( zp(i,j  ,k+1) - zp(i,j  ,k-1)
-                   +zp(i,j+1,k+1) - zp(i,j+1,k-1) );
+    Real h_zeta = bottom
+        ? Real(2.0) * ( zp(i,j  ,k+1) - zp(i,j  ,k)
+                       +zp(i,j+1,k+1) - zp(i,j+1,k) )
+        : ( zp(i,j  ,k+1) - zp(i,j  ,k-1)
+           +zp(i,j+1,k+1) - zp(i,j+1,k-1) );
     return h_xi / h_zeta;
 }
 
+// As metric_rx.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real metric_ry (int i, int j, int k, Array4<Real const> const& zp, Real dyinv) noexcept
+Real metric_ry (int i, int j, int k, Array4<Real const> const& zp, Real dyinv,
+                bool bottom) noexcept
 {
     Real h_eta  = Real(0.25) * ( zp(i  ,j+1,k) - zp(i  ,j-1,k)
                                 +zp(i+1,j+1,k) - zp(i+1,j-1,k) ) * dyinv;
-    Real h_zeta = ( zp(i  ,j,k+1) - zp(i  ,j,k-1)
-                   +zp(i+1,j,k+1) - zp(i+1,j,k-1) );
+    Real h_zeta = bottom
+        ? Real(2.0) * ( zp(i  ,j,k+1) - zp(i  ,j,k)
+                       +zp(i+1,j,k+1) - zp(i+1,j,k) )
+        : ( zp(i  ,j,k+1) - zp(i  ,j,k-1)
+           +zp(i+1,j,k+1) - zp(i+1,j,k-1) );
     return h_eta / h_zeta;
 }
 
@@ -67,6 +79,16 @@ void metric_zf (int i, int j, int k, Array4<Real> const& zf,
 
 // The x-terms on x-face i: the x-gradient at constant height, and px[l],
 // the x-term of the z-gradient on the edge at z-node k+l.
+//
+// The slope term of the x-gradient averages d(phi)/d(zeta) over the edges
+// at z-nodes k and k+1.  On a Neumann domain bottom the edge at z-node k is
+// on the boundary, and the even-reflection ghost would make its
+// d(phi)/d(zeta) zero.  That drops half of the slope term next to the
+// boundary, whereas zero normal flux there means d(phi)/d(z) is not zero
+// on a slope.  The edge at z-node k therefore takes d(phi)/d(zeta) from the
+// cells above it, i.e., the ghost value is extrapolated linearly.  px[0]
+// still uses the ghost through d0, but there it enters only the zero flux
+// through the boundary.  A Neumann top face keeps the even reflection.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real face_x (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
              Real dxinv, BCInfo const& bci, Real* px) noexcept
@@ -81,7 +103,9 @@ Real face_x (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
     Real const s0 = x(i,j,k-1) + x(i-1,j,k-1);
     Real const s1 = x(i,j,k  ) + x(i-1,j,k  );
     Real const s2 = x(i,j,k+1) + x(i-1,j,k+1);
-    Real const e0 = (s1-s0) * m.rx(i,j,k);
+    // Linear extrapolation on a Neumann domain bottom: s0 = 2 s1 - s2.
+    bool const bottom = (k == bci.lo[2] && bci.bclo[2] == 1);
+    Real const e0 = (bottom ? (s2-s1) : (s1-s0)) * m.rx(i,j,k);
     Real const e1 = (s2-s1) * m.rx(i,j,k+1);
     Real const hdx = Real(0.5) * dxinv;
     px[0] = (d1+d0)*hdx - Real(2.0)*e0;
@@ -89,7 +113,7 @@ Real face_x (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
     return d1*dxinv - (e0+e1);
 }
 
-// The y-terms on y-face j, as face_x.
+// The y-terms on y-face j, as face_x, including the Neumann domain bottom.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real face_y (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
              Real dyinv, BCInfo const& bci, Real* py) noexcept
@@ -104,7 +128,9 @@ Real face_y (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
     Real const s0 = x(i,j,k-1) + x(i,j-1,k-1);
     Real const s1 = x(i,j,k  ) + x(i,j-1,k  );
     Real const s2 = x(i,j,k+1) + x(i,j-1,k+1);
-    Real const e0 = (s1-s0) * m.ry(i,j,k);
+    // Linear extrapolation on a Neumann domain bottom: s0 = 2 s1 - s2.
+    bool const bottom = (k == bci.lo[2] && bci.bclo[2] == 1);
+    Real const e0 = (bottom ? (s2-s1) : (s1-s0)) * m.ry(i,j,k);
     Real const e1 = (s2-s1) * m.ry(i,j,k+1);
     Real const hdy = Real(0.5) * dyinv;
     py[0] = (d1+d0)*hdy - Real(2.0)*e0;

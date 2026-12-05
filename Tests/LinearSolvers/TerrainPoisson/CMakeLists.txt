@@ -9,9 +9,10 @@ setup_test(3 _sources _input_files)
 
 # More cases on the same executable: boxes split in z, with each line
 # solver, unequal sizes that coarsen by 3 and 5 after boxes become odd,
-# boxes whose first coarsening must be by 3, and a hidden direction.
+# boxes whose first coarsening must be by 3, a hidden direction, and ghost
+# nodes below the ground that copy the ground.
 set(_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/3d)
-foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden)
+foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden ground_ghost)
     set(_name LinearSolvers_TerrainPoisson_${_case}_3d)
     if (_case STREQUAL "oddsize")
         set(_args "n_cell=40 24 32" "max_grid_size_v=20 12 32")
@@ -19,6 +20,8 @@ foreach (_case IN ITEMS zsplit_spike zsplit_column oddsize oddbox hidden)
         set(_args "n_cell=30 30 32" "max_grid_size_v=15 15 32")
     elseif (_case STREQUAL "hidden")
         set(_args "n_cell=1 32 32" "max_grid_size_v=1 16 32" hidden_direction=0)
+    elseif (_case STREQUAL "ground_ghost")
+        set(_args ground_ghost_copy=1)
     else ()
         string(REPLACE "zsplit_" "" _solver ${_case})
         set(_args "max_grid_size_v=16 16 8" zsplit_solver=${_solver} bottom_solver=bicgstab)
