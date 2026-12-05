@@ -106,7 +106,7 @@ private:
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
     std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
-    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cos;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
 };
 
 #if (AMREX_SPACEDIM == 3)
@@ -299,7 +299,7 @@ private:
     MF m_spmf_r;
     using cMF = FabArray<BaseFab<GpuComplex<T>>>;
     cMF m_spmf_c;
-    Array<Gpu::DeviceVector<T>,2> m_cos;
+    Array<Gpu::DeviceVector<T>,2> m_cosm1;
 };
 
 template <typename MF>
@@ -320,14 +320,18 @@ void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
 
     using T = typename MF::value_type;
 
-    GpuArray<T,AMREX_SPACEDIM> fac
-        {AMREX_D_DECL(Math::pi<T>()/T(m_geom.Domain().length(0)),
-                      Math::pi<T>()/T(m_geom.Domain().length(1)),
-                      Math::pi<T>()/T(m_geom.Domain().length(2)))};
+    // Mode i has the half angle hfac*(i+offset). Periodic modes i and
+    // nwrap-i are the same.
+    GpuArray<int,AMREX_SPACEDIM> nwrap
+        {AMREX_D_DECL(2*m_geom.Domain().length(0),
+                      2*m_geom.Domain().length(1),
+                      2*m_geom.Domain().length(2))};
+    GpuArray<T,AMREX_SPACEDIM> hfac;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         if (m_bc[idim].first == Boundary::periodic) {
-            fac[idim] *= T(2);
+            nwrap[idim] /= 2;
         }
+        hfac[idim] = Math::pi<T>()/T(nwrap[idim]);
     }
     GpuArray<T,AMREX_SPACEDIM> dxfac
         {AMREX_D_DECL(T(2)/T(m_geom.CellSize(0)*m_geom.CellSize(0)),
@@ -356,45 +360,52 @@ void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
         }
     }
 
-    // Tables of cos per direction, built once on the device of the kernel.
-    if (m_cos[0].empty()) {
+    // Tables of cos(theta)-1 per direction, built once on the device of the
+    // kernel. They are computed as -2*sin^2(theta/2), which is accurate for
+    // small theta.
+    if (m_cosm1[0].empty()) {
         auto const n = m_geom.Domain().length();
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-            m_cos[idim].resize(n[idim]);
+            m_cosm1[idim].resize(n[idim]);
         }
 #ifdef AMREX_USE_GPU
         // One launch for all directions.
-        GpuArray<T*,AMREX_SPACEDIM> p{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
-                                                   m_cos[2].data())};
+        GpuArray<T*,AMREX_SPACEDIM> p{AMREX_D_DECL(m_cosm1[0].data(), m_cosm1[1].data(),
+                                                   m_cosm1[2].data())};
         ParallelFor(n.max(), [=] AMREX_GPU_DEVICE (int i)
         {
             for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
                 if (i < n[idim]) {
-                    p[idim][i] = std::cos(fac[idim]*(T(i)+offset[idim]));
+                    int ii = (2*i > nwrap[idim]) ? nwrap[idim]-i : i;
+                    T s = std::sin(hfac[idim]*(T(ii)+offset[idim]));
+                    p[idim][i] = T(-2)*s*s;
                 }
             }
         });
 #else
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-            auto* p = m_cos[idim].data();
-            T const fc = fac[idim];
+            auto* p = m_cosm1[idim].data();
+            int const nw = nwrap[idim];
+            T const hf = hfac[idim];
             T const off = offset[idim];
             ParallelFor(n[idim], [=] (int i)
             {
-                p[i] = std::cos(fc*(T(i)+off));
+                int ii = (2*i > nw) ? nw-i : i;
+                T s = std::sin(hf*(T(ii)+off));
+                p[i] = T(-2)*s*s;
             });
         }
 #endif
     }
-    GpuArray<T const*,AMREX_SPACEDIM> cosk{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
-                                                        m_cos[2].data())};
+    GpuArray<T const*,AMREX_SPACEDIM> cm1{AMREX_D_DECL(m_cosm1[0].data(), m_cosm1[1].data(),
+                                                       m_cosm1[2].data())};
 
     auto f = [=] AMREX_GPU_DEVICE (int i, int j, int k, auto& spectral_data)
     {
         amrex::ignore_unused(j,k);
-        T k2 = AMREX_D_TERM(dxfac[0]*(cosk[0][i]-T(1)),
-                           +dxfac[1]*(cosk[1][j]-T(1)),
-                           +dxfac[2]*(cosk[2][k]-T(1)));
+        T k2 = AMREX_D_TERM(dxfac[0]*cm1[0][i],
+                           +dxfac[1]*cm1[1][j],
+                           +dxfac[2]*cm1[2][k]);
         // Select the denominator instead of guarding the division. An
         // optimizing compiler may speculate a guarded division, and 0/0
         // for the zero mode then trips amrex.fpe_trap_invalid.
@@ -688,10 +699,14 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
 #if (AMREX_SPACEDIM < 3)
     amrex::ignore_unused(spmf, tria, tric);
 #else
-    auto facx = Math::pi<T>()/T(m_geom.Domain().length(0));
-    auto facy = Math::pi<T>()/T(m_geom.Domain().length(1));
-    if (m_bc[0].first == Boundary::periodic) { facx *= T(2); }
-    if (m_bc[1].first == Boundary::periodic) { facy *= T(2); }
+    // Mode i has the half angle hfac*(i+offset). Periodic modes i and
+    // nwrap-i are the same.
+    int nwrapx = 2*m_geom.Domain().length(0);
+    int nwrapy = 2*m_geom.Domain().length(1);
+    if (m_bc[0].first == Boundary::periodic) { nwrapx /= 2; }
+    if (m_bc[1].first == Boundary::periodic) { nwrapy /= 2; }
+    auto hfacx = Math::pi<T>()/T(nwrapx);
+    auto hfacy = Math::pi<T>()/T(nwrapy);
     auto dxfac = T(2)/T(m_geom.CellSize(0)*m_geom.CellSize(0));
     auto dyfac = T(2)/T(m_geom.CellSize(1)*m_geom.CellSize(1));
     auto scale = (m_r2x) ? m_r2x->scalingFactor() : m_r2c->scalingFactor();
@@ -724,35 +739,48 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
         (std::is_same_v<TRIA,fft_poisson_detail::Tri_Zero<T>> &&
          std::is_same_v<TRIC,fft_poisson_detail::Tri_Zero<T>>) {
         amrex::ignore_unused(tria,tric);
-        // Tables of cos in x and y, built once on the device of the kernel.
-        if (m_cos[0].empty()) {
+        // Tables of cos(theta)-1 in x and y, built once on the device of the
+        // kernel. They are computed as -2*sin^2(theta/2), which is accurate
+        // for small theta.
+        if (m_cosm1[0].empty()) {
             int const nx = m_geom.Domain().length(0);
             int const ny = m_geom.Domain().length(1);
-            m_cos[0].resize(nx);
-            m_cos[1].resize(ny);
+            m_cosm1[0].resize(nx);
+            m_cosm1[1].resize(ny);
 #ifdef AMREX_USE_GPU
             // One launch for both directions.
-            T* px = m_cos[0].data();
-            T* py = m_cos[1].data();
+            T* px = m_cosm1[0].data();
+            T* py = m_cosm1[1].data();
             ParallelFor(std::max(nx,ny), [=] AMREX_GPU_DEVICE (int i)
             {
-                if (i < nx) { px[i] = std::cos(facx*(T(i)+offset[0])); }
-                if (i < ny) { py[i] = std::cos(facy*(T(i)+offset[1])); }
+                if (i < nx) {
+                    int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                    T s = std::sin(hfacx*(T(ii)+offset[0]));
+                    px[i] = T(-2)*s*s;
+                }
+                if (i < ny) {
+                    int ii = (2*i > nwrapy) ? nwrapy-i : i;
+                    T s = std::sin(hfacy*(T(ii)+offset[1]));
+                    py[i] = T(-2)*s*s;
+                }
             });
 #else
             for (int idim = 0; idim < 2; ++idim) {
-                auto* p = m_cos[idim].data();
-                T const fc = (idim == 0) ? facx : facy;
+                auto* p = m_cosm1[idim].data();
+                int const nw = (idim == 0) ? nwrapx : nwrapy;
+                T const hf = (idim == 0) ? hfacx : hfacy;
                 T const off = offset[idim];
                 ParallelFor((idim == 0) ? nx : ny, [=] (int i)
                 {
-                    p[i] = std::cos(fc*(T(i)+off));
+                    int ii = (2*i > nw) ? nw-i : i;
+                    T s = std::sin(hf*(T(ii)+off));
+                    p[i] = T(-2)*s*s;
                 });
             }
 #endif
         }
-        T const* cosx = m_cos[0].data();
-        T const* cosy = m_cos[1].data();
+        T const* cm1x = m_cosm1[0].data();
+        T const* cm1y = m_cosm1[1].data();
 #if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
 #pragma omp parallel
 #endif
@@ -762,8 +790,8 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
             auto const& box = mfi.tilebox();
             amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                T k2 = dxfac * (cosx[i]-T(1))
-                    +  dyfac * (cosy[j]-T(1));
+                T k2 = dxfac * cm1x[i]
+                    +  dyfac * cm1y[j];
                 // Select the denominator instead of guarding the division
                 // (see Poisson::solve): avoids a speculated 0/0.
                 T const k2d = (k2 != T(0)) ? k2 : T(1);
@@ -793,10 +821,12 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
 
             amrex::ParallelFor(xybox, [=] AMREX_GPU_DEVICE (int i, int j, int)
             {
-                T a = facx*(T(i)+offset[0]);
-                T b = facy*(T(j)+offset[1]);
-                T k2 = dxfac * (std::cos(a)-T(1))
-                    +  dyfac * (std::cos(b)-T(1));
+                // cos(theta)-1 = -2*sin^2(theta/2)
+                int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                int jj = (2*j > nwrapy) ? nwrapy-j : j;
+                T sa = std::sin(hfacx*(T(ii)+offset[0]));
+                T sb = std::sin(hfacy*(T(jj)+offset[1]));
+                T k2 = T(-2) * (dxfac*sa*sa + dyfac*sb*sb);
 
                 T cud = tric(i,j,0);
                 T bd = k2 - cud;
@@ -855,12 +885,14 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
                 T* AMREX_RESTRICT pk2 = k2v.data();
                 T* AMREX_RESTRICT ps = scratch.data();
 
+                // cos(theta)-1 = -2*sin^2(theta/2)
+                int const jj = (2*j > nwrapy) ? nwrapy-j : j;
+                T const sb = std::sin(hfacy*(T(jj)+offset[1]));
                 AMREX_PRAGMA_SIMD
                 for (int i = ilo; i <= ihi; ++i) {
-                    T a = facx*(T(i)+offset[0]);
-                    T b = facy*(T(j)+offset[1]);
-                    pk2[i-ilo] = dxfac * (std::cos(a)-T(1))
-                        +        dyfac * (std::cos(b)-T(1));
+                    int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                    T sa = std::sin(hfacx*(T(ii)+offset[0]));
+                    pk2[i-ilo] = T(-2) * (dxfac*sa*sa + dyfac*sb*sb);
                 }
 
                 AMREX_PRAGMA_SIMD

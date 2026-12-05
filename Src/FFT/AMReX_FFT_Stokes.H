@@ -76,20 +76,21 @@ public:
 
         m_r2c = std::make_unique<R2C<typename MF::value_type>>(m_geom.Domain());
 
-        // Tables of cos and sin of the wave numbers per direction, built on
-        // the device of the kernel.
+        // Tables of cos(theta)-1 and sin(theta) of the wave numbers per
+        // direction, built on the device of the kernel. cos(theta)-1 is
+        // computed as -2*sin^2(theta/2), which is accurate for small theta.
         using T = typename MF::value_type;
         auto const len = m_geom.Domain().length();
         GpuArray<T,AMREX_SPACEDIM> kwave;
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
             kwave[idim] = T(2)*Math::pi<T>()/T(len[idim]);
-            m_cos[idim].resize(len[idim]);
+            m_cosm1[idim].resize(len[idim]);
             m_sin[idim].resize(len[idim]);
         }
 #ifdef AMREX_USE_GPU
         // One launch for all directions.
-        GpuArray<T*,AMREX_SPACEDIM> pc{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
-                                                    m_cos[2].data())};
+        GpuArray<T*,AMREX_SPACEDIM> pc{AMREX_D_DECL(m_cosm1[0].data(), m_cosm1[1].data(),
+                                                    m_cosm1[2].data())};
         GpuArray<T*,AMREX_SPACEDIM> ps{AMREX_D_DECL(m_sin[0].data(), m_sin[1].data(),
                                                     m_sin[2].data())};
         ParallelFor(len.max(), [=] AMREX_GPU_DEVICE (int i)
@@ -98,7 +99,8 @@ public:
                 int const n = len[idim];
                 if (i < n) {
                     int ik = (i <= n/2) ? i : i - n;
-                    pc[idim][i] = std::cos(T(ik)*kwave[idim]);
+                    T sh = std::sin(T(0.5)*T(ik)*kwave[idim]);
+                    pc[idim][i] = T(-2)*sh*sh;
                     ps[idim][i] = std::sin(T(ik)*kwave[idim]);
                 }
             }
@@ -109,12 +111,13 @@ public:
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
             int const n = len[idim];
             T const kw = kwave[idim];
-            auto* pc = m_cos[idim].data();
+            auto* pc = m_cosm1[idim].data();
             auto* ps = m_sin[idim].data();
             ParallelFor(n, [=] (int i)
             {
                 int ik = (i <= n/2) ? i : i - n;
-                pc[i] = std::cos(T(ik)*kw);
+                T sh = std::sin(T(0.5)*T(ik)*kw);
+                pc[i] = T(-2)*sh*sh;
                 ps[i] = std::sin(T(ik)*kw);
             });
         }
@@ -164,7 +167,7 @@ private:
     Geometry m_geom;
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
-    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cos;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
     Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_sin;
 };
 
@@ -256,10 +259,11 @@ void Stokes<MF>::solve (MF& U,
 #endif
 
     using Complex = GpuComplex<T>;
-    T constexpr tol = std::numeric_limits<T>::epsilon() * T(10);
-    GpuArray<T const*,AMREX_SPACEDIM> cosk{AMREX_D_DECL(m_cos[0].data(), m_cos[1].data(),
-                                                        m_cos[2].data())};
-    GpuArray<T const*,AMREX_SPACEDIM> sink{AMREX_D_DECL(m_sin[0].data(), m_sin[1].data(),
+    GpuArray<T const*,AMREX_SPACEDIM> cm1k{AMREX_D_DECL(m_cosm1[0].data(),
+                                                        m_cosm1[1].data(),
+                                                        m_cosm1[2].data())};
+    GpuArray<T const*,AMREX_SPACEDIM> sink{AMREX_D_DECL(m_sin[0].data(),
+                                                        m_sin[1].data(),
                                                         m_sin[2].data())};
     for (MFIter mfi(phat); mfi.isValid(); ++mfi) {
         auto const& pb = phat[mfi].box();
@@ -271,28 +275,28 @@ void Stokes<MF>::solve (MF& U,
 #endif
         ParallelFor(pb, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
-            GpuArray<T,AMREX_SPACEDIM> ck{AMREX_D_DECL(cosk[0][i],cosk[1][j],cosk[2][k])};
-            GpuArray<T,AMREX_SPACEDIM> sk{AMREX_D_DECL(sink[0][i],sink[1][j],sink[2][k])};
+            GpuArray<T,AMREX_SPACEDIM> cm1{AMREX_D_DECL(cm1k[0][i],cm1k[1][j],cm1k[2][k])};
+            GpuArray<T,AMREX_SPACEDIM> sk {AMREX_D_DECL(sink[0][i],sink[1][j],sink[2][k])};
 
-            T delsqk = AMREX_D_TERM(T(2)*(ck[0]-T(1))*(dxinv[0]*dxinv[0]),
-                                  + T(2)*(ck[1]-T(1))*(dxinv[1]*dxinv[1]),
-                                  + T(2)*(ck[2]-T(1))*(dxinv[2]*dxinv[2]));
+            T delsqk = AMREX_D_TERM(T(2)*cm1[0]*(dxinv[0]*dxinv[0]),
+                                  + T(2)*cm1[1]*(dxinv[1]*dxinv[1]),
+                                  + T(2)*cm1[2]*(dxinv[2]*dxinv[2]));
 
             GpuArray<Complex, AMREX_SPACEDIM> delkp
-                {AMREX_D_DECL(Complex((ck[0]-T(1))*dxinv[0],
-                                       sk[0]      *dxinv[0]),
-                              Complex((ck[1]-T(1))*dxinv[1],
-                                       sk[1]      *dxinv[1]),
-                              Complex((ck[2]-T(1))*dxinv[2],
-                                       sk[2]      *dxinv[2]))};
+                {AMREX_D_DECL(Complex(cm1[0]*dxinv[0],
+                                       sk[0]*dxinv[0]),
+                              Complex(cm1[1]*dxinv[1],
+                                       sk[1]*dxinv[1]),
+                              Complex(cm1[2]*dxinv[2],
+                                       sk[2]*dxinv[2]))};
 
             GpuArray<Complex, AMREX_SPACEDIM> delkm
-                {AMREX_D_DECL(Complex((T(1)-ck[0])*dxinv[0],
-                                            sk[0] *dxinv[0]),
-                              Complex((T(1)-ck[1])*dxinv[1],
-                                            sk[1] *dxinv[1]),
-                              Complex((T(1)-ck[2])*dxinv[2],
-                                            sk[2] *dxinv[2]))};
+                {AMREX_D_DECL(Complex(-cm1[0]*dxinv[0],
+                                        sk[0]*dxinv[0]),
+                              Complex(-cm1[1]*dxinv[1],
+                                        sk[1]*dxinv[1]),
+                              Complex(-cm1[2]*dxinv[2],
+                                        sk[2]*dxinv[2]))};
 
             AMREX_D_TERM(Complex const rxk = rx(i,j,k);,
                          Complex const ryk = ry(i,j,k);,
@@ -302,26 +306,20 @@ void Stokes<MF>::solve (MF& U,
                                                       +ryk*delkp[1],
                                                       +rzk*delkp[2]));
 
-            if (std::abs(delsqk) > tol) {
-                parr(i,j,k)= rhsdotdp / delsqk;
-            } else {
-                parr(i,j,k)= T(0.);
-            }
+            // Only the zero mode has delsqk == 0, and rhsdotdp is zero there.
+            T const delsqkd = (delsqk != T(0)) ? delsqk : T(1);
+            parr(i,j,k) = rhsdotdp / delsqkd;
 
-            T diffop = alpha - eta*delsqk;
-            if (diffop > tol) {
-                rx(i,j,k) = (scaling*rxk - parr(i,j,k)*delkm[0])/diffop;
-                ry(i,j,k) = (scaling*ryk - parr(i,j,k)*delkm[1])/diffop;
+            // The velocity is set to zero if diffop == 0. As above, the
+            // division is not guarded.
+            T const diffop = alpha - eta*delsqk;
+            T const diffopd = (diffop != T(0)) ? diffop : T(1);
+            T const keep = (diffop != T(0)) ? T(1) : T(0);
+            rx(i,j,k) = keep*(scaling*rxk - parr(i,j,k)*delkm[0])/diffopd;
+            ry(i,j,k) = keep*(scaling*ryk - parr(i,j,k)*delkm[1])/diffopd;
 #if (BL_SPACEDIM == 3)
-                rz(i,j,k) = (scaling*rzk - parr(i,j,k)*delkm[2])/diffop;
+            rz(i,j,k) = keep*(scaling*rzk - parr(i,j,k)*delkm[2])/diffopd;
 #endif
-            } else {
-                rx(i,j,k) = T(0.);
-                ry(i,j,k) = T(0.);
-#if (BL_SPACEDIM == 3)
-                rz(i,j,k) = T(0.);
-#endif
-            }
 
         });
     }
