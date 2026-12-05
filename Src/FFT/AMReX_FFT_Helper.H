@@ -13,6 +13,7 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_Math.H>
 #include <AMReX_NonLocalBC.H>
+#include <AMReX_OpenMP.H>
 #include <AMReX_Periodicity.H>
 
 /**
@@ -409,6 +410,11 @@ struct Plan
     bool defined2 = false;
     VendorPlan plan{};
     VendorPlan plan2{};
+#if !defined(AMREX_USE_GPU)
+    // FFTW with OpenMP: r2r and 1D c2c use one plan per thread, each for
+    // its own block of lines. plan and plan2 are for the first block.
+    Vector<VendorPlan> more_plans;
+#endif
     void* pf = nullptr;
     void* pb = nullptr;
 
@@ -439,6 +445,10 @@ struct Plan
             destroy_vendor_plan(plan2);
             defined2 = false;
         }
+        for (auto& mp : more_plans) {
+            destroy_vendor_plan(mp);
+        }
+        more_plans.clear();
 #endif
     }
 
@@ -713,27 +723,42 @@ struct Plan
 
 #else /* FFTW */
 
-        if constexpr (std::is_same_v<float,T>) {
-            if constexpr (D == Direction::forward) {
-                plan = fftwf_plan_many_dft
-                    (ndims, len, howmany, p, nullptr, 1, n, p, nullptr, 1, n, -1,
+        // With OpenMP, 1D transforms use one single-threaded plan per
+        // thread. Left to itself, FFTW_ESTIMATE may thread inside each line.
+        int const nblocks = (ndims == 1) ? std::min(howmany, OpenMP::get_max_threads()) : 1;
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(1);
+            fftwf_plan_with_nthreads(1);
+        }
+#endif
+        int const sign = (D == Direction::forward) ? -1 : +1;
+        for (int ib = 0; ib < nblocks; ++ib) {
+            int const lo = int(Long(howmany)* ib   /nblocks);
+            int const hi = int(Long(howmany)*(ib+1)/nblocks);
+            auto* q = p + Long(lo)*n;
+            VendorPlan pl;
+            if constexpr (std::is_same_v<float,T>) {
+                pl = fftwf_plan_many_dft
+                    (ndims, len, hi-lo, q, nullptr, 1, n, q, nullptr, 1, n, sign,
                      FFTW_ESTIMATE);
             } else {
-                plan = fftwf_plan_many_dft
-                    (ndims, len, howmany, p, nullptr, 1, n, p, nullptr, 1, n, +1,
+                pl = fftw_plan_many_dft
+                    (ndims, len, hi-lo, q, nullptr, 1, n, q, nullptr, 1, n, sign,
                      FFTW_ESTIMATE);
             }
-        } else {
-            if constexpr (D == Direction::forward) {
-                plan = fftw_plan_many_dft
-                    (ndims, len, howmany, p, nullptr, 1, n, p, nullptr, 1, n, -1,
-                     FFTW_ESTIMATE);
+            if (ib == 0) {
+                plan = pl;
             } else {
-                plan = fftw_plan_many_dft
-                    (ndims, len, howmany, p, nullptr, 1, n, p, nullptr, 1, n, +1,
-                     FFTW_ESTIMATE);
+                more_plans.push_back(pl);
             }
         }
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(OpenMP::get_max_threads());
+            fftwf_plan_with_nthreads(OpenMP::get_max_threads());
+        }
+#endif
 #endif
     }
 
@@ -890,15 +915,41 @@ struct Plan
 
 #else /* FFTW */
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if constexpr (std::is_same_v<float,T>) {
-            plan = fftwf_plan_many_r2r
-                (1, &n, howmany, p, nullptr, 1, n, p, nullptr, 1, n, &fftw_kind,
-                 FFTW_ESTIMATE);
-        } else {
-            plan = fftw_plan_many_r2r
-                (1, &n, howmany, p, nullptr, 1, n, p, nullptr, 1, n, &fftw_kind,
-                 FFTW_ESTIMATE);
+        // With OpenMP, one single-threaded plan per thread. Left to itself,
+        // FFTW_ESTIMATE may thread inside each line.
+        int const nblocks = std::min(howmany, OpenMP::get_max_threads());
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(1);
+            fftwf_plan_with_nthreads(1);
         }
+#endif
+        for (int ib = 0; ib < nblocks; ++ib) {
+            int const lo = int(Long(howmany)* ib   /nblocks);
+            int const hi = int(Long(howmany)*(ib+1)/nblocks);
+            auto* q = p + Long(lo)*n;
+            VendorPlan pl;
+            if constexpr (std::is_same_v<float,T>) {
+                pl = fftwf_plan_many_r2r
+                    (1, &n, hi-lo, q, nullptr, 1, n, q, nullptr, 1, n, &fftw_kind,
+                     FFTW_ESTIMATE);
+            } else {
+                pl = fftw_plan_many_r2r
+                    (1, &n, hi-lo, q, nullptr, 1, n, q, nullptr, 1, n, &fftw_kind,
+                     FFTW_ESTIMATE);
+            }
+            if (ib == 0) {
+                plan = pl;
+            } else {
+                more_plans.push_back(pl);
+            }
+        }
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(OpenMP::get_max_threads());
+            fftwf_plan_with_nthreads(OpenMP::get_max_threads());
+        }
+#endif
 #endif
     }
 
@@ -934,21 +985,48 @@ struct Plan
 
         defined2 = true;
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if constexpr (std::is_same_v<float,T>) {
-            plan = fftwf_plan_many_r2r
-                (1, &n, howmany, p, nullptr, 2, n*2, p, nullptr, 2, n*2, &fftw_kind,
-                 FFTW_ESTIMATE);
-            plan2 = fftwf_plan_many_r2r
-                (1, &n, howmany, p+1, nullptr, 2, n*2, p+1, nullptr, 2, n*2, &fftw_kind,
-                 FFTW_ESTIMATE);
-        } else {
-            plan = fftw_plan_many_r2r
-                (1, &n, howmany, p, nullptr, 2, n*2, p, nullptr, 2, n*2, &fftw_kind,
-                 FFTW_ESTIMATE);
-            plan2 = fftw_plan_many_r2r
-                (1, &n, howmany, p+1, nullptr, 2, n*2, p+1, nullptr, 2, n*2, &fftw_kind,
-                 FFTW_ESTIMATE);
+        // One pair of plans per thread, as for real storage.
+        int const nblocks = std::min(howmany, OpenMP::get_max_threads());
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(1);
+            fftwf_plan_with_nthreads(1);
         }
+#endif
+        for (int ib = 0; ib < nblocks; ++ib) {
+            int const lo = int(Long(howmany)* ib   /nblocks);
+            int const hi = int(Long(howmany)*(ib+1)/nblocks);
+            auto* q = p + Long(lo)*n*2;
+            VendorPlan pl, pl2;
+            if constexpr (std::is_same_v<float,T>) {
+                pl = fftwf_plan_many_r2r
+                    (1, &n, hi-lo, q, nullptr, 2, n*2, q, nullptr, 2, n*2, &fftw_kind,
+                     FFTW_ESTIMATE);
+                pl2 = fftwf_plan_many_r2r
+                    (1, &n, hi-lo, q+1, nullptr, 2, n*2, q+1, nullptr, 2, n*2, &fftw_kind,
+                     FFTW_ESTIMATE);
+            } else {
+                pl = fftw_plan_many_r2r
+                    (1, &n, hi-lo, q, nullptr, 2, n*2, q, nullptr, 2, n*2, &fftw_kind,
+                     FFTW_ESTIMATE);
+                pl2 = fftw_plan_many_r2r
+                    (1, &n, hi-lo, q+1, nullptr, 2, n*2, q+1, nullptr, 2, n*2, &fftw_kind,
+                     FFTW_ESTIMATE);
+            }
+            if (ib == 0) {
+                plan = pl;
+                plan2 = pl2;
+            } else {
+                more_plans.push_back(pl);
+                more_plans.push_back(pl2);
+            }
+        }
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+        if (nblocks > 1) {
+            fftw_plan_with_nthreads(OpenMP::get_max_threads());
+            fftwf_plan_with_nthreads(OpenMP::get_max_threads());
+        }
+#endif
 #endif
     }
 
@@ -1040,10 +1118,16 @@ struct Plan
         detail::sycl_execute<T,D>(std::get<1>(plan), p, p);
 #else
         amrex::ignore_unused(p);
-        if constexpr (std::is_same_v<float,T>) {
-            fftwf_execute(plan);
-        } else {
-            fftw_execute(plan);
+        int const nblocks = 1 + int(more_plans.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for
+#endif
+        for (int ib = 0; ib < nblocks; ++ib) {
+            if constexpr (std::is_same_v<float,T>) {
+                fftwf_execute((ib == 0) ? plan : more_plans[ib-1]);
+            } else {
+                fftw_execute((ib == 0) ? plan : more_plans[ib-1]);
+            }
         }
 #endif
     }
@@ -1513,12 +1597,19 @@ struct Plan
 
 #else /* FFTW */
 
-        if constexpr (std::is_same_v<float,T>) {
-            fftwf_execute(plan);
-            if (defined2) { fftwf_execute(plan2); }
-        } else {
-            fftw_execute(plan);
-            if (defined2) { fftw_execute(plan2); }
+        int const np = defined2 ? 2 : 1; // plans per block
+        int const nblocks = 1 + int(more_plans.size())/np;
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for
+#endif
+        for (int ib = 0; ib < nblocks; ++ib) {
+            if constexpr (std::is_same_v<float,T>) {
+                fftwf_execute((ib == 0) ? plan : more_plans[(ib-1)*np]);
+                if (defined2) { fftwf_execute((ib == 0) ? plan2 : more_plans[(ib-1)*np+1]); }
+            } else {
+                fftw_execute((ib == 0) ? plan : more_plans[(ib-1)*np]);
+                if (defined2) { fftw_execute((ib == 0) ? plan2 : more_plans[(ib-1)*np+1]); }
+            }
         }
 
 #endif
