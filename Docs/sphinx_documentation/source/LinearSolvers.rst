@@ -1304,13 +1304,18 @@ The supported domain boundary conditions are :cpp:`LinOpBCType::Periodic`,
 :cpp:`LinOpBCType::Neumann` and :cpp:`LinOpBCType::Dirichlet`, all
 homogeneous, so the level boundary condition is set with
 :cpp:`setLevelBC(0, nullptr)`.  The flux through a Neumann face is zero.
-On a Neumann bottom face (the low z-face of the domain, e.g., the ground),
-zero normal flux does not make :math:`\partial \phi / \partial z` zero
-where the face slopes.  The slope term of the x- and y-gradients in the
-first row of cells therefore takes :math:`\partial \phi / \partial \zeta`
-at the face from the cells above it, rather than from an even reflection.
-The ghost nodes of the heights below a Neumann bottom face are not used.
-A Neumann top face keeps the even reflection.
+On a Neumann z-face of the domain (e.g., the ground), zero normal flux
+does not make :math:`\partial \phi / \partial z` zero where the face
+slopes.  The slope term of the x- and y-gradients in the row of cells next
+to such a face therefore takes :math:`\partial \phi / \partial \zeta` at
+the face from the two cells inside, rather than from an even reflection,
+and divides it by the distance between the centers of those two cells, so
+that a mesh stretched in z is treated correctly.  The ghost nodes of the
+heights beyond a Neumann z-face are not used.  A domain one cell tall keeps
+the even reflection.
+On a Neumann x- or y-face, the gradient at constant height is zero as a
+whole, so that face contributes nothing to the z-face fluxes of the cells
+next to it either.
 Only a single AMR level is supported, and its grids must cover the domain.
 Boxes that span the whole domain in the z-direction are fastest, but boxes
 split in z are also supported.

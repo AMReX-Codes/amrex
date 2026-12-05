@@ -382,12 +382,12 @@ MLTerrainPoisson::updateCoefs ()
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 rxa(i,j,k) = mlterrain::metric_rx(i, j, k, zpa, dxinv[0],
-                                                  k == bci.lo[2] && bci.bclo[2] == 1);
+                                                  bci.znode_lo(), bci.znode_hi());
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
                 rya(i,j,k) = mlterrain::metric_ry(i, j, k, zpa, dxinv[1],
-                                                  k == bci.lo[2] && bci.bclo[2] == 1);
+                                                  bci.znode_lo(), bci.znode_hi());
             },
             [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
