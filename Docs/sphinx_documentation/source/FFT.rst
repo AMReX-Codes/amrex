@@ -218,7 +218,8 @@ Green's function. If users want to extend the open BC solver to 2D or other
 types of Green's function, they could use :cpp:`FFT::PoissonOpenBC` as an
 example. :cpp:`FFT::OpenBCSolver::greensFunctionBox()` returns the index box
 in which the calling process evaluates the Green's function. It can be used
-to prepare data that the function needs, such as a table. With
+to prepare data that the function needs, such as a table. The box is empty
+on a process that does not evaluate the function. With
 :cpp:`FFT::Info::setTwoDMode(true)`, the Green's function must not depend on
 its third index, and the z-range of this box is not a z-range of the
 domain. Below is an example of solving Poisson's equation with open
