@@ -191,6 +191,28 @@ public:
     void interpolationAmr (int famrlev, MF& fine, const MF& crse,
                                    IntVect const& nghost) const override;
 
+    //! Components [scomp, scomp+ncomp) whose linear interpolation reads the
+    //! coarse cells in the index range [lo, hi].
+    struct InterpRange {
+        int scomp;
+        int ncomp;
+        Dim3 lo;
+        Dim3 hi;
+    };
+
+    /**
+     * \brief The coarse cells that linear interpolation from the coarse
+     * domain \p cdomain may read, grouped by component.
+     *
+     * The range ends at each Neumann or inhomogeneous Neumann domain face,
+     * so the interpolation reflects the coarse data evenly across it (a
+     * correction has zero normal derivative there). Across other faces it
+     * reads the coarse ghost cells. Consecutive components with the same
+     * range share a group; ranges are compactified if there is a hidden
+     * direction.
+     */
+    [[nodiscard]] Vector<InterpRange> interpCoarseRanges (Box const& cdomain) const;
+
     /**
      * \brief Average fine solution/RHS onto the next coarser AMR level.
      *
@@ -1371,6 +1393,39 @@ MLCellLinOpT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF& crs
 }
 
 template <typename MF>
+auto
+MLCellLinOpT<MF>::interpCoarseRanges (Box const& cdomain) const -> Vector<InterpRange>
+{
+    constexpr int lmin = std::numeric_limits<int>::lowest();
+    constexpr int lmax = std::numeric_limits<int>::max();
+    auto even = [] (BCType t) {
+        return t == BCType::Neumann || t == BCType::inhomogNeumann;
+    };
+    Vector<InterpRange> r;
+    const int ncomp = this->getNComp();
+    for (int n = 0; n < ncomp; ++n) {
+        IntVect lo(lmin);
+        IntVect hi(lmax);
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            if (even(this->m_lobc_orig[n][idim])) { lo[idim] = cdomain.smallEnd(idim); }
+            if (even(this->m_hibc_orig[n][idim])) { hi[idim] = cdomain.bigEnd(idim); }
+        }
+        Box const range = this->compactify(Box(lo, hi));
+        Dim3 const blo = amrex::lbound(range);
+        Dim3 const bhi = amrex::ubound(range);
+        auto same = [] (Dim3 const& u, Dim3 const& v) {
+            return u.x == v.x && u.y == v.y && u.z == v.z;
+        };
+        if (!r.empty() && same(r.back().lo, blo) && same(r.back().hi, bhi)) {
+            ++r.back().ncomp;
+        } else {
+            r.push_back(InterpRange{n, 1, blo, bhi});
+        }
+    }
+    return r;
+}
+
+template <typename MF>
 void
 MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) const
 {
@@ -1403,6 +1458,8 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
 
     bool isEB = fine.hasEBFabFactory();
     ignore_unused(isEB);
+
+    auto const ranges = interpCoarseRanges(crse_geom.Domain());
 
 #ifdef AMREX_USE_EB
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(&(fine.Factory()));
@@ -1450,17 +1507,31 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
                 Box const& bx_2d = this->compactify(bx);
                 auto const& ff_2d = this->compactify(ff);
                 auto const& cc_2d = this->compactify(cc);
-                AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
-                {
-                    TwoD::mlmg_lin_cc_interp_r2(tbx, ff_2d, cc_2d, ncomp);
-                });
+                for (auto const& r : ranges) {
+                    Array4<RT> const ffr(ff_2d, r.scomp, r.ncomp);
+                    Array4<RT const> const ccr(cc_2d, r.scomp, r.ncomp);
+                    int const nc = r.ncomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
+                    {
+                        TwoD::mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                    });
+                }
             } else
 #endif
             {
-                AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
-                {
-                    mlmg_lin_cc_interp_r2(tbx, ff, cc, ncomp);
-                });
+                for (auto const& r : ranges) {
+                    Array4<RT> const ffr(ff, r.scomp, r.ncomp);
+                    Array4<RT const> const ccr(cc, r.scomp, r.ncomp);
+                    int const nc = r.ncomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
+                    {
+                        mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                    });
+                }
             }
         }
     }
@@ -1476,6 +1547,8 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
     // AMRRefRatioVect sets hidden direction to 1 and active directions to the
     // scalar ratio; max() cleanly recovers the active ratio in all cases.
     const int refratio = refratioV.max();
+
+    auto const ranges = interpCoarseRanges(this->Geom(famrlev-1,0).Domain());
 
 #ifdef AMREX_USE_EB
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(famrlev));
@@ -1542,10 +1615,17 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
                 switch(refratio) {
                 case 2:
                 {
-                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
-                    {
-                        TwoD::mlmg_lin_cc_interp_r2(tbx, ff_2d, cc_2d, ncomp);
-                    });
+                    for (auto const& r : ranges) {
+                        Array4<RT> const ffr(ff_2d, r.scomp, r.ncomp);
+                        Array4<RT const> const ccr(cc_2d, r.scomp, r.ncomp);
+                        int const nc = r.ncomp;
+                        Dim3 const clo = r.lo;
+                        Dim3 const chi = r.hi;
+                        AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
+                        {
+                            TwoD::mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                        });
+                    }
                     break;
                 }
                 case 4:
@@ -1565,10 +1645,17 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
                 switch(refratio) {
                 case 2:
                 {
-                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
-                    {
-                        mlmg_lin_cc_interp_r2(tbx, ff, cc, ncomp);
-                    });
+                    for (auto const& r : ranges) {
+                        Array4<RT> const ffr(ff, r.scomp, r.ncomp);
+                        Array4<RT const> const ccr(cc, r.scomp, r.ncomp);
+                        int const nc = r.ncomp;
+                        Dim3 const clo = r.lo;
+                        Dim3 const chi = r.hi;
+                        AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
+                        {
+                            mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                        });
+                    }
                     break;
                 }
                 case 4:

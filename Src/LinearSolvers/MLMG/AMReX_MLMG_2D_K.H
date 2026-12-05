@@ -4,10 +4,19 @@
 
 namespace amrex::TwoD {
 
+/**
+ * \brief Linear interpolation of cell-centered data by a factor of 2.
+ *
+ * The coarse neighbors of cell (ic,jc) that it reads are clamped to the
+ * index range [clo, chi]: across a face where the range ends, the coarse
+ * value next to the face stands in for the one outside it (an even
+ * reflection, as for a Neumann boundary).
+ */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
-                            Array4<T const> const& cc, int nc) noexcept
+                            Array4<T const> const& cc, int nc,
+                            Dim3 const& clo, Dim3 const& chi) noexcept
 {
     const auto lo = amrex::lbound(bx);
     const auto hi = amrex::ubound(bx);
@@ -15,19 +24,28 @@ void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
     for (int n = 0; n < nc; ++n) {
         for (int j = lo.y; j <= hi.y; ++j) {
             const int jc = j/2;
-            const int joff = 2*(j-jc*2)-1;
+            const int jn = amrex::Clamp(jc+2*(j-jc*2)-1, clo.y, chi.y);
             AMREX_PRAGMA_SIMD
             for (int i = lo.x; i <= hi.x; ++i) {
                 const int ic = i/2;
-                const int ioff = 2*(i-ic*2)-1;
-                ff(i,j,0,n) = T(0.5625)*cc(ic     ,jc     ,0,n)
-                    +         T(0.1875)*cc(ic+ioff,jc     ,0,n)
-                    +         T(0.1875)*cc(ic     ,jc+joff,0,n)
-                    +         T(0.0625)*cc(ic+ioff,jc+joff,0,n);
-
+                const int in = amrex::Clamp(ic+2*(i-ic*2)-1, clo.x, chi.x);
+                ff(i,j,0,n) = T(0.5625)*cc(ic,jc,0,n)
+                    +         T(0.1875)*cc(in,jc,0,n)
+                    +         T(0.1875)*cc(ic,jn,0,n)
+                    +         T(0.0625)*cc(in,jn,0,n);
             }
         }
     }
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
+                            Array4<T const> const& cc, int nc) noexcept
+{
+    constexpr int lmin = std::numeric_limits<int>::lowest();
+    constexpr int lmax = std::numeric_limits<int>::max();
+    mlmg_lin_cc_interp_r2(bx, ff, cc, nc, Dim3{lmin,lmin,lmin}, Dim3{lmax,lmax,lmax});
 }
 
 template <typename T>
