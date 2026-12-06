@@ -575,8 +575,8 @@ struct Plan
 
 #else /* FFTW */
 
-        if (use_fftw_omp(rank, len, howmany)) {
-            init_fftw_omp<D>(rank, len, howmany, pr, pc, FFTW_ESTIMATE | FFTW_DESTROY_INPUT);
+        if (use_fftw_omp(rank, len, howmany) &&
+            init_fftw_omp<D>(rank, len, howmany, pr, pc, FFTW_ESTIMATE | FFTW_DESTROY_INPUT)) {
             return;
         }
 
@@ -741,8 +741,8 @@ struct Plan
 
 #else /* FFTW */
 
-        if (use_fftw_omp(ndims, len, howmany)) {
-            init_fftw_omp<D>(ndims, len, howmany, nullptr, p, FFTW_ESTIMATE);
+        if (use_fftw_omp(ndims, len, howmany) &&
+            init_fftw_omp<D>(ndims, len, howmany, nullptr, p, FFTW_ESTIMATE)) {
             return;
         }
 
@@ -923,8 +923,7 @@ struct Plan
 
 #else /* FFTW */
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if (use_fftw_omp(1, &n, howmany)) {
-            init_r2r_fftw_omp(fftw_kind, p, 1);
+        if (use_fftw_omp(1, &n, howmany) && init_r2r_fftw_omp(fftw_kind, p, 1)) {
             return;
         }
         if constexpr (std::is_same_v<float,T>) {
@@ -971,8 +970,7 @@ struct Plan
 
         defined2 = true;
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if (use_fftw_omp(1, &n, howmany)) {
-            init_r2r_fftw_omp(fftw_kind, p, 2);
+        if (use_fftw_omp(1, &n, howmany) && init_r2r_fftw_omp(fftw_kind, p, 2)) {
             return;
         }
         if constexpr (std::is_same_v<float,T>) {
@@ -1593,14 +1591,37 @@ struct Plan
         }
     }
 
+    // If a plan in omp_plans could not be made (e.g., by a library with
+    // only part of FFTW's interface), destroy them all and return false.
+    [[nodiscard]] bool check_fftw_omp_plans ()
+    {
+        bool ok = true;
+        for (auto const& pass : omp_plans) {
+            for (auto const& p : pass) { ok = ok && (p != nullptr); }
+        }
+        if (!ok) {
+            for (auto const& pass : omp_plans) {
+                for (auto const& p : pass) {
+                    if (p) { destroy_vendor_plan(p); }
+                }
+            }
+            omp_plans.clear();
+        }
+        return ok;
+    }
+
     // FFTW with OpenMP threads: r2c/c2r, or c2c if pr is null. FFTW's own
     // threads are not used. The first dimensions are done by FFTW plans,
     // one for each block of the other dimensions and the batch. The other
-    // dimensions are done by lines. `len` is row-major.
+    // dimensions are done by lines. `len` is row-major. Returns false,
+    // with no plan made, if this cannot be used.
     template <Direction D>
-    void init_fftw_omp (int rank, int const* len, int nbatch, T* pr, VendorComplex* pc,
-                        unsigned int flags)
+    [[nodiscard]] bool init_fftw_omp (int rank, int const* len, int nbatch, T* pr,
+                                      VendorComplex* pc, unsigned int flags)
     {
+        // In-place r2c/c2r has padded real data, which the blocks do not handle.
+        if (static_cast<void*>(pr) == static_cast<void*>(pc)) { return false; }
+
         int const nthreads = OpenMP::get_max_threads();
         auto const nthreads_save = detail::set_fftw_planner_nthreads({1,1});
 
@@ -1689,17 +1710,21 @@ struct Plan
             stride *= nl;
         }
 
+        detail::set_fftw_planner_nthreads(nthreads_save);
+
+        if (!check_fftw_omp_plans()) { return false; }
+
         if (D == Direction::backward) {
             std::reverse(omp_plans.begin(), omp_plans.end());
         }
         plan = omp_plans[0][0];
-
-        detail::set_fftw_planner_nthreads(nthreads_save);
+        return true;
     }
 
     // FFTW with OpenMP threads: r2r lines. `nreal` is 2 for the real and
-    // imaginary parts of complex data, and 1 for real data.
-    void init_r2r_fftw_omp (fftw_r2r_kind fftw_kind, T* p, int nreal)
+    // imaginary parts of complex data, and 1 for real data. Returns false,
+    // with no plan made, if this cannot be used.
+    [[nodiscard]] bool init_r2r_fftw_omp (fftw_r2r_kind fftw_kind, T* p, int nreal)
     {
         auto const nthreads_save = detail::set_fftw_planner_nthreads({1,1});
 
@@ -1722,10 +1747,13 @@ struct Plan
                 }
             }
         }
-        plan = pass[0];
-        if (nreal == 2) { plan2 = pass[1]; }
-
         detail::set_fftw_planner_nthreads(nthreads_save);
+
+        if (!check_fftw_omp_plans()) { return false; }
+
+        plan = omp_plans[0][0];
+        if (nreal == 2) { plan2 = omp_plans[0][1]; }
+        return true;
     }
 #endif
 
@@ -1892,8 +1920,8 @@ void Plan<T>::init_r2c (IntVectND<M> const& fft_size, void* pbf, void* pbb, bool
         return;
     }
 
-    if (use_fftw_omp(M, len, howmany)) {
-        init_fftw_omp<D>(M, len, howmany, (T*)pf, (VendorComplex*)pb, FFTW_ESTIMATE);
+    if (use_fftw_omp(M, len, howmany) &&
+        init_fftw_omp<D>(M, len, howmany, (T*)pf, (VendorComplex*)pb, FFTW_ESTIMATE)) {
         return;
     }
 
