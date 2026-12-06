@@ -133,6 +133,11 @@ public:
     //! out = A in, homogeneous for the drift through the boundary faces (MLMG
     //! calls it through apply, which passes the boundary values)
     void Fapply (int amrlev, int mglev, MF& out, const MF& in) const override;
+
+    //! out = A in on (\p amrlev, \p mglev) with the drift, with the boundary
+    //! values of \p bndry (none for homogeneous). Public for its GPU lambda.
+    void applyDrift (int amrlev, int mglev, MF& out, const MF& in,
+                     MLMGBndryT<MF> const* bndry) const;
     void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs, int redblack) const override;
     void normalize (int amrlev, int mglev, MF& mf) const override;
 
@@ -198,10 +203,6 @@ private:
     [[nodiscard]] MLABecLapDriftBndry<RT> driftBndry (int amrlev, MLMGBndryT<MF> const* bndry,
                                                      MFIter const& mfi) const;
 
-    //! out = A in on (\p amrlev, \p mglev) with the drift, with the boundary
-    //! values of \p bndry (none for homogeneous)
-    void applyDrift (int amrlev, int mglev, MF& out, const MF& in,
-                     MLMGBndryT<MF> const* bndry) const;
 };
 
 template <typename MF>

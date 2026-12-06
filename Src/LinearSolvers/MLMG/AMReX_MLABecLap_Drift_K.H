@@ -81,7 +81,7 @@ struct MLABecLapDriftBndry
 
     //! Whether the ghost cell across face \p cdir of cell \p iv is set by the
     //! boundary conditions
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     bool isBndry (int cdir, IntVect const& iv) const noexcept
     {
         int const d = cdir % AMREX_SPACEDIM;
@@ -94,7 +94,7 @@ struct MLABecLapDriftBndry
     }
 
     //! The boundary value in ghost cell \p gv across face \p cdir
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     T value (int cdir, IntVect const& gv, int n) const noexcept
     {
         return bv[cdir] ? bv[cdir](gv,n) : T(0.0);
