@@ -5,6 +5,8 @@
 #include <AMReX_Array4.H>
 #include <AMReX_GpuContainers.H>
 
+#include <limits>
+
 namespace amrex::mlterrain {
 
 // Domain boundary information.  bc is 0 for periodic, 1 for even
@@ -23,6 +25,30 @@ struct BCInfo
         return (face == lo[dir]   && bclo[dir] == 1)
             || (face == hi[dir]+1 && bchi[dir] == 1);
     }
+
+    // The lowest and highest z-nodes whose heights the edge metrics may
+    // use: the nodes of a Neumann z-face bound them, so that the ghost
+    // nodes beyond such a face do not matter.
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    int znode_lo () const noexcept {
+        return (bclo[2] == 1) ? lo[2] : std::numeric_limits<int>::lowest()/2;
+    }
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    int znode_hi () const noexcept {
+        return (bchi[2] == 1) ? hi[2]+1 : std::numeric_limits<int>::max()/2;
+    }
+
+    // Is cell row k next to a Neumann bottom (top) face of a domain more
+    // than one cell tall?  The slope term of the x- and y-gradients on the
+    // boundary edge of such a row is taken from the cells inside.
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool bottom_row (int k) const noexcept {
+        return k == lo[2] && bclo[2] == 1 && hi[2] > lo[2];
+    }
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool top_row (int k) const noexcept {
+        return k == hi[2] && bchi[2] == 1 && hi[2] > lo[2];
+    }
 };
 
 // Metric terms, with averaging factors folded in: rx = h_xi/(4 h_zeta) on
@@ -35,35 +61,54 @@ struct Metrics
     Array4<Real const> zf;
 };
 
-// On a Neumann domain bottom (bottom is true), h_zeta at the boundary node
-// is taken from the first cell, i.e., as if the ghost node below were
-// extrapolated linearly, so the ghost nodes below the domain do not matter.
+// The z-nodes kd < ku that give h_zeta on the edge at z-node k, and the
+// factor that scales their height difference to two cells.  Away from a
+// Neumann z-face these are k-1 and k+1.  On a Neumann bottom (top) face
+// they are the two nodes above (below) k: the slope term on that edge
+// uses the difference of the first two cells (see face_x), and this is
+// the distance between their centers, also on a mesh stretched in z.  The
+// ghost nodes beyond a Neumann z-face are never used.  [klo,khi] is the
+// node range allowed (BCInfo::znode_lo and znode_hi); a domain one cell
+// tall between two such faces uses its own two nodes.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Real edge_nodes (int k, int klo, int khi, int& kd, int& ku) noexcept
+{
+    kd = k-1;
+    ku = k+1;
+    if (kd < klo) {
+        kd = klo;
+        ku = amrex::min(klo+2, khi);
+    } else if (ku > khi) {
+        ku = khi;
+        kd = amrex::max(khi-2, klo);
+    }
+    return Real(2.0) / Real(ku-kd);
+}
+
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real metric_rx (int i, int j, int k, Array4<Real const> const& zp, Real dxinv,
-                bool bottom) noexcept
+                int klo, int khi) noexcept
 {
+    int kd, ku;
+    Real const fac = edge_nodes(k, klo, khi, kd, ku);
     Real h_xi   = Real(0.25) * ( zp(i+1,j  ,k) - zp(i-1,j  ,k)
                                 +zp(i+1,j+1,k) - zp(i-1,j+1,k) ) * dxinv;
-    Real h_zeta = bottom
-        ? Real(2.0) * ( zp(i,j  ,k+1) - zp(i,j  ,k)
-                       +zp(i,j+1,k+1) - zp(i,j+1,k) )
-        : ( zp(i,j  ,k+1) - zp(i,j  ,k-1)
-           +zp(i,j+1,k+1) - zp(i,j+1,k-1) );
+    Real h_zeta = fac * ( zp(i,j  ,ku) - zp(i,j  ,kd)
+                         +zp(i,j+1,ku) - zp(i,j+1,kd) );
     return h_xi / h_zeta;
 }
 
 // As metric_rx.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real metric_ry (int i, int j, int k, Array4<Real const> const& zp, Real dyinv,
-                bool bottom) noexcept
+                int klo, int khi) noexcept
 {
+    int kd, ku;
+    Real const fac = edge_nodes(k, klo, khi, kd, ku);
     Real h_eta  = Real(0.25) * ( zp(i  ,j+1,k) - zp(i  ,j-1,k)
                                 +zp(i+1,j+1,k) - zp(i+1,j-1,k) ) * dyinv;
-    Real h_zeta = bottom
-        ? Real(2.0) * ( zp(i  ,j,k+1) - zp(i  ,j,k)
-                       +zp(i+1,j,k+1) - zp(i+1,j,k) )
-        : ( zp(i  ,j,k+1) - zp(i  ,j,k-1)
-           +zp(i+1,j,k+1) - zp(i+1,j,k-1) );
+    Real h_zeta = fac * ( zp(i  ,j,ku) - zp(i  ,j,kd)
+                         +zp(i+1,j,ku) - zp(i+1,j,kd) );
     return h_eta / h_zeta;
 }
 
@@ -81,14 +126,16 @@ void metric_zf (int i, int j, int k, Array4<Real> const& zf,
 // the x-term of the z-gradient on the edge at z-node k+l.
 //
 // The slope term of the x-gradient averages d(phi)/d(zeta) over the edges
-// at z-nodes k and k+1.  On a Neumann domain bottom the edge at z-node k is
-// on the boundary, and the even-reflection ghost would make its
-// d(phi)/d(zeta) zero.  That drops half of the slope term next to the
+// at z-nodes k and k+1.  Next to a Neumann z-face of the domain one of
+// these edges is on the boundary, and the even-reflection ghost would make
+// its d(phi)/d(zeta) zero.  That drops half of the slope term next to the
 // boundary, whereas zero normal flux there means d(phi)/d(z) is not zero
-// on a slope.  The edge at z-node k therefore takes d(phi)/d(zeta) from the
-// cells above it, i.e., the ghost value is extrapolated linearly.  px[0]
-// still uses the ghost through d0, but there it enters only the zero flux
-// through the boundary.  A Neumann top face keeps the even reflection.
+// where the face slopes.  The boundary edge therefore takes d(phi)/d(zeta)
+// from the two cells inside, i.e., the ghost value is extrapolated
+// linearly, and its h_zeta is the distance between the centers of those
+// cells (metric_rx).  The px on the boundary still uses the ghost through
+// d0 or d2, but there it enters only the zero flux through the boundary.
+// A domain one cell tall keeps the even reflection.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real face_x (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
              Real dxinv, BCInfo const& bci, Real* px) noexcept
@@ -103,17 +150,17 @@ Real face_x (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
     Real const s0 = x(i,j,k-1) + x(i-1,j,k-1);
     Real const s1 = x(i,j,k  ) + x(i-1,j,k  );
     Real const s2 = x(i,j,k+1) + x(i-1,j,k+1);
-    // Linear extrapolation on a Neumann domain bottom: s0 = 2 s1 - s2.
-    bool const bottom = (k == bci.lo[2] && bci.bclo[2] == 1);
-    Real const e0 = (bottom ? (s2-s1) : (s1-s0)) * m.rx(i,j,k);
-    Real const e1 = (s2-s1) * m.rx(i,j,k+1);
+    // Linear extrapolation on a Neumann domain bottom, s0 = 2 s1 - s2, and
+    // top, s2 = 2 s1 - s0.
+    Real const e0 = (bci.bottom_row(k) ? (s2-s1) : (s1-s0)) * m.rx(i,j,k);
+    Real const e1 = (bci.top_row(k)    ? (s1-s0) : (s2-s1)) * m.rx(i,j,k+1);
     Real const hdx = Real(0.5) * dxinv;
     px[0] = (d1+d0)*hdx - Real(2.0)*e0;
     px[1] = (d2+d1)*hdx - Real(2.0)*e1;
     return d1*dxinv - (e0+e1);
 }
 
-// The y-terms on y-face j, as face_x, including the Neumann domain bottom.
+// The y-terms on y-face j, as face_x, including the Neumann z-faces.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real face_y (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
              Real dyinv, BCInfo const& bci, Real* py) noexcept
@@ -128,10 +175,10 @@ Real face_y (int i, int j, int k, Array4<Real const> const& x, Metrics const& m,
     Real const s0 = x(i,j,k-1) + x(i,j-1,k-1);
     Real const s1 = x(i,j,k  ) + x(i,j-1,k  );
     Real const s2 = x(i,j,k+1) + x(i,j-1,k+1);
-    // Linear extrapolation on a Neumann domain bottom: s0 = 2 s1 - s2.
-    bool const bottom = (k == bci.lo[2] && bci.bclo[2] == 1);
-    Real const e0 = (bottom ? (s2-s1) : (s1-s0)) * m.ry(i,j,k);
-    Real const e1 = (s2-s1) * m.ry(i,j,k+1);
+    // Linear extrapolation on a Neumann domain bottom, s0 = 2 s1 - s2, and
+    // top, s2 = 2 s1 - s0.
+    Real const e0 = (bci.bottom_row(k) ? (s2-s1) : (s1-s0)) * m.ry(i,j,k);
+    Real const e1 = (bci.top_row(k)    ? (s1-s0) : (s2-s1)) * m.ry(i,j,k+1);
     Real const hdy = Real(0.5) * dyinv;
     py[0] = (d1+d0)*hdy - Real(2.0)*e0;
     py[1] = (d2+d1)*hdy - Real(2.0)*e1;
@@ -156,6 +203,11 @@ Real flux_y (int i, int j, int k, Array4<Real const> const& x,
     return -face_y(i,j,k,x,m,dyinv,bci,py);
 }
 
+// The z-face flux holds the x- and y-gradients at constant height on the
+// x- and y-faces either side of the cell column (the terms in p below).
+// On a Neumann x- or y-face that gradient is zero as a whole, so such a
+// face contributes nothing.  The even-reflection ghost alone would zero
+// its d(phi)/d(xi) but keep its slope term.
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 Real flux_z (int i, int j, int k, Array4<Real const> const& x,
              Metrics const& m, Real dxinv, Real dyinv,
@@ -166,6 +218,7 @@ Real flux_z (int i, int j, int k, Array4<Real const> const& x,
     if (bci.hidden != 0) {
         Real p = Real(0.0);
         for (int ii = i; ii <= i+1; ++ii) {
+            if (bci.zero_flux(0,ii)) { continue; }
             Real const d = (x(ii,j,k) - x(ii-1,j,k)) + (x(ii,j,k-1) - x(ii-1,j,k-1));
             Real const s = (x(ii,j,k) + x(ii-1,j,k)) - (x(ii,j,k-1) + x(ii-1,j,k-1));
             p += d*(Real(0.5)*dxinv) - Real(2.0)*(s*m.rx(ii,j,k));
@@ -175,6 +228,7 @@ Real flux_z (int i, int j, int k, Array4<Real const> const& x,
     if (bci.hidden != 1) {
         Real p = Real(0.0);
         for (int jj = j; jj <= j+1; ++jj) {
+            if (bci.zero_flux(1,jj)) { continue; }
             Real const d = (x(i,jj,k) - x(i,jj-1,k)) + (x(i,jj,k-1) - x(i,jj-1,k-1));
             Real const s = (x(i,jj,k) + x(i,jj-1,k)) - (x(i,jj,k-1) + x(i,jj-1,k-1));
             p += d*(Real(0.5)*dyinv) - Real(2.0)*(s*m.ry(i,jj,k));
@@ -196,10 +250,12 @@ Real adotx (int i, int j, int k, Array4<Real const> const& x,
     Real gxhi = face_x(i+1,j,k,x,m,dxinv,bci,pxh);
     Real gylo = face_y(i,j  ,k,x,m,dyinv,bci,pyl);
     Real gyhi = face_y(i,j+1,k,x,m,dyinv,bci,pyh);
-    if (bci.zero_flux(0,i  )) { gxlo = Real(0.0); }
-    if (bci.zero_flux(0,i+1)) { gxhi = Real(0.0); }
-    if (bci.zero_flux(1,j  )) { gylo = Real(0.0); }
-    if (bci.zero_flux(1,j+1)) { gyhi = Real(0.0); }
+    // A Neumann x- or y-face: no flux, and no contribution to the z-face
+    // fluxes (see flux_z).
+    if (bci.zero_flux(0,i  )) { gxlo = pxl[0] = pxl[1] = Real(0.0); }
+    if (bci.zero_flux(0,i+1)) { gxhi = pxh[0] = pxh[1] = Real(0.0); }
+    if (bci.zero_flux(1,j  )) { gylo = pyl[0] = pyl[1] = Real(0.0); }
+    if (bci.zero_flux(1,j+1)) { gyhi = pyh[0] = pyh[1] = Real(0.0); }
     Real const gzlo = bci.zero_flux(2,k  ) ? Real(0.0)
         : (x(i,j,k  ) - x(i,j,k-1)) * m.zf(i,j,k  ,0)
         - m.zf(i,j,k  ,1) * (pxl[0] + pxh[0]) - m.zf(i,j,k  ,2) * (pyl[0] + pyh[0]);
