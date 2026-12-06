@@ -124,19 +124,23 @@ The term is stable when :math:`C` has the sign opposite to :math:`B`'s.
 coarse/fine boundary of a level 0 that does not cover it), where the ghost cell
 is the cell itself and the inflow would be a source proportional to
 :math:`\phi`; the solver aborts if it does. Use a Dirichlet face or
-:math:`\vec{c} = 0` there. :cpp:`setScalars(a, b)`, called on the
-:cpp:`MLABecLapDrift` (it is not virtual), turns the term off again, which
-gives :cpp:`MLABecLaplacian` back. A cell with :math:`a = 0` and :math:`\beta = 0`
+:math:`\vec{c} = 0` there. :cpp:`setScalars(a, b)` keeps :math:`C`, and
+:cpp:`setScalars(a, b, 0)` turns the term off; with :math:`C = 0` (the
+default) the operator matches :cpp:`MLABecLaplacian`. :cpp:`define` also keeps
+the scalars and removes the face velocities, so after a regrid call
+:cpp:`setDriftCoeffs` again on every level; the solver aborts if a level is
+missing. A cell with :math:`a = 0` and :math:`\beta = 0`
 on all its faces needs the drift to flow out of it through at least one face;
 otherwise its equation has no diagonal term and the smoother cannot update it.
 
 The operator is not symmetric: the smoother relaxes the whole operator
 (Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and BiCGStab,
 the default, is the bottom solver to use; the CG bottom solvers are allowed but
-may not converge. The hypre, PETSc and AlgMG bottom solvers, NSolve, mixed
-precision, overset masks, semi-coarsening, a hidden dimension, and Robin or
-inhomogeneous Neumann boundary conditions are not available with drift. Without Dirichlet boundaries and with :math:`A = 0`,
-the operator is singular when no drift crosses the boundary of the level, and
+may not converge. The hypre, PETSc and AlgMG bottom solvers, semi-coarsening,
+a hidden dimension, and Robin or inhomogeneous Neumann boundary conditions are
+not available with drift, and mixed precision, overset masks and NSolve are
+not available with this operator at all. Without Dirichlet boundaries and with
+:math:`A = 0`, the operator is singular when no drift crosses the boundary of the level, and
 MLMG then makes the right-hand side solvable as without drift; with several
 components, the drift of either all or none of them must cross it.
 :cpp:`getFluxes` includes the drift flux, divided by :math:`B` like the
@@ -243,6 +247,10 @@ following functions to compute gradient :math:`\nabla \phi` and fluxes
 
     void getGradSolution (const Vector<Array<MultiFab*,AMREX_SPACEDIM> >& a_grad_sol);
     void getFluxes       (const Vector<Array<MultiFab*,AMREX_SPACEDIM> >& a_fluxes);
+
+For the cell-centered ABecLaplacian operators, :cpp:`getFluxes` returns the
+fluxes divided by :math:`B`, that is :math:`-\beta \nabla \phi`, unless
+:math:`B = 0`, where they are not scaled.
 
 
 .. _sec:linearsolver:bc:

@@ -5,6 +5,7 @@
 #include <AMReX_MLABecLaplacian.H>
 #include <AMReX_MLABecLap_Drift_K.H>
 
+#include <algorithm>
 #include <limits>
 
 namespace amrex {
@@ -25,8 +26,10 @@ namespace amrex {
  * times the cell value upwind of it (the ghost cell for the outside). Stable
  * when C has the sign opposite to B's. Not symmetric: bicgstab, the default,
  * is the bottom solver to use. c must not enter through a Neumann face.
- * With C = 0 or without setDriftCoeffs, this is MLABecLaplacian. See the
- * Linear Solvers chapter of the documentation for the restrictions.
+ * With C = 0 (the default) it matches MLABecLaplacian; C != 0 needs
+ * setDriftCoeffs on every AMR level. Mixed precision, overset masks and NSolve
+ * are not supported. See the Linear Solvers chapter of the documentation for
+ * the restrictions.
  */
 template <typename MF>
 class MLABecLapDriftT
@@ -54,7 +57,8 @@ public:
     MLABecLapDriftT<MF>& operator= (const MLABecLapDriftT<MF>&) = delete;
     MLABecLapDriftT<MF>& operator= (MLABecLapDriftT<MF>&&) = delete;
 
-    //! See MLABecLaplacianT::define. Removes the drift coefficients.
+    //! See MLABecLaplacianT::define. Like the scalars A and B, C is kept; the
+    //! face velocities are removed, so call setDriftCoeffs again on every level.
     void define (const Vector<Geometry>& a_geom,
                  const Vector<BoxArray>& a_grids,
                  const Vector<DistributionMapping>& a_dmap,
@@ -62,14 +66,16 @@ public:
                  const Vector<FabFactory<FAB> const*>& a_factory = {},
                  int a_ncomp = 1);
 
-    //! Set the scalars A, B and C; C != 0 needs setDriftCoeffs, and
-    //! setScalars(a, b) sets C = 0 (no drift). Not virtual: call it on this
-    //! class, not through a reference to MLABecLaplacian.
-    template <typename T1, typename T2, typename T3 = RT>
+    //! setScalars(a, b) of MLABecLaplacian: sets A and B and keeps C
+    using MLABecLaplacianT<MF>::setScalars;
+
+    //! Set the scalars A, B and C. C != 0 needs setDriftCoeffs; C = 0 turns
+    //! the drift off.
+    template <typename T1, typename T2, typename T3>
     requires (std::is_convertible_v<T1, typename MF::value_type> &&
               std::is_convertible_v<T2, typename MF::value_type> &&
               std::is_convertible_v<T3, typename MF::value_type>)
-    void setScalars (T1 a, T2 b, T3 c = T3(0)) noexcept;
+    void setScalars (T1 a, T2 b, T3 c) noexcept;
 
     /**
      * \brief Set the face velocities c of the drift term on AMR level
@@ -131,7 +137,8 @@ public:
      * \brief The number of components whose drift crosses the boundary of
      * AMR level \p amrlev, that is the domain boundary (periodic faces
      * excluded) and the coarse/fine boundary. Velocities at round-off level
-     * do not count.
+     * do not count. 0 without drift (C = 0). Call it after setDomainBC and
+     * setDriftCoeffs.
      *
      * Aborts if the drift enters through a Neumann boundary.
      */
@@ -142,6 +149,8 @@ private:
     RT m_c_scalar = RT(0.0);
     //! Face velocities on every AMR and MG level, empty without setDriftCoeffs
     Vector<Vector<Array<MF,AMREX_SPACEDIM> > > m_c_coeffs;
+    //! The AMR levels setDriftCoeffs has set
+    Vector<int> m_c_set;
     RT m_drift_omega = RT(1.0);
     //! c changed since its last averaging down
     bool m_drift_needs_update = true;
@@ -152,6 +161,10 @@ private:
 
     //! The restrictions of the drift term
     void checkDrift () const;
+
+    //! Whether m_c_coeffs is laid out on the grids of the operator. It is not
+    //! after a define through MLABecLaplacian, which does not reset it.
+    [[nodiscard]] bool driftLayoutMatches () const;
 
     //! Whether the coarse/fine boundary of AMR level \p amrlev is Neumann:
     //! only on a level 0 that does not cover the domain; on the finer levels
@@ -186,8 +199,8 @@ MLABecLapDriftT<MF>::define (const Vector<Geometry>& a_geom,
                              int a_ncomp)
 {
     MLABecLaplacianT<MF>::define(a_geom, a_grids, a_dmap, a_info, a_factory, a_ncomp);
-    m_c_scalar = RT(0.0);
     m_c_coeffs.clear();
+    m_c_set.clear();
     m_drift_needs_update = true;
 }
 
@@ -210,8 +223,10 @@ void
 MLABecLapDriftT<MF>::setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SPACEDIM>& c)
 {
     const int ncomp = this->getNComp();
-    if (m_c_coeffs.empty()) {
+    if (!driftLayoutMatches()) {
+        m_c_coeffs.clear();
         m_c_coeffs.resize(this->m_num_amr_levels);
+        m_c_set.assign(this->m_num_amr_levels, 0);
         for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
             m_c_coeffs[alev].resize(this->m_num_mg_levels[alev]);
             for (int mglev = 0; mglev < this->m_num_mg_levels[alev]; ++mglev) {
@@ -239,6 +254,7 @@ MLABecLapDriftT<MF>::setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SP
         this->applyMetricTerm(amrlev, 0, m_c_coeffs[amrlev][0][idim]);
 #endif
     }
+    m_c_set[amrlev] = 1;
     m_drift_needs_update = true;
 }
 
@@ -309,8 +325,10 @@ template <typename MF>
 void
 MLABecLapDriftT<MF>::checkDrift () const
 {
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_c_coeffs.empty(),
-        "MLABecLapDrift: setScalars(A, B, C) with C != 0 needs setDriftCoeffs");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(driftLayoutMatches()
+        && std::ranges::all_of(m_c_set, [] (int set) { return set != 0; }),
+        "MLABecLapDrift: C != 0 needs setDriftCoeffs on every AMR level, after the "
+        "last define");
     bool ok = !this->hasRobinBC() && !this->hasInhomogNeumannBC() && !this->hasHiddenDimension();
     for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
         ok = ok && (this->m_overset_mask[alev][0] == nullptr);
@@ -321,6 +339,24 @@ MLABecLapDriftT<MF>::checkDrift () const
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ok,
         "MLABecLapDrift with drift: no semi-coarsening, hidden dimension, overset "
         "mask, Robin or inhomogeneous Neumann boundary conditions");
+}
+
+template <typename MF>
+bool
+MLABecLapDriftT<MF>::driftLayoutMatches () const
+{
+    if (std::ssize(m_c_coeffs) != this->m_num_amr_levels) { return false; }
+    for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
+        if (std::ssize(m_c_coeffs[alev]) != this->m_num_mg_levels[alev]) { return false; }
+        for (int mglev = 0; mglev < this->m_num_mg_levels[alev]; ++mglev) {
+            auto const& c = m_c_coeffs[alev][mglev][0];
+            if (!c.boxArray().CellEqual(this->m_grids[alev][mglev]) ||
+                c.DistributionMap() != this->m_dmap[alev][mglev]) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 template <typename MF>
@@ -364,7 +400,7 @@ MLABecLapDriftT<MF>::FFlux (int amrlev, const MFIter& mfi,
         IntVect const hi_shift = IntVect::TheDimensionVector(idim) * box.length(idim);
         ParallelFor(fbx, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
         {
-            amrex::ignore_unused(k);
+            amrex::ignore_unused(j,k);
             IntVect const iv(AMREX_D_DECL(i,j,k));
             mlabeclap_flux_drift(iv, idim, n, f, solarr, c, cscalar);
             if (face_only) {
@@ -429,6 +465,9 @@ MLABecLapDriftT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs,
     const auto& rhsma = rhs.const_arrays();
     // Jacobi takes 2/3 of the update, as without drift
     const RT omega = this->m_use_gauss_seidel ? m_drift_omega : RT(2.0/3.0)*m_drift_omega;
+    // Averaging c down can cancel the outflow of a cell with a = 0 and beta = 0
+    // on a coarser MG level, so a zero diagonal is checked on mglev 0 only
+    const bool strict = (mglev == 0);
     auto const relax = [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
     {
         GpuArray<Array4<int const>,2*AMREX_SPACEDIM> m;
@@ -439,7 +478,7 @@ MLABecLapDriftT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs,
         }
         mlabeclap_relax_drift(i, j, k, n, solma[box_no], rhsma[box_no],
                               axma ? axma[box_no] : Array4<RT const>{}, op[box_no],
-                              m, f, omega, Box(op.a[box_no]));
+                              m, f, omega, Box(op.a[box_no]), strict);
     };
     const int ncomp = this->getNComp();
     if (this->m_use_gauss_seidel) {
@@ -473,6 +512,8 @@ template <typename MF>
 int
 MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
 {
+    if (!hasDrift()) { return 0; }
+    checkDrift();
     const int ncomp = this->getNComp();
     const auto& maskvals = this->m_maskvals[amrlev][0];
     bool const cf_neumann = cfNeumann(amrlev);
@@ -499,7 +540,7 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
                                reduce_data,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
                 {
-                    amrex::ignore_unused(k);
+                    amrex::ignore_unused(j,k);
                     IntVect const iv(AMREX_D_DECL(i,j,k));
                     int const m = mask(iv+out);
                     if (m == BndryData::covered) { return {RT(0.0), RT(0.0)}; }
@@ -519,15 +560,17 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
     }
     ParallelAllReduce::Max(bmax.data(), 3*ncomp, ParallelContext::CommunicatorSub());
 
-    // Round-off velocities on the boundary do not count: the tolerance is
-    // 1000 machine epsilons of max |c|, so it holds in single precision too
+    // Round-off velocities on the boundary do not count, relative to max |c|.
+    // A small but real crossing makes the operator nonsingular, so it counts
+    // from 10 machine epsilons; the abort on inflow through a Neumann face
+    // leaves more room for round-off, as a tiny inflow does little harm.
     int ncross = 0;
     for (int n = 0; n < ncomp; ++n) {
-        RT const tol = bmax[3*n+2] * RT(1000.) * std::numeric_limits<RT>::epsilon();
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bmax[3*n+1] <= tol,
+        RT const eps = bmax[3*n+2] * std::numeric_limits<RT>::epsilon();
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(bmax[3*n+1] <= RT(1000.)*eps,
             "MLABecLapDrift: the drift enters through a Neumann face, where the "
             "ghost cell is the cell itself; use a Dirichlet face or c = 0 there");
-        if (bmax[3*n] > tol) { ++ncross; }
+        if (bmax[3*n] > RT(10.)*eps) { ++ncross; }
     }
     return ncross;
 }

@@ -107,7 +107,7 @@ T mlabeclap_drift_row (IntVect const& iv, int n, MLABecLapDriftCoeffs<T> const& 
 //! y = A x at (i,j,k,n)
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_adotx_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<T> const& y,
+void mlabeclap_adotx_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& y,
                             Array4<T const> const& x, MLABecLapDriftCoeffs<T> const& op) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
@@ -119,7 +119,7 @@ void mlabeclap_adotx_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<
 //! x /= the diagonal of A at (i,j,k,n), where it is not zero
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_normalize_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<T> const& x,
+void mlabeclap_normalize_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& x,
                                 MLABecLapDriftCoeffs<T> const& op) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
@@ -139,12 +139,12 @@ void mlabeclap_normalize_drift (int i, int j, [[maybe_unused]] int k, int n, Arr
  */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_relax_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<T> const& phi,
+void mlabeclap_relax_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& phi,
                             Array4<T const> const& rhs, Array4<T const> const& Ax,
                             MLABecLapDriftCoeffs<T> const& op,
                             GpuArray<Array4<int const>,2*AMREX_SPACEDIM> const& m,
                             GpuArray<Array4<T const>,2*AMREX_SPACEDIM> const& f,
-                            T omega, Box const& vbox) noexcept
+                            T omega, Box const& vbox, [[maybe_unused]] bool strict) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
     T off, delta;
@@ -155,8 +155,10 @@ void mlabeclap_relax_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<
     // The sign of a stable diagonal. Inflow through a Neumann face breaks it,
     // and so does a cell with a = 0 and b = 0 on all its faces whose drift
     // only flows in, where the diagonal is zero. The relaxation leaves such a
-    // cell alone instead of dividing by zero.
-    AMREX_ASSERT(d * ((op.bscalar != T(0.0)) ? op.bscalar : -op.cscalar) > T(0.0));
+    // cell alone instead of dividing by zero. With \p strict (the finest MG
+    // level, the user's coefficients), a zero diagonal is an error too.
+    [[maybe_unused]] T const ds = d * ((op.bscalar != T(0.0)) ? op.bscalar : -op.cscalar);
+    AMREX_ASSERT(strict ? ds > T(0.0) : ds >= T(0.0));
     if (d != T(0.0)) {
         phi(iv,n) += omega * res / d;
     }

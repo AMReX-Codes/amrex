@@ -15,12 +15,15 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        CMDLINE_PARAMS_AFTER_INPUTS ${_ctest_params})
 
     # More cases on the same executable: a composite solve over two levels
-    # with Jacobi smoothing, and without drift (MLABecLaplacian)
+    # with Jacobi smoothing, the conservation of the composite apply over two
+    # levels, and without drift (MLABecLaplacian)
     set(_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/${D}d)
-    foreach (_case IN ITEMS amr nodrift)
+    foreach (_case IN ITEMS amr conservation nodrift)
         set(_name LinearSolvers_ABecLapDrift_${_case}_${D}d)
         if (_case STREQUAL "amr")
             set(_args max_level=1 use_gauss_seidel=0)
+        elseif (_case STREQUAL "conservation")
+            set(_args max_level=1 conservation=1)
         else ()
             set(_args cscalar=0)
         endif ()

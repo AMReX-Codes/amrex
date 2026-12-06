@@ -6,14 +6,18 @@
 // change sign and leave through the Neumann face. c is upwinded, which is
 // stable for c_scalar of the sign opposite to b_scalar's (transport by c).
 //
-// - One level (max_level = 0): MLMG::apply of a known phi is compared with the
-//   operator written out here, and the solve with that right-hand side must
-//   give phi back.
+// - One level (max_level = 0): MLMG::apply of a known phi and MLMG::getFluxes
+//   are compared with the operator and the fluxes written out here, and the
+//   solve with the right-hand side of MLMG::apply must give phi back.
 // - Two levels (max_level = 1): the composite solve with the right-hand side
-//   of MLMG::apply must give phi back (consistency of the smoother, the
-//   coarse/fine fluxes and the reflux with the operator).
+//   of MLMG::apply must give phi back (consistency of the smoother with the
+//   operator). This cannot see an error in the coarse/fine fluxes, which
+//   MLMG::apply and the solve share; conservation = 1 checks those.
 // - Then a in A is doubled, which updates the operator but not the drift, and
 //   the solve with the new right-hand side of MLMG::apply must give phi back.
+// - conservation = 1 (with max_level = 1): A = 0, Neumann walls and no drift
+//   through them, so no flux leaves the domain and the composite MLMG::apply
+//   (with the reflux at the coarse/fine boundary) must sum to zero.
 
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
@@ -44,9 +48,15 @@ Real exact_phi (RealVect const& x)
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-Real velocity (int idim, RealVect const& x)
+Real velocity (int idim, RealVect const& x, bool walls)
 {
     constexpr Real pi = Math::pi<Real>();
+    if (walls) {
+        // No normal velocity on the domain boundary
+        if (idim == 0) { return std::sin(pi*x[0]) * (std::cos(Real(2.0)*pi*x[1]) + Real(0.3)); }
+        if (idim == 1) { return std::sin(pi*x[1]) * (std::sin(Real(2.0)*pi*x[0]) - Real(0.5)); }
+        return std::sin(pi*x[2]) * (Real(0.5) - x[0]);
+    }
     if (idim == 0) { return std::cos(Real(2.0)*pi*x[1]) + Real(0.3); }
     // Out through the low y (Neumann) face, where it must not enter
     if (idim == 1) { return std::sin(Real(2.0)*pi*x[0]) - Real(1.2)*(Real(1.0) - x[1]); }
@@ -70,7 +80,7 @@ int main (int argc, char* argv[])
         int n_cell = 32;
         int max_grid_size = 16;
         int max_level = 0;
-        Real const ascalar = 1.0;
+        int conservation = 0;
         Real const bscalar = 1.0;
         Real cscalar = -20.0;
         int use_gauss_seidel = 1;
@@ -90,8 +100,11 @@ int main (int argc, char* argv[])
             pp.query("tol", tol);
             pp.query("max_error", max_error);
             pp.query("verbose", verbose);
+            pp.query("conservation", conservation);
         }
         AMREX_ALWAYS_ASSERT(max_level == 0 || max_level == 1);
+        AMREX_ALWAYS_ASSERT(!conservation || max_level == 1);
+        Real const ascalar = conservation ? 0.0 : 1.0;
         int const nlevels = max_level + 1;
 
         // Neumann at the low y face, Dirichlet elsewhere
@@ -101,6 +114,11 @@ int main (int argc, char* argv[])
         Array<LinOpBCType,AMREX_SPACEDIM> hibc{AMREX_D_DECL(LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet)};
+        if (conservation) {
+            lobc.fill(LinOpBCType::Neumann);
+            hibc.fill(LinOpBCType::Neumann);
+        }
+        bool const walls = conservation;
 
         RealBox const rb(AMREX_D_DECL(0.,0.,0.), AMREX_D_DECL(1.,1.,1.));
         Vector<Geometry> geom(nlevels);
@@ -162,7 +180,7 @@ int main (int argc, char* argv[])
                             x[d] = problo[d] + (Real(iv[d]) + (d == idim ? Real(0.) : Real(0.5)))*dx[d];
                         }
                         b(i,j,k) = Real(1.0) + Real(0.5)*x[idim]*x[idim];
-                        c(i,j,k) = velocity(idim, x);
+                        c(i,j,k) = velocity(idim, x, walls);
                     });
                 }
             }
@@ -193,6 +211,17 @@ int main (int argc, char* argv[])
             MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
         }
         mlmg.apply(GetVecOfPtrs(rhs), GetVecOfPtrs(sol));
+
+        if (conservation) {
+            // The covered coarse cells hold the average of the fine ones, so
+            // the sum over level 0 is the composite volume-weighted sum
+            Real const csum = rhs[0].sum(0) / rhs[0].norm1(0);
+            amrex::Print() << "MLABecLapDrift: relative composite sum of apply "
+                           << csum << "\n";
+            if (!(std::abs(csum) <= apply_tol)) {
+                amrex::Abort("ABecLapDrift: the composite apply is not conservative");
+            }
+        }
 
         if (nlevels == 1) {
             // The operator written out, with the ghost cells of the boundary
@@ -256,34 +285,77 @@ int main (int argc, char* argv[])
             if (!(aerr <= apply_tol)) {
                 amrex::Abort("ABecLapDrift: apply differs from the operator written out");
             }
+
+            // getFluxes against the fluxes written out, divided by B:
+            // -b grad phi - (C/B) c phi_upwind
+            Array<MultiFab,AMREX_SPACEDIM> flux, fref;
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                BoxArray const fba = amrex::convert(grids[0], IntVect::TheDimensionVector(idim));
+                flux[idim].define(fba, dmap[0], 1, 0);
+                fref[idim].define(fba, dmap[0], 1, 0);
+            }
+            MultiFab phi_in(grids[0], dmap[0], 1, 1);
+            MultiFab::Copy(phi_in, phi_exact[0], 0, 0, 1, 1);
+            mlmg.getFluxes(Vector<Array<MultiFab*,AMREX_SPACEDIM>>{GetArrOfPtrs(flux)},
+                           Vector<MultiFab*>{&phi_in}, MLMG::Location::FaceCenter);
+            Real const coverb = cscalar / bscalar;
+            Real ferr = 0.0;
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                for (MFIter mfi(fref[idim]); mfi.isValid(); ++mfi) {
+                    auto const& p = phi.const_array(mfi);
+                    auto const& b = bcoef[0][idim].const_array(mfi);
+                    auto const& c = ccoef[0][idim].const_array(mfi);
+                    auto const& f = fref[idim].array(mfi);
+                    IntVect const e = IntVect::TheDimensionVector(idim);
+                    Real const dxi = dxinv[idim];
+                    ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                    {
+                        amrex::ignore_unused(k);
+                        IntVect const iv(AMREX_D_DECL(i,j,k));
+                        Real const u = c(iv);
+                        f(iv) = -b(iv) * (p(iv) - p(iv-e)) * dxi
+                            - coverb * u * (u > Real(0.) ? p(iv-e) : p(iv));
+                    });
+                }
+                MultiFab::Subtract(fref[idim], flux[idim], 0, 0, 1, 0);
+                ferr = std::max(ferr, fref[idim].norminf(0, 0) / flux[idim].norminf(0, 0));
+            }
+            amrex::Print() << "MLABecLapDrift: relative max-norm difference of getFluxes "
+                           << ferr << "\n";
+            if (!(ferr <= apply_tol)) {
+                amrex::Abort("ABecLapDrift: getFluxes differs from the fluxes written out");
+            }
         }
 
-        auto check_solve = [&] (char const* what)
-        {
-            for (int lev = 0; lev < nlevels; ++lev) { sol[lev].setVal(Real(0.0)); }
-            mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
+        // The conservation case is singular, with phi known up to a constant
+        if (!conservation) {
+            auto check_solve = [&] (char const* what)
+            {
+                for (int lev = 0; lev < nlevels; ++lev) { sol[lev].setVal(Real(0.0)); }
+                mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
 
-            Real err = 0.0;
+                Real err = 0.0;
+                for (int lev = 0; lev < nlevels; ++lev) {
+                    MultiFab::Subtract(sol[lev], phi_exact[lev], 0, 0, 1, 0);
+                    err = std::max(err, sol[lev].norminf(0, 0) / phi_exact[lev].norminf(0, 0));
+                }
+                amrex::Print() << "MLABecLapDrift: relative max-norm difference of " << what
+                               << " " << err << " after " << mlmg.getNumIters() << " iterations\n";
+                if (!(err <= max_error)) {
+                    amrex::Abort("ABecLapDrift: the solve does not give phi back");
+                }
+            };
+            check_solve("solve");
+
+            // Update the operator through a new a; the drift is set up already
             for (int lev = 0; lev < nlevels; ++lev) {
-                MultiFab::Subtract(sol[lev], phi_exact[lev], 0, 0, 1, 0);
-                err = std::max(err, sol[lev].norminf(0, 0) / phi_exact[lev].norminf(0, 0));
+                acoef[lev].mult(Real(2.0));
+                mlabec.setACoeffs(lev, acoef[lev]);
+                MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
             }
-            amrex::Print() << "MLABecLapDrift: relative max-norm difference of " << what
-                           << " " << err << " after " << mlmg.getNumIters() << " iterations\n";
-            if (!(err <= max_error)) {
-                amrex::Abort("ABecLapDrift: the solve does not give phi back");
-            }
-        };
-        check_solve("solve");
-
-        // Update the operator through a new a; the drift is set up already
-        for (int lev = 0; lev < nlevels; ++lev) {
-            acoef[lev].mult(Real(2.0));
-            mlabec.setACoeffs(lev, acoef[lev]);
-            MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
+            mlmg.apply(GetVecOfPtrs(rhs), GetVecOfPtrs(sol));
+            check_solve("solve after an update");
         }
-        mlmg.apply(GetVecOfPtrs(rhs), GetVecOfPtrs(sol));
-        check_solve("solve after an update");
     }
     amrex::Finalize();
 }
