@@ -575,7 +575,7 @@ struct Plan
 
 #else /* FFTW */
 
-        if (use_fftw_omp(rank, howmany)) {
+        if (use_fftw_omp(rank, len, howmany)) {
             init_fftw_omp<D>(rank, len, howmany, pr, pc, FFTW_ESTIMATE | FFTW_DESTROY_INPUT);
             return;
         }
@@ -741,7 +741,7 @@ struct Plan
 
 #else /* FFTW */
 
-        if (use_fftw_omp(ndims, howmany)) {
+        if (use_fftw_omp(ndims, len, howmany)) {
             init_fftw_omp<D>(ndims, len, howmany, nullptr, p, FFTW_ESTIMATE);
             return;
         }
@@ -923,7 +923,7 @@ struct Plan
 
 #else /* FFTW */
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if (use_fftw_omp(1, howmany)) {
+        if (use_fftw_omp(1, &n, howmany)) {
             init_r2r_fftw_omp(fftw_kind, p, 1);
             return;
         }
@@ -971,7 +971,7 @@ struct Plan
 
         defined2 = true;
         auto fftw_kind = get_fftw_kind<D>(bc);
-        if (use_fftw_omp(1, howmany)) {
+        if (use_fftw_omp(1, &n, howmany)) {
             init_r2r_fftw_omp(fftw_kind, p, 2);
             return;
         }
@@ -1553,10 +1553,14 @@ struct Plan
 
 #if !defined(AMREX_USE_GPU)
     // With OpenMP threads, AMReX splits the work itself and does not use
-    // FFTW's threads. A single 1D transform is left to FFTW's threads.
-    static bool use_fftw_omp (int rank, int nbatch)
+    // FFTW's threads. A single 1D line is left to FFTW's threads.
+    static bool use_fftw_omp (int rank, int const* len, int nbatch)
     {
-        return OpenMP::get_max_threads() > 1 && (rank > 1 || nbatch > 1);
+        int nd = 0; // number of dimensions longer than 1
+        for (int i = 0; i < rank; ++i) {
+            if (len[i] > 1) { ++nd; }
+        }
+        return OpenMP::get_max_threads() > 1 && (nd > 1 || nbatch > 1);
     }
 
     static void execute_fftw_plan (VendorPlan const& p)
@@ -1888,7 +1892,7 @@ void Plan<T>::init_r2c (IntVectND<M> const& fft_size, void* pbf, void* pbb, bool
         return;
     }
 
-    if (use_fftw_omp(M, howmany)) {
+    if (use_fftw_omp(M, len, howmany)) {
         init_fftw_omp<D>(M, len, howmany, (T*)pf, (VendorComplex*)pb, FFTW_ESTIMATE);
         return;
     }
