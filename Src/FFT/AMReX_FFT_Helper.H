@@ -1663,16 +1663,16 @@ struct Plan
             for (int ib = 0; ib < nblocks; ++ib) {
                 int const lo = int(Long(nsplit)* ib   /nblocks);
                 int const hi = int(Long(nsplit)*(ib+1)/nblocks);
-                fftw_iodim const dim{nl, stride, stride};
+                fftw_iodim const dim{.n = nl, .is = stride, .os = stride};
                 fftw_iodim hdims[2];
                 Long offset;
                 if (split_outer) {
-                    hdims[0] = {stride, 1, 1};
-                    hdims[1] = {hi-lo, stride*nl, stride*nl};
+                    hdims[0] = {.n = stride, .is = 1, .os = 1};
+                    hdims[1] = {.n = hi-lo, .is = stride*nl, .os = stride*nl};
                     offset = Long(lo)*stride*nl;
                 } else {
-                    hdims[0] = {hi-lo, 1, 1};
-                    hdims[1] = {nouter, stride*nl, stride*nl};
+                    hdims[0] = {.n = hi-lo, .is = 1, .os = 1};
+                    hdims[1] = {.n = nouter, .is = stride*nl, .os = stride*nl};
                     offset = lo;
                 }
                 auto* q = pc + offset;
