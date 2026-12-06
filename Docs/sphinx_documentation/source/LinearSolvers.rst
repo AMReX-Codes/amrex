@@ -1310,9 +1310,11 @@ slopes.  The slope term of the x- and y-gradients in the row of cells next
 to such a face therefore takes :math:`\partial \phi / \partial \zeta` at
 the face from the two cells inside, rather than from an even reflection,
 and divides it by the distance between the centers of those two cells, so
-that a mesh stretched in z is treated correctly.  The ghost nodes of the
-heights beyond a Neumann z-face are not used.  A domain one cell tall keeps
-the even reflection.
+that a mesh stretched in z is treated correctly.  The solution does not
+depend on the ghost nodes of the heights beyond a Neumann z-face: the
+metric terms on that face are computed from them, but never used, since
+the flux through the face is zero.  A domain one cell tall keeps the even
+reflection.
 On a Neumann x- or y-face, the gradient at constant height is zero as a
 whole, so that face contributes nothing to the z-face fluxes of the cells
 next to it either.

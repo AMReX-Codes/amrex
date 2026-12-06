@@ -157,8 +157,9 @@ int main (int argc, char* argv[])
                     z(i,j,k0-1) = z(i,j,k0);
                 });
             }
+            // zp is nodal, so the top box ends at node domain.bigEnd(2)+1
             if (ground_ghost_copy && hibc[2] == LinOpBCType::Neumann
-                && mfi.validbox().bigEnd(2) == domain.bigEnd(2)) {
+                && mfi.validbox().bigEnd(2) == domain.bigEnd(2)+1) {
                 int const k1 = domain.bigEnd(2)+1;
                 Box b = mfi.fabbox();
                 b.setRange(2, k1+1);
