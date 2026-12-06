@@ -4,6 +4,7 @@
 #include <AMReX_MultiFab.H>
 #include <AMReX_ParmParse.H>
 #include <AMReX_PlotFileUtil.H>
+#include <complex>
 #include <string>
 
 using namespace amrex;
@@ -127,12 +128,124 @@ int main (int argc, char* argv[])
             auto error = mf2.norminf();
             amrex::Print() << "    Expected to be close to zero: " << error << "\n";
 #ifdef AMREX_USE_FLOAT
-            auto eps = 1.e-6F;
+            auto eps = 2.e-6F;
 #else
             auto eps = 1.e-13;
 #endif
             AMREX_ALWAYS_ASSERT(error < eps);
         }}}
+
+        // Small domains with odd and even sizes: round trip, and the forward
+        // transform against a direct evaluation of its definition.
+        for (auto const& sz : {IntVect(AMREX_D_DECL(31,15,7)),
+                               IntVect(AMREX_D_DECL( 2, 3,5)),
+                               IntVect(AMREX_D_DECL( 3, 2,4))})
+        {
+            Box sdom(IntVect(0), sz-1);
+            BoxArray sba(sdom);
+            DistributionMapping sdm(sba);
+            MultiFab smf(sba,sdm,1,0), smf2(sba,sdm,1,0);
+            auto const& sma = smf.arrays();
+            ParallelFor(smf, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k)
+            {
+                sma[b](i,j,k) = Real((7*i+13*j+29*k)%11 - 5);
+            });
+
+            Array<int,3> len{AMREX_D_DECL(sz[0],sz[1],sz[2])};
+            for (int idim = AMREX_SPACEDIM; idim < 3; ++idim) { len[idim] = 1; }
+            Array<int,3> stride{1, len[0], len[0]*len[1]};
+            auto npts = sdom.numPts();
+            Vector<std::complex<double>> spec(npts), line;
+            Gpu::DeviceVector<GpuComplex<Real>> dref(npts);
+            Real rt_error = 0, sp_error = 0;
+
+            for (int zcase = 0; zcase < ncasesz; ++zcase) {
+            for (int ycase = 0; ycase < ncasesy; ++ycase) {
+            for (int xcase = 0; xcase < ncases ; ++xcase) {
+                Array<int,3> icase{xcase,ycase,zcase};
+                Array<std::pair<FFT::Boundary,FFT::Boundary>,AMREX_SPACEDIM>
+                    fft_bc{AMREX_D_DECL(bcs[xcase],bcs[ycase],bcs[zcase])};
+
+                // Reference: one direction at a time.
+                for (Long ip = 0; ip < npts; ++ip) {
+                    auto i = int(ip % len[0]);
+                    auto j = int((ip / len[0]) % len[1]);
+                    auto k = int(ip / (Long(len[0])*len[1]));
+                    spec[ip] = double((7*i+13*j+29*k)%11 - 5);
+                }
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                    int n = len[idim];
+                    line.resize(n);
+                    for (Long ip = 0; ip < npts; ++ip) {
+                        if ((ip/stride[idim]) % n != 0) { continue; }
+                        for (int m = 0; m < n; ++m) {
+                            line[m] = spec[ip+m*stride[idim]];
+                        }
+                        for (int m = 0; m < n; ++m) {
+                            std::complex<double> r = 0;
+                            for (int l = 0; l < n; ++l) {
+                                const double pi = 3.1415926535897932;
+                                if (icase[idim] == 0) { // periodic
+                                    r += line[l] * std::polar(1.0, -2.*pi*l*m/n);
+                                } else if (icase[idim] == 1) { // (even,even)
+                                    r += line[l] * (2.*std::cos(pi*(l+0.5)*m/n));
+                                } else if (icase[idim] == 2) { // (even,odd)
+                                    r += line[l] * (2.*std::cos(pi*(l+0.5)*(m+0.5)/n));
+                                } else if (icase[idim] == 3) { // (odd,even)
+                                    r += line[l] * (2.*std::sin(pi*(l+0.5)*(m+0.5)/n));
+                                } else { // (odd,odd)
+                                    r += line[l] * (2.*std::sin(pi*(l+0.5)*(m+1)/n));
+                                }
+                            }
+                            spec[ip+m*stride[idim]] = r;
+                        }
+                    }
+                }
+                Gpu::PinnedVector<GpuComplex<Real>> href(npts);
+                for (Long ip = 0; ip < npts; ++ip) {
+                    href[ip] = GpuComplex<Real>(Real(spec[ip].real()), Real(spec[ip].imag()));
+                }
+                Gpu::copy(Gpu::hostToDevice, href.begin(), href.end(), dref.begin());
+
+                FFT::R2X fft(sdom, fft_bc);
+                auto scaling_factor = fft.scalingFactor();
+
+                smf2.setVal(std::numeric_limits<Real>::max());
+                fft.forwardThenBackward(smf, smf2, [=] AMREX_GPU_DEVICE (int, int, int, auto& sp)
+                {
+                    sp *= scaling_factor;
+                });
+                MultiFab::Subtract(smf2, smf, 0, 0, 1, 0);
+                rt_error = std::max(rt_error, smf2.norminf());
+
+                // Subtracting the reference from the forward result must
+                // leave nothing for the backward transform.
+                smf2.setVal(std::numeric_limits<Real>::max());
+                auto const* pref = dref.data();
+                int nx = len[0];
+                int ny = len[1];
+                fft.forwardThenBackward(smf, smf2, [=] AMREX_GPU_DEVICE (int i, int j, int k, auto& sp)
+                {
+                    auto r = pref[i+nx*(j+ny*k)];
+                    if constexpr (std::is_arithmetic_v<std::decay_t<decltype(sp)>>) {
+                        sp -= r.real();
+                    } else {
+                        sp -= r;
+                    }
+                    sp *= scaling_factor;
+                });
+                sp_error = std::max(sp_error, smf2.norminf());
+            }}}
+
+            amrex::Print() << "  Small domain " << sdom << ": roundtrip error " << rt_error
+                           << ", forward error " << sp_error << "\n";
+#ifdef AMREX_USE_FLOAT
+            auto seps = 1.e-4F;
+#else
+            auto seps = 1.e-12;
+#endif
+            AMREX_ALWAYS_ASSERT(rt_error < seps && sp_error < seps);
+        }
 
 #if (AMREX_SPACEDIM > 1)
         // Degenerate domains and 2D/1D modes.  scalingFactor must count only

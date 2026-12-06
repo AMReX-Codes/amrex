@@ -413,6 +413,8 @@ struct Plan
     void* pb = nullptr;
 
 #ifdef AMREX_USE_GPU
+    GpuComplex<T>* r2r_twiddle = nullptr; //!< (cos,sin) table of an R2R plan
+
     /**
      * \brief Register device pointers used by the forward/backward executions.
      *
@@ -434,7 +436,12 @@ struct Plan
             destroy_vendor_plan(plan);
             defined = false;
         }
-#if !defined(AMREX_USE_GPU)
+#if defined(AMREX_USE_GPU)
+        if (r2r_twiddle) {
+            The_Arena()->free(r2r_twiddle);
+            r2r_twiddle = nullptr;
+        }
+#else
         if (defined2) {
             destroy_vendor_plan(plan2);
             defined2 = false;
@@ -820,58 +827,47 @@ struct Plan
         howmany = AMREX_D_TERM(howmany_initval, *box.length(1), *box.length(2));
 
 #if defined(AMREX_USE_GPU)
-        int nex=0;
-        if (bc.first == Boundary::odd && bc.second == Boundary::odd &&
-            Direction::forward == D) {
-            nex = 2*n;
-        } else if (bc.first == Boundary::odd && bc.second == Boundary::odd &&
-            Direction::backward == D) {
-            nex = 4*n;
-        } else if (bc.first == Boundary::even && bc.second == Boundary::even &&
-            Direction::forward == D) {
-            nex = 2*n;
-        } else if (bc.first == Boundary::even && bc.second == Boundary::even &&
-            Direction::backward == D) {
-            nex = 4*n;
-        } else if ((bc.first == Boundary::even && bc.second == Boundary::odd) ||
-                   (bc.first == Boundary::odd && bc.second == Boundary::even)) {
-            nex = 4*n;
-        } else {
-            amrex::Abort("FFT: unsupported BC");
-        }
-        int nc = (nex/2) + 1;
+        // Type IV with even n: C2C of size n/2 for every line. Otherwise:
+        // C2C of size n, with two lines as its real and imaginary parts.
+        bool is_type4 = (kind == Kind::r2r_eo) || (kind == Kind::r2r_oe);
+        bool is_half = is_type4 && (n%2 == 0);
+        bool is_bwd = (kind == Kind::r2r_ee_b) || (kind == Kind::r2r_oo_b);
+        int nex = is_half ? n/2 : n;
+        int nfft = is_half ? howmany : (howmany+1)/2;
 
 #if defined (AMREX_USE_CUDA)
 
+        amrex::ignore_unused(is_bwd);
         AMREX_CUFFT_SAFE_CALL(cufftCreate(&plan));
         AMREX_CUFFT_SAFE_CALL(cufftSetAutoAllocation(plan, 0));
-        cufftType fwd_type = std::is_same_v<float,T> ? CUFFT_R2C : CUFFT_D2Z;
         std::size_t work_size;
+        cufftType t = std::is_same_v<float,T> ? CUFFT_C2C : CUFFT_Z2Z;
         AMREX_CUFFT_SAFE_CALL
-            (cufftMakePlanMany(plan, 1, &nex, nullptr, 1, nc*2, nullptr, 1, nc, fwd_type, howmany, &work_size));
+            (cufftMakePlanMany(plan, 1, &nex, nullptr, 1, nex, nullptr, 1, nex, t, nfft, &work_size));
 
 #elif defined(AMREX_USE_HIP)
 
-        amrex::ignore_unused(nc);
         auto prec = std::is_same_v<float,T> ? rocfft_precision_single : rocfft_precision_double;
+        auto ttype = is_bwd ? rocfft_transform_type_complex_inverse
+                            : rocfft_transform_type_complex_forward;
         const std::size_t length = nex;
         AMREX_ROCFFT_SAFE_CALL
-            (rocfft_plan_create(&plan, rocfft_placement_inplace,
-                                rocfft_transform_type_real_forward, prec, 1,
-                                &length, howmany, nullptr));
+            (rocfft_plan_create(&plan, rocfft_placement_inplace, ttype, prec, 1,
+                                &length, nfft, nullptr));
 
 #elif defined(AMREX_USE_SYCL)
 
-        auto* pp = new mkl_desc_r(nex);
+        amrex::ignore_unused(is_bwd);
+        auto* pp = new mkl_desc_c(nex);
 #ifndef AMREX_USE_MKL_DFTI_2024
         pp->set_value(oneapi::mkl::dft::config_param::PLACEMENT,
                       oneapi::mkl::dft::config_value::INPLACE);
 #else
         pp->set_value(oneapi::mkl::dft::config_param::PLACEMENT, DFTI_INPLACE);
 #endif
-        pp->set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, howmany);
-        pp->set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, nc*2);
-        pp->set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, nc);
+        pp->set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, nfft);
+        pp->set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, nex);
+        pp->set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, nex);
         std::vector<std::int64_t> strides = {0,1};
 #ifndef AMREX_USE_MKL_DFTI_2024
         pp->set_value(oneapi::mkl::dft::config_param::FWD_STRIDES, strides);
@@ -887,6 +883,30 @@ struct Plan
         plan = pp;
 
 #endif
+
+        // Table of (cos,sin). Types II and III: angles pi*k/(2n). Type IV
+        // with even n: pi*i/n followed by pi*(k+1/4)/n. None for odd n.
+        if (!is_type4 || is_half) {
+            int ntw = is_half ? n : n/2+1;
+            int norig = n;
+            r2r_twiddle = (GpuComplex<T>*) The_Arena()->alloc(sizeof(GpuComplex<T>)*ntw);
+            auto* ptw = r2r_twiddle;
+            ParallelFor(ntw, [=] AMREX_GPU_DEVICE (int i)
+            {
+                T x;
+                if (!is_half) {
+                    x = T(i)/T(2*norig);
+                } else if (i < norig/2) {
+                    x = T(i)/T(norig);
+                } else {
+                    x = (T(i-norig/2)+T(0.25))/T(norig);
+                }
+                auto [sn, cs] = Math::sincospi(x);
+                ptw[i] = GpuComplex<T>(cs, sn);
+            });
+            // The table may be freed before any transform.
+            Gpu::streamSynchronize();
+        }
 
 #else /* FFTW */
         auto fftw_kind = get_fftw_kind<D>(bc);
@@ -1050,22 +1070,20 @@ struct Plan
 
 #ifdef AMREX_USE_GPU
     /**
-     * \brief Allocate GPU scratch space large enough to hold packed R2R data.
+     * \brief Allocate GPU scratch space for the FFT behind an R2R transform.
      *
      * \return Device pointer owned by The_Arena().
      */
     [[nodiscard]] void* alloc_scratch_space () const
     {
-        int nc = 0;
-        if (kind == Kind::r2r_oo_f || kind == Kind::r2r_ee_f) {
-            nc = n + 1;
-        } else if (kind == Kind::r2r_oo_b || kind == Kind::r2r_ee_b ||
-                   kind == Kind::r2r_oe || kind == Kind::r2r_eo) {
-            nc = 2*n+1;
-        } else {
-            amrex::Abort("FFT: alloc_scratch_space: unsupported kind");
-        }
-        return The_Arena()->alloc(sizeof(GpuComplex<T>)*nc*howmany);
+        // See init_r2r: n/2 complex elements per line for type IV with
+        // even n, otherwise n per pair of lines.
+        AMREX_ALWAYS_ASSERT(kind == Kind::r2r_oo_f || kind == Kind::r2r_ee_f ||
+                            kind == Kind::r2r_oo_b || kind == Kind::r2r_ee_b ||
+                            kind == Kind::r2r_oe   || kind == Kind::r2r_eo);
+        bool is_half = (kind == Kind::r2r_oe || kind == Kind::r2r_eo) && (n%2 == 0);
+        Long nelems = is_half ? Long(n/2)*howmany : Long(n)*((howmany+1)/2);
+        return The_Arena()->alloc(sizeof(GpuComplex<T>)*nelems);
     }
 
     /**
@@ -1074,392 +1092,253 @@ struct Plan
     static void free_scratch_space (void* p) { The_Arena()->free(p); }
 
     /**
-     * \brief Expand the real R2R input into the symmetry-extended buffer expected by CUFFT/rocFFT.
+     * \brief Fill the scratch buffer with the FFT input of an R2R transform.
      *
      * \param pbuf Destination buffer (scratch).
      * \param psrc Source real data.
      */
     void pack_r2r_buffer (void* pbuf, T const* psrc) const
     {
-        auto* pdst = (T*) pbuf;
+        auto* pc = (GpuComplex<T>*) pbuf;
+        // Line L of the data starts at psrc + (L>>cs)*(n<<cs) + (L&cs) and
+        // has stride 1<<cs. With complex data, the real and imaginary parts
+        // are separate lines. Except for type IV with even n, lines 2q and
+        // 2q+1 are the real and imaginary parts of FFT q; a missing last
+        // line is zero.
+        int cs = r2r_data_is_complex ? 1 : 0;
+        int norig = n;
+        int nlines = howmany;
+        Long npairs = (howmany+1)/2;
+        Long l1 = r2r_data_is_complex ? 1 : n; // from line 2q to line 2q+1
+        auto const* ptw = r2r_twiddle; // (cos,sin), see init_r2r
         if (kind == Kind::r2r_oo_f || kind == Kind::r2r_ee_f) {
+            // v_i = x_{2i}, v_{n-1-i} = s * x_{2i+1}, with s = -1 for DST
             T sign = (kind == Kind::r2r_oo_f) ? T(-1) : T(1);
-            int ostride = (n+1)*2;
-            int istride = n;
-            int nex = 2*n;
-            int norig = n;
-            Long nelems = Long(nex)*howmany;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto* po = pdst + (2*batch+ir)*ostride + i;
-                        auto const* pi = psrc + 2*batch*istride + ir;
-                        if (i < norig) {
-                            *po = pi[i*2];
-                        } else {
-                            *po = sign * pi[(2*norig-1-i)*2];
-                        }
+            ParallelForOMP(npairs*norig, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(norig);
+                auto i = int(ielem - q*norig);
+                auto const* p0 = psrc + ((2*q)>>cs)*(Long(norig)<<cs);
+                int m = 2*i;
+                T sg = T(1);
+                if (m >= norig) {
+                    m = 2*(norig-i)-1;
+                    sg = sign;
+                }
+                T v0 = sg * p0[m<<cs];
+                T v1 = (2*q+1 < nlines) ? sg * p0[l1+(m<<cs)] : T(0);
+                pc[ielem] = GpuComplex<T>(v0, v1);
+            });
+        } else if (kind == Kind::r2r_oo_b || kind == Kind::r2r_ee_b) {
+            // V_k = exp(i*pi*k/(2n)) * (a - i*b), with (a,b) = (x_k, x_{n-k})
+            // for DCT and (x_{n-1-k}, x_{k-1}) for DST. b = 0 for k = 0.
+            // V_{n-k} = conj(V_k). The FFT input is V(line 2q) + i*V(line 2q+1).
+            bool is_dst = (kind == Kind::r2r_oo_b);
+            int nc = n/2+1;
+            ParallelForOMP(npairs*nc, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(nc);
+                auto k = int(ielem - q*nc);
+                auto const* p0 = psrc + ((2*q)>>cs)*(Long(norig)<<cs);
+                bool has1 = (2*q+1 < nlines);
+                T c = ptw[k].real();
+                T s = ptw[k].imag();
+                int ia = is_dst ? norig-1-k : k;
+                int ib = is_dst ? k-1 : norig-k;
+                T a0 = p0[ia<<cs];
+                T a1 = has1 ? p0[l1+(ia<<cs)] : T(0);
+                T b0 = T(0);
+                T b1 = T(0);
+                if (k > 0) {
+                    b0 = p0[ib<<cs];
+                    if (has1) {
+                        b1 = p0[l1+(ib<<cs)];
                     }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    auto* po = pdst + batch*ostride + i;
-                    auto const* pi = psrc + batch*istride;
-                    if (i < norig) {
-                        *po = pi[i];
-                    } else {
-                        *po = sign * pi[2*norig-1-i];
-                    }
-                });
-            }
-        } else if (kind == Kind::r2r_oo_b) {
-            int ostride = (2*n+1)*2;
-            int istride = n;
-            int nex = 4*n;
-            int norig = n;
-            Long nelems = Long(nex)*howmany;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto* po = pdst + (2*batch+ir)*ostride + i;
-                        auto const* pi = psrc + 2*batch*istride + ir;
-                        if (i < norig) {
-                            *po = pi[i*2];
-                        } else if (i < (2*norig-1)) {
-                            *po = pi[(2*norig-2-i)*2];
-                        } else if (i == (2*norig-1)) {
-                            *po = T(0);
-                        } else if (i < (3*norig)) {
-                            *po = -pi[(i-2*norig)*2];
-                        } else if (i < (4*norig-1)) {
-                            *po = -pi[(4*norig-2-i)*2];
-                        } else {
-                            *po = T(0);
-                        }
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    auto* po = pdst + batch*ostride + i;
-                    auto const* pi = psrc + batch*istride;
-                    if (i < norig) {
-                        *po = pi[i];
-                    } else if (i < (2*norig-1)) {
-                        *po = pi[2*norig-2-i];
-                    } else if (i == (2*norig-1)) {
-                        *po = T(0);
-                    } else if (i < (3*norig)) {
-                        *po = -pi[i-2*norig];
-                    } else if (i < (4*norig-1)) {
-                        *po = -pi[4*norig-2-i];
-                    } else {
-                        *po = T(0);
-                    }
-                });
-            }
-        } else if (kind == Kind::r2r_ee_b) {
-            int ostride = (2*n+1)*2;
-            int istride = n;
-            int nex = 4*n;
-            int norig = n;
-            Long nelems = Long(nex)*howmany;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto* po = pdst + (2*batch+ir)*ostride + i;
-                        auto const* pi = psrc + 2*batch*istride + ir;
-                        if (i < norig) {
-                            *po = pi[i*2];
-                        } else if (i == norig) {
-                            *po = T(0);
-                        } else if (i < (2*norig+1)) {
-                            *po = -pi[(2*norig-i)*2];
-                        } else if (i < (3*norig)) {
-                            *po = -pi[(i-2*norig)*2];
-                        } else if (i == 3*norig) {
-                            *po = T(0);
-                        } else {
-                            *po = pi[(4*norig-i)*2];
-                        }
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    auto* po = pdst + batch*ostride + i;
-                    auto const* pi = psrc + batch*istride;
-                    if (i < norig) {
-                        *po = pi[i];
-                    } else if (i == norig) {
-                        *po = T(0);
-                    } else if (i < (2*norig+1)) {
-                        *po = -pi[2*norig-i];
-                    } else if (i < (3*norig)) {
-                        *po = -pi[i-2*norig];
-                    } else if (i == 3*norig) {
-                        *po = T(0);
-                    } else {
-                        *po = pi[4*norig-i];
-                    }
-                });
-            }
-        } else if (kind == Kind::r2r_eo) {
-            int ostride = (2*n+1)*2;
-            int istride = n;
-            int nex = 4*n;
-            int norig = n;
-            Long nelems = Long(nex)*howmany;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto* po = pdst + (2*batch+ir)*ostride + i;
-                        auto const* pi = psrc + 2*batch*istride + ir;
-                        if (i < norig) {
-                            *po = pi[i*2];
-                        } else if (i < (2*norig)) {
-                            *po = -pi[(2*norig-1-i)*2];
-                        } else if (i < (3*norig)) {
-                            *po = -pi[(i-2*norig)*2];
-                        } else {
-                            *po = pi[(4*norig-1-i)*2];
-                        }
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    auto* po = pdst + batch*ostride + i;
-                    auto const* pi = psrc + batch*istride;
-                    if (i < norig) {
-                        *po = pi[i];
-                    } else if (i < (2*norig)) {
-                        *po = -pi[2*norig-1-i];
-                    } else if (i < (3*norig)) {
-                        *po = -pi[i-2*norig];
-                    } else {
-                        *po = pi[4*norig-1-i];
-                    }
-                });
-            }
-        } else if (kind == Kind::r2r_oe) {
-            int ostride = (2*n+1)*2;
-            int istride = n;
-            int nex = 4*n;
-            int norig = n;
-            Long nelems = Long(nex)*howmany;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto* po = pdst + (2*batch+ir)*ostride + i;
-                        auto const* pi = psrc + 2*batch*istride + ir;
-                        if (i < norig) {
-                            *po = pi[i*2];
-                        } else if (i < (2*norig)) {
-                            *po = pi[(2*norig-1-i)*2];
-                        } else if (i < (3*norig)) {
-                            *po = -pi[(i-2*norig)*2];
-                        } else {
-                            *po = -pi[(4*norig-1-i)*2];
-                        }
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(nex);
-                    auto i = int(ielem - batch*nex);
-                    auto* po = pdst + batch*ostride + i;
-                    auto const* pi = psrc + batch*istride;
-                    if (i < norig) {
-                        *po = pi[i];
-                    } else if (i < (2*norig)) {
-                        *po = pi[2*norig-1-i];
-                    } else if (i < (3*norig)) {
-                        *po = -pi[i-2*norig];
-                    } else {
-                        *po = -pi[4*norig-1-i];
-                    }
-                });
-            }
+                }
+                T v0r = c*a0 + s*b0;
+                T v0i = s*a0 - c*b0;
+                T v1r = c*a1 + s*b1;
+                T v1i = s*a1 - c*b1;
+                pc[q*norig+k] = GpuComplex<T>(v0r - v1i, v0i + v1r);
+                if ((k > 0) && (2*k < norig)) {
+                    pc[q*norig+norig-k] = GpuComplex<T>(v0r + v1i, v1r - v0i);
+                }
+            });
+        } else if ((kind == Kind::r2r_eo || kind == Kind::r2r_oe) && (n%2 == 0)) {
+            // t_i = (a + i*b) * exp(-i*pi*i/n), with (a,b) = (x_{2i}, x_{n-1-2i})
+            // for DCT and (x_{n-1-2i}, x_{2i}) for DST.
+            bool is_dst = (kind == Kind::r2r_oe);
+            int nh = n/2;
+            ParallelForOMP(Long(nh)*howmany, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto batch = ielem / Long(nh);
+                auto i = int(ielem - batch*nh);
+                auto const* pi = psrc + (batch>>cs)*(Long(norig)<<cs) + (batch&cs);
+                T c = ptw[i].real();
+                T s = ptw[i].imag();
+                T a = pi[(2*i)<<cs];
+                T b = pi[(norig-1-2*i)<<cs];
+                if (is_dst) {
+                    amrex::Swap(a,b);
+                }
+                pc[batch*nh+i] = GpuComplex<T>(a*c + b*s, b*c - a*s);
+            });
+        } else if (kind == Kind::r2r_eo || kind == Kind::r2r_oe) {
+            // Odd n: a signed permutation turns the transform into a real
+            // FFT of size n (done in pairs). Slot j takes x_m, where 2m+1 is a or 8n-a
+            // (sign +) or 4n-a or a-4n (sign -), with a = 1 (mod 8) and
+            // a = 8j (mod n). DST reads the input in reverse.
+            bool is_dst = (kind == Kind::r2r_oe);
+            ParallelForOMP(npairs*norig, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(norig);
+                auto j = int(ielem - q*norig);
+                auto const* p0 = psrc + ((2*q)>>cs)*(Long(norig)<<cs);
+                int r = int((Long(8)*j) % norig);
+                int a = r + norig * ((((1+7*r)%8) * (norig%8)) % 8);
+                if (a > 4*norig) {
+                    a = 8*norig - a;
+                }
+                T sign = T(1);
+                if (a > 2*norig) {
+                    a = 4*norig - a;
+                    sign = T(-1);
+                }
+                int m = (a-1)/2;
+                if (is_dst) {
+                    m = norig-1-m;
+                }
+                T v0 = sign * p0[m<<cs];
+                T v1 = (2*q+1 < nlines) ? sign * p0[l1+(m<<cs)] : T(0);
+                pc[ielem] = GpuComplex<T>(v0, v1);
+            });
         } else {
             amrex::Abort("FFT: pack_r2r_buffer: unsupported kind");
         }
     }
 
     /**
-     * \brief Collapse the spectral R2R result back into the original real layout.
+     * \brief Compute the R2R result from the FFT output in the scratch buffer.
      *
      * \param pdst Destination real buffer.
-     * \param pbuf Scratch buffer holding the spectral data.
+     * \param pbuf Scratch buffer holding the FFT output.
      */
     void unpack_r2r_buffer (T* pdst, void const* pbuf) const
     {
         auto const* psrc = (GpuComplex<T> const*) pbuf;
         int norig = n;
-        Long nelems = Long(norig)*howmany;
-        int ostride = n;
+        // See pack_r2r_buffer for the layout of the data and the pairs.
+        int cs = r2r_data_is_complex ? 1 : 0;
+        int nlines = howmany;
+        Long npairs = (howmany+1)/2;
+        Long l1 = r2r_data_is_complex ? 1 : n;
+        auto const* ptw = r2r_twiddle; // (cos,sin), see init_r2r
 
-        if (kind == Kind::r2r_oo_f) {
-            int istride = n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(k+1)/T(2*norig));
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+k+1];
-                        pdst[2*batch*ostride+ir+k*2] = s * yk.real() - c * yk.imag();
+        if (kind == Kind::r2r_oo_f || kind == Kind::r2r_ee_f) {
+            // With w = exp(-i*pi*k/(2n)), P = w*Z_k and Q = w*conj(Z_{n-k}):
+            // C_k = Re(P+Q) and C_{n-k} = -Im(P+Q) for line 2q, C_k = Im(P-Q)
+            // and C_{n-k} = Re(P-Q) for line 2q+1.
+            // DCT: y_k = C_k. DST: y_k = C_{n-1-k}.
+            bool is_dst = (kind == Kind::r2r_oo_f);
+            int nc = n/2+1;
+            ParallelForOMP(npairs*nc, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(nc);
+                auto k = int(ielem - q*nc);
+                auto* p0 = pdst + ((2*q)>>cs)*(Long(norig)<<cs);
+                bool has1 = (2*q+1 < nlines);
+                T c = ptw[k].real();
+                T s = ptw[k].imag();
+                auto const& zk = psrc[q*norig+k];
+                auto const& zm = psrc[q*norig + ((k > 0) ? norig-k : 0)];
+                T pr = c*zk.real() + s*zk.imag();
+                T pi = c*zk.imag() - s*zk.real();
+                T qr = c*zm.real() - s*zm.imag();
+                T qi = -c*zm.imag() - s*zm.real();
+                int ik = is_dst ? norig-1-k : k;
+                p0[ik<<cs] = pr + qr;
+                if (has1) {
+                    p0[l1+(ik<<cs)] = pi - qi;
+                }
+                if ((k > 0) && (2*k < norig)) {
+                    int im = is_dst ? k-1 : norig-k;
+                    p0[im<<cs] = -(pi + qi);
+                    if (has1) {
+                        p0[l1+(im<<cs)] = pr - qr;
                     }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(k+1)/T(2*norig));
-                    auto const& yk = psrc[batch*istride+k+1];
-                    pdst[batch*ostride+k] = s * yk.real() - c * yk.imag();
-                });
-            }
-        } else if (kind == Kind::r2r_oo_b) {
-            int istride = 2*n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(2*k+1)/T(2*norig));
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+2*k+1];
-                        pdst[2*batch*ostride+ir+k*2] = T(0.5)*(s * yk.real() - c * yk.imag());
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(2*k+1)/T(2*norig));
-                    auto const& yk = psrc[batch*istride+2*k+1];
-                    pdst[batch*ostride+k] = T(0.5)*(s * yk.real() - c * yk.imag());
-                });
-            }
-        } else if (kind == Kind::r2r_ee_f) {
-            int istride = n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(k)/T(2*norig));
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+k];
-                        pdst[2*batch*ostride+ir+k*2] = c * yk.real() + s * yk.imag();
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi(T(k)/T(2*norig));
-                    auto const& yk = psrc[batch*istride+k];
-                    pdst[batch*ostride+k] = c * yk.real() + s * yk.imag();
-                });
-            }
-        } else if (kind == Kind::r2r_ee_b) {
-            int istride = 2*n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+2*k+1];
-                        pdst[2*batch*ostride+ir+k*2] = T(0.5) * yk.real();
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto const& yk = psrc[batch*istride+2*k+1];
-                    pdst[batch*ostride+k] = T(0.5) * yk.real();
-                });
-            }
-        } else if (kind == Kind::r2r_eo) {
-            int istride = 2*n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi((k+T(0.5))/T(2*norig));
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+2*k+1];
-                        pdst[2*batch*ostride+ir+k*2] = T(0.5) * (c * yk.real() + s * yk.imag());
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi((k+T(0.5))/T(2*norig));
-                    auto const& yk = psrc[batch*istride+2*k+1];
-                    pdst[batch*ostride+k] = T(0.5) * (c * yk.real() + s * yk.imag());
-                });
-            }
-        } else if (kind == Kind::r2r_oe) {
-            int istride = 2*n+1;
-            if (r2r_data_is_complex) {
-                ParallelForOMP(nelems/2, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi((k+T(0.5))/T(2*norig));
-                    for (int ir = 0; ir < 2; ++ir) {
-                        auto const& yk = psrc[(2*batch+ir)*istride+2*k+1];
-                        pdst[2*batch*ostride+ir+k*2] = T(0.5) * (s * yk.real() - c * yk.imag());
-                    }
-                });
-            } else {
-                ParallelForOMP(nelems, [=] AMREX_GPU_DEVICE (Long ielem)
-                {
-                    auto batch = ielem / Long(norig);
-                    auto k = int(ielem - batch*norig);
-                    auto [s, c] = Math::sincospi((k+T(0.5))/T(2*norig));
-                    auto const& yk = psrc[batch*istride+2*k+1];
-                    pdst[batch*ostride+k] = T(0.5) * (s * yk.real() - c * yk.imag());
-                });
-            }
+                }
+            });
+        } else if (kind == Kind::r2r_oo_b || kind == Kind::r2r_ee_b) {
+            // y_{2i} = v_i, y_{2i+1} = s * v_{n-1-i}, with s = -1 for DST
+            T sign = (kind == Kind::r2r_oo_b) ? T(-1) : T(1);
+            ParallelForOMP(npairs*norig, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(norig);
+                auto k = int(ielem - q*norig);
+                auto* p0 = pdst + ((2*q)>>cs)*(Long(norig)<<cs);
+                auto const& z = psrc[q*norig + ((k%2 == 0) ? k/2 : norig-1-k/2)];
+                T sg = (k%2 == 0) ? T(1) : sign;
+                p0[k<<cs] = sg * z.real();
+                if (2*q+1 < nlines) {
+                    p0[l1+(k<<cs)] = sg * z.imag();
+                }
+            });
+        } else if ((kind == Kind::r2r_eo || kind == Kind::r2r_oe) && (n%2 == 0)) {
+            // z = exp(-i*pi*(4k+1)/(4n)) * T_k gives y_{2k} = 2*Re(z) and
+            // y_{n-1-2k} = s*2*Im(z), with s = -1 for DCT and 1 for DST.
+            T sign = (kind == Kind::r2r_oe) ? T(1) : T(-1);
+            int nh = n/2;
+            ParallelForOMP(Long(nh)*howmany, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto batch = ielem / Long(nh);
+                auto k = int(ielem - batch*nh);
+                auto* po = pdst + (batch>>cs)*(Long(norig)<<cs) + (batch&cs);
+                T c = ptw[nh+k].real();
+                T s = ptw[nh+k].imag();
+                auto const& yk = psrc[batch*nh+k];
+                po[(2*k)<<cs] = T(2) * (c * yk.real() + s * yk.imag());
+                po[(norig-1-2*k)<<cs] = sign * T(2) * (c * yk.imag() - s * yk.real());
+            });
+        } else if (kind == Kind::r2r_eo || kind == Kind::r2r_oe) {
+            // Odd n: y_k = +-sqrt(2) * (+-Re(V_s) +- Im(V_s)), where s is
+            // b (mod n) and b = 1 (mod 8) is 2k+1 or 8n-(2k+1) (sign +) or
+            // 4n+(2k+1) or 4n-(2k+1) (sign -). DST: times (-1)^k.
+            // V = (Z_s + conj(Z_{n-s}))/2 for line 2q and
+            // (Z_s - conj(Z_{n-s}))/(2i) for line 2q+1.
+            bool is_dst = (kind == Kind::r2r_oe);
+            // exp(i*pi*u/4) = (cr + i*ci)/sqrt(2) with u = n (mod 8)
+            int u = n%8;
+            T cr = (u == 1 || u == 7) ? T(1) : T(-1);
+            T ci = (u == 1 || u == 3) ? T(1) : T(-1);
+            T fac = std::sqrt(T(0.5));
+            ParallelForOMP(npairs*norig, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(norig);
+                auto k = int(ielem - q*norig);
+                auto* p0 = pdst + ((2*q)>>cs)*(Long(norig)<<cs);
+                int c = 2*k+1;
+                int b = c;
+                T sign = T(1);
+                if (c%8 == 7) {
+                    b = 8*norig - c;
+                } else if (c%8 == 5) {
+                    b = 4*norig + c;
+                    sign = T(-1);
+                } else if (c%8 == 3) {
+                    b = 4*norig - c;
+                    sign = T(-1);
+                }
+                if (is_dst && (k%2 == 1)) {
+                    sign = -sign;
+                }
+                int s = b % norig;
+                auto const& zs = psrc[q*norig+s];
+                auto const& zm = psrc[q*norig + ((s > 0) ? norig-s : 0)];
+                p0[k<<cs] = sign * fac * (cr*(zs.real()+zm.real()) + ci*(zs.imag()-zm.imag()));
+                if (2*q+1 < nlines) {
+                    p0[l1+(k<<cs)] = sign * fac * (cr*(zs.imag()+zm.imag()) + ci*(zm.real()-zs.real()));
+                }
+            });
         } else {
             amrex::Abort("FFT: unpack_r2r_buffer: unsupported kind");
         }
@@ -1481,6 +1360,9 @@ struct Plan
 
         pack_r2r_buffer(pscratch, (T*)((D == Direction::forward) ? pf : pb));
 
+        // See init_r2r for the FFT behind each kind.
+        bool is_bwd = (kind == Kind::r2r_ee_b) || (kind == Kind::r2r_oo_b);
+
 #if defined(AMREX_USE_CUDA)
 
         AMREX_CUFFT_SAFE_CALL(cufftSetStream(plan, Gpu::gpuStream()));
@@ -1491,16 +1373,23 @@ struct Plan
         auto* work_area = The_Arena()->alloc(work_size);
         AMREX_CUFFT_SAFE_CALL(cufftSetWorkArea(plan, work_area));
 
+        auto* pc = (VendorComplex*)pscratch;
+        int dir = is_bwd ? CUFFT_INVERSE : CUFFT_FORWARD;
         if constexpr (std::is_same_v<float,T>) {
-            AMREX_CUFFT_SAFE_CALL(cufftExecR2C(plan, (T*)pscratch, (VendorComplex*)pscratch));
+            AMREX_CUFFT_SAFE_CALL(cufftExecC2C(plan, pc, pc, dir));
         } else {
-            AMREX_CUFFT_SAFE_CALL(cufftExecD2Z(plan, (T*)pscratch, (VendorComplex*)pscratch));
+            AMREX_CUFFT_SAFE_CALL(cufftExecZ2Z(plan, pc, pc, dir));
         }
 
 #elif defined(AMREX_USE_HIP)
+        amrex::ignore_unused(is_bwd);
         detail::hip_execute(plan, (void**)&pscratch, (void**)&pscratch);
 #elif defined(AMREX_USE_SYCL)
-        detail::sycl_execute<T,Direction::forward>(std::get<0>(plan), (T*)pscratch, (VendorComplex*)pscratch);
+        if (is_bwd) {
+            detail::sycl_execute<T,Direction::backward>(std::get<1>(plan), (VendorComplex*)pscratch, (VendorComplex*)pscratch);
+        } else {
+            detail::sycl_execute<T,Direction::forward>(std::get<1>(plan), (VendorComplex*)pscratch, (VendorComplex*)pscratch);
+        }
 #endif
 
         unpack_r2r_buffer((T*)((D == Direction::forward) ? pb : pf), pscratch);
