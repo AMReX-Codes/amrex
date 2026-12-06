@@ -1188,6 +1188,11 @@ Memory
    :py:data:`amrex.the_comms_arena_init_size` to a relatively large value
    (e.g., ``1e9``) so that the arena rarely needs to grow.
 
+   With Open MPI and UCX on AMD GPUs, runs on some systems abort at the
+   first MPI communication between GPUs on the same node when this is false.
+   A separate arena is one of the workarounds listed in
+   :ref:`this FAQ entry <faq:gpu_aware_mpi_errors>`.
+
    Without a separate arena, CUDA runs may pay a one-time cost of up to a
    few seconds the first time MPI communicates between GPUs on the same
    node, so the first time step can be much slower than later ones. Codes
