@@ -831,6 +831,10 @@ struct Plan
         // C2C of size n, with two lines as its real and imaginary parts.
         bool is_type4 = (kind == Kind::r2r_eo) || (kind == Kind::r2r_oe);
         bool is_half = is_type4 && (n%2 == 0);
+        // Odd-n type IV index arithmetic in pack/unpack reaches 8n in int.
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE
+            ((!is_type4) || is_half || (n <= std::numeric_limits<int>::max()/8),
+             "FFT: GPU DCT-IV/DST-IV of odd length requires length <= 268435455");
         bool is_bwd = (kind == Kind::r2r_ee_b) || (kind == Kind::r2r_oo_b);
         int nex = is_half ? n/2 : n;
         int nfft = is_half ? howmany : (howmany+1)/2;
