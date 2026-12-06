@@ -139,7 +139,8 @@ int main (int argc, char* argv[])
         // transform against a direct evaluation of its definition.
         for (auto const& sz : {IntVect(AMREX_D_DECL(31,15,7)),
                                IntVect(AMREX_D_DECL( 2, 3,5)),
-                               IntVect(AMREX_D_DECL( 3, 2,4))})
+                               IntVect(AMREX_D_DECL( 3, 2,4)),
+                               IntVect(AMREX_D_DECL( 9, 5,6))})
         {
             Box sdom(IntVect(0), sz-1);
             BoxArray sba(sdom);
@@ -244,7 +245,7 @@ int main (int argc, char* argv[])
 #else
             auto seps = 1.e-12;
 #endif
-            AMREX_ALWAYS_ASSERT(rt_error < seps && sp_error < seps);
+            AMREX_ALWAYS_ASSERT((rt_error < seps) && (sp_error < seps));
         }
 
 #if (AMREX_SPACEDIM > 1)
