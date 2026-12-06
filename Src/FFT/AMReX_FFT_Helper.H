@@ -13,6 +13,7 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_Math.H>
 #include <AMReX_NonLocalBC.H>
+#include <AMReX_OpenMP.H>
 #include <AMReX_Periodicity.H>
 
 /**
@@ -204,6 +205,12 @@ struct Info
 /// \cond DOXYGEN_IGNORE
 namespace detail
 {
+#if !defined(AMREX_USE_GPU)
+// Set the number of threads of the FFTW planners (double, float) and
+// return the old numbers. No-op if AMReX does not use FFTW's threads.
+std::pair<int,int> set_fftw_planner_nthreads (std::pair<int,int> const& n);
+#endif
+
 inline Geometry shift_geom (Geometry const& geom)
 {
     auto const& dom = geom.Domain();
@@ -409,6 +416,11 @@ struct Plan
     bool defined2 = false;
     VendorPlan plan{};
     VendorPlan plan2{};
+#if !defined(AMREX_USE_GPU)
+    // FFTW with OpenMP threads: a sequence of passes, each with
+    // single-threaded plans for blocks of the data. Empty if not used.
+    Vector<Vector<VendorPlan>> omp_plans;
+#endif
     void* pf = nullptr;
     void* pb = nullptr;
 
@@ -430,6 +442,17 @@ struct Plan
      */
     void destroy ()
     {
+#if !defined(AMREX_USE_GPU)
+        if (!omp_plans.empty()) {
+            for (auto& pass : omp_plans) {
+                for (auto& p : pass) { destroy_vendor_plan(p); }
+            }
+            omp_plans.clear();
+            defined = false;
+            defined2 = false;
+            return;
+        }
+#endif
         if (defined) {
             destroy_vendor_plan(plan);
             defined = false;
@@ -551,6 +574,11 @@ struct Plan
         plan = pp;
 
 #else /* FFTW */
+
+        if (use_fftw_omp(rank, len, howmany) &&
+            init_fftw_omp<D>(rank, len, howmany, pr, pc, FFTW_ESTIMATE | FFTW_DESTROY_INPUT)) {
+            return;
+        }
 
         if constexpr (std::is_same_v<float,T>) {
             if constexpr (D == Direction::forward) {
@@ -712,6 +740,11 @@ struct Plan
         plan = pp;
 
 #else /* FFTW */
+
+        if (use_fftw_omp(ndims, len, howmany) &&
+            init_fftw_omp<D>(ndims, len, howmany, nullptr, p, FFTW_ESTIMATE)) {
+            return;
+        }
 
         if constexpr (std::is_same_v<float,T>) {
             if constexpr (D == Direction::forward) {
@@ -890,6 +923,9 @@ struct Plan
 
 #else /* FFTW */
         auto fftw_kind = get_fftw_kind<D>(bc);
+        if (use_fftw_omp(1, &n, howmany) && init_r2r_fftw_omp(fftw_kind, p, 1)) {
+            return;
+        }
         if constexpr (std::is_same_v<float,T>) {
             plan = fftwf_plan_many_r2r
                 (1, &n, howmany, p, nullptr, 1, n, p, nullptr, 1, n, &fftw_kind,
@@ -934,6 +970,9 @@ struct Plan
 
         defined2 = true;
         auto fftw_kind = get_fftw_kind<D>(bc);
+        if (use_fftw_omp(1, &n, howmany) && init_r2r_fftw_omp(fftw_kind, p, 2)) {
+            return;
+        }
         if constexpr (std::is_same_v<float,T>) {
             plan = fftwf_plan_many_r2r
                 (1, &n, howmany, p, nullptr, 2, n*2, p, nullptr, 2, n*2, &fftw_kind,
@@ -998,11 +1037,7 @@ struct Plan
         detail::sycl_execute<T,D>(std::get<0>(plan), pi, po);
 #else
         amrex::ignore_unused(pi,po);
-        if constexpr (std::is_same_v<float,T>) {
-            fftwf_execute(plan);
-        } else {
-            fftw_execute(plan);
-        }
+        execute_fftw();
 #endif
     }
 
@@ -1040,11 +1075,7 @@ struct Plan
         detail::sycl_execute<T,D>(std::get<1>(plan), p, p);
 #else
         amrex::ignore_unused(p);
-        if constexpr (std::is_same_v<float,T>) {
-            fftwf_execute(plan);
-        } else {
-            fftw_execute(plan);
-        }
+        execute_fftw();
 #endif
     }
 
@@ -1513,16 +1544,218 @@ struct Plan
 
 #else /* FFTW */
 
-        if constexpr (std::is_same_v<float,T>) {
-            fftwf_execute(plan);
-            if (defined2) { fftwf_execute(plan2); }
-        } else {
-            fftw_execute(plan);
-            if (defined2) { fftw_execute(plan2); }
-        }
+        execute_fftw();
 
 #endif
     }
+
+#if !defined(AMREX_USE_GPU)
+    // With OpenMP threads, AMReX splits the work itself and does not use
+    // FFTW's threads. A single 1D line is left to FFTW's threads.
+    static bool use_fftw_omp (int rank, int const* len, int nbatch)
+    {
+        int nd = 0; // number of dimensions longer than 1
+        for (int i = 0; i < rank; ++i) {
+            if (len[i] > 1) { ++nd; }
+        }
+        return OpenMP::get_max_threads() > 1 && (nd > 1 || nbatch > 1);
+    }
+
+    static void execute_fftw_plan (VendorPlan const& p)
+    {
+        if constexpr (std::is_same_v<float,T>) {
+            fftwf_execute(p);
+        } else {
+            fftw_execute(p);
+        }
+    }
+
+    void execute_fftw () const
+    {
+        if (omp_plans.empty()) {
+            execute_fftw_plan(plan);
+            if (defined2) { execute_fftw_plan(plan2); }
+        } else {
+            int const np = defined2 ? 2 : 1; // plans per block
+            for (auto const& pass : omp_plans) {
+                int const nblocks = int(pass.size()) / np;
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for if (nblocks > 1)
+#endif
+                for (int ib = 0; ib < nblocks; ++ib) {
+                    for (int ip = 0; ip < np; ++ip) {
+                        execute_fftw_plan(pass[ib*np+ip]);
+                    }
+                }
+            }
+        }
+    }
+
+    // If a plan in omp_plans could not be made (e.g., by a library with
+    // only part of FFTW's interface), destroy them all and return false.
+    [[nodiscard]] bool check_fftw_omp_plans ()
+    {
+        bool ok = true;
+        for (auto const& pass : omp_plans) {
+            for (auto const& p : pass) { ok = ok && (p != nullptr); }
+        }
+        if (!ok) {
+            for (auto const& pass : omp_plans) {
+                for (auto const& p : pass) {
+                    if (p) { destroy_vendor_plan(p); }
+                }
+            }
+            omp_plans.clear();
+        }
+        return ok;
+    }
+
+    // FFTW with OpenMP threads: r2c/c2r, or c2c if pr is null. FFTW's own
+    // threads are not used. The first dimensions are done by FFTW plans,
+    // one for each block of the other dimensions and the batch. The other
+    // dimensions are done by lines. `len` is row-major. Returns false,
+    // with no plan made, if this cannot be used.
+    template <Direction D>
+    [[nodiscard]] bool init_fftw_omp (int rank, int const* len, int nbatch, T* pr,
+                                      VendorComplex* pc, unsigned int flags)
+    {
+        // In-place r2c/c2r has padded real data, which the blocks do not handle.
+        if (static_cast<void*>(pr) == static_cast<void*>(pc)) { return false; }
+
+        int const nthreads = OpenMP::get_max_threads();
+        auto const nthreads_save = detail::set_fftw_planner_nthreads({1,1});
+
+        int r = rank; // rank of the FFTW plans
+        int nb = nbatch;
+        while (r > 1 && nb < nthreads) {
+            nb *= len[rank-r];
+            --r;
+        }
+
+        int nr = 1; // size of a real array of rank r
+        for (int i = rank-r; i < rank; ++i) { nr *= len[i]; }
+        int const nx = len[rank-1];
+        int const nc = pr ? (nr/nx)*(nx/2+1) : nr; // size of a complex array
+        int const sign = (D == Direction::forward) ? FFTW_FORWARD : FFTW_BACKWARD;
+
+        omp_plans.clear();
+        {
+            auto& pass = omp_plans.emplace_back();
+            int const* lr = len + (rank-r);
+            int const nblocks = std::min(nb, nthreads);
+            for (int ib = 0; ib < nblocks; ++ib) {
+                int const lo = int(Long(nb)* ib   /nblocks);
+                int const hi = int(Long(nb)*(ib+1)/nblocks);
+                auto* qc = pc + Long(lo)*nc;
+                auto* qr = pr ? pr + Long(lo)*nr : nullptr;
+                if constexpr (std::is_same_v<float,T>) {
+                    if (pr == nullptr) {
+                        pass.push_back(fftwf_plan_many_dft
+                            (r, lr, hi-lo, qc, nullptr, 1, nc, qc, nullptr, 1, nc, sign, flags));
+                    } else if constexpr (D == Direction::forward) {
+                        pass.push_back(fftwf_plan_many_dft_r2c
+                            (r, lr, hi-lo, qr, nullptr, 1, nr, qc, nullptr, 1, nc, flags));
+                    } else {
+                        pass.push_back(fftwf_plan_many_dft_c2r
+                            (r, lr, hi-lo, qc, nullptr, 1, nc, qr, nullptr, 1, nr, flags));
+                    }
+                } else {
+                    if (pr == nullptr) {
+                        pass.push_back(fftw_plan_many_dft
+                            (r, lr, hi-lo, qc, nullptr, 1, nc, qc, nullptr, 1, nc, sign, flags));
+                    } else if constexpr (D == Direction::forward) {
+                        pass.push_back(fftw_plan_many_dft_r2c
+                            (r, lr, hi-lo, qr, nullptr, 1, nr, qc, nullptr, 1, nc, flags));
+                    } else {
+                        pass.push_back(fftw_plan_many_dft_c2r
+                            (r, lr, hi-lo, qc, nullptr, 1, nc, qr, nullptr, 1, nr, flags));
+                    }
+                }
+            }
+        }
+
+        // c2c lines of length nl. There are `nouter` sets of `stride`
+        // adjacent lines. The larger of the two is split into blocks.
+        int stride = nc;
+        for (int d = r; d < rank; ++d) {
+            int const nl = len[rank-1-d];
+            int nouter = nbatch;
+            for (int i = 0; i < rank-1-d; ++i) { nouter *= len[i]; }
+            bool const split_outer = (nouter >= stride);
+            int const nsplit = split_outer ? nouter : stride;
+            int const nblocks = std::min(nsplit, nthreads);
+            auto& pass = omp_plans.emplace_back();
+            for (int ib = 0; ib < nblocks; ++ib) {
+                int const lo = int(Long(nsplit)* ib   /nblocks);
+                int const hi = int(Long(nsplit)*(ib+1)/nblocks);
+                fftw_iodim const dim{.n = nl, .is = stride, .os = stride};
+                fftw_iodim hdims[2];
+                Long offset;
+                if (split_outer) {
+                    hdims[0] = {.n = stride, .is = 1, .os = 1};
+                    hdims[1] = {.n = hi-lo, .is = stride*nl, .os = stride*nl};
+                    offset = Long(lo)*stride*nl;
+                } else {
+                    hdims[0] = {.n = hi-lo, .is = 1, .os = 1};
+                    hdims[1] = {.n = nouter, .is = stride*nl, .os = stride*nl};
+                    offset = lo;
+                }
+                auto* q = pc + offset;
+                if constexpr (std::is_same_v<float,T>) {
+                    pass.push_back(fftwf_plan_guru_dft(1, &dim, 2, hdims, q, q, sign, FFTW_ESTIMATE));
+                } else {
+                    pass.push_back(fftw_plan_guru_dft(1, &dim, 2, hdims, q, q, sign, FFTW_ESTIMATE));
+                }
+            }
+            stride *= nl;
+        }
+
+        detail::set_fftw_planner_nthreads(nthreads_save);
+
+        if (!check_fftw_omp_plans()) { return false; }
+
+        if (D == Direction::backward) {
+            std::reverse(omp_plans.begin(), omp_plans.end());
+        }
+        plan = omp_plans[0][0];
+        return true;
+    }
+
+    // FFTW with OpenMP threads: r2r lines. `nreal` is 2 for the real and
+    // imaginary parts of complex data, and 1 for real data. Returns false,
+    // with no plan made, if this cannot be used.
+    [[nodiscard]] bool init_r2r_fftw_omp (fftw_r2r_kind fftw_kind, T* p, int nreal)
+    {
+        auto const nthreads_save = detail::set_fftw_planner_nthreads({1,1});
+
+        omp_plans.clear();
+        auto& pass = omp_plans.emplace_back();
+        int const nblocks = std::min(howmany, OpenMP::get_max_threads());
+        for (int ib = 0; ib < nblocks; ++ib) {
+            int const lo = int(Long(howmany)* ib   /nblocks);
+            int const hi = int(Long(howmany)*(ib+1)/nblocks);
+            for (int ir = 0; ir < nreal; ++ir) {
+                auto* q = p + Long(lo)*n*nreal + ir;
+                if constexpr (std::is_same_v<float,T>) {
+                    pass.push_back(fftwf_plan_many_r2r
+                        (1, &n, hi-lo, q, nullptr, nreal, n*nreal, q, nullptr, nreal, n*nreal,
+                         &fftw_kind, FFTW_ESTIMATE));
+                } else {
+                    pass.push_back(fftw_plan_many_r2r
+                        (1, &n, hi-lo, q, nullptr, nreal, n*nreal, q, nullptr, nreal, n*nreal,
+                         &fftw_kind, FFTW_ESTIMATE));
+                }
+            }
+        }
+        detail::set_fftw_planner_nthreads(nthreads_save);
+
+        if (!check_fftw_omp_plans()) { return false; }
+
+        plan = omp_plans[0][0];
+        if (nreal == 2) { plan2 = omp_plans[0][1]; }
+        return true;
+    }
+#endif
 
     /**
      * \brief Helper that destroys a vendor plan of the appropriate backend type.
@@ -1684,6 +1917,11 @@ void Plan<T>::init_r2c (IntVectND<M> const& fft_size, void* pbf, void* pbb, bool
 
     if (pf == nullptr || pb == nullptr) {
         defined = false;
+        return;
+    }
+
+    if (use_fftw_omp(M, len, howmany) &&
+        init_fftw_omp<D>(M, len, howmany, (T*)pf, (VendorComplex*)pb, FFTW_ESTIMATE)) {
         return;
     }
 
