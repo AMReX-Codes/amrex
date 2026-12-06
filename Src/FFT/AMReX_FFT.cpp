@@ -65,13 +65,17 @@ void Finalize ()
     if (s_initialized > 0) { --s_initialized; }
 }
 
-#if !defined(AMREX_USE_GPU) && defined(AMREX_USE_MULTI_THREADED_FFTW)
+#if !defined(AMREX_USE_GPU)
 std::pair<int,int> set_fftw_planner_nthreads (std::pair<int,int> const& n)
 {
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
     std::pair<int,int> r{fftw_planner_nthreads(), fftwf_planner_nthreads()};
     fftw_plan_with_nthreads(n.first);
     fftwf_plan_with_nthreads(n.second);
     return r;
+#else
+    return n;
+#endif
 }
 #endif
 

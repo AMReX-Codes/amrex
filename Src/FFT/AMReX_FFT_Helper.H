@@ -205,9 +205,9 @@ struct Info
 /// \cond DOXYGEN_IGNORE
 namespace detail
 {
-#if !defined(AMREX_USE_GPU) && defined(AMREX_USE_MULTI_THREADED_FFTW)
+#if !defined(AMREX_USE_GPU)
 // Set the number of threads of the FFTW planners (double, float) and
-// return the old numbers.
+// return the old numbers. No-op if AMReX does not use FFTW's threads.
 std::pair<int,int> set_fftw_planner_nthreads (std::pair<int,int> const& n);
 #endif
 
@@ -732,10 +732,8 @@ struct Plan
         // With OpenMP, 1D transforms use one single-threaded plan per
         // thread. Left to itself, FFTW_ESTIMATE may thread inside each line.
         int const nblocks = (ndims == 1) ? std::min(howmany, OpenMP::get_max_threads()) : 1;
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         std::pair<int,int> nthreads_save;
         if (nblocks > 1) { nthreads_save = detail::set_fftw_planner_nthreads({1,1}); }
-#endif
         int const sign = (D == Direction::forward) ? -1 : +1;
         for (int ib = 0; ib < nblocks; ++ib) {
             int const lo = int(Long(howmany)* ib   /nblocks);
@@ -757,9 +755,7 @@ struct Plan
                 more_plans.push_back(pl);
             }
         }
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         if (nblocks > 1) { detail::set_fftw_planner_nthreads(nthreads_save); }
-#endif
 #endif
     }
 
@@ -919,10 +915,8 @@ struct Plan
         // With OpenMP, one single-threaded plan per thread. Left to itself,
         // FFTW_ESTIMATE may thread inside each line.
         int const nblocks = std::min(howmany, OpenMP::get_max_threads());
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         std::pair<int,int> nthreads_save;
         if (nblocks > 1) { nthreads_save = detail::set_fftw_planner_nthreads({1,1}); }
-#endif
         for (int ib = 0; ib < nblocks; ++ib) {
             int const lo = int(Long(howmany)* ib   /nblocks);
             int const hi = int(Long(howmany)*(ib+1)/nblocks);
@@ -943,9 +937,7 @@ struct Plan
                 more_plans.push_back(pl);
             }
         }
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         if (nblocks > 1) { detail::set_fftw_planner_nthreads(nthreads_save); }
-#endif
 #endif
     }
 
@@ -983,10 +975,8 @@ struct Plan
         auto fftw_kind = get_fftw_kind<D>(bc);
         // One pair of plans per thread, as for real storage.
         int const nblocks = std::min(howmany, OpenMP::get_max_threads());
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         std::pair<int,int> nthreads_save;
         if (nblocks > 1) { nthreads_save = detail::set_fftw_planner_nthreads({1,1}); }
-#endif
         for (int ib = 0; ib < nblocks; ++ib) {
             int const lo = int(Long(howmany)* ib   /nblocks);
             int const hi = int(Long(howmany)*(ib+1)/nblocks);
@@ -1015,9 +1005,7 @@ struct Plan
                 more_plans.push_back(pl2);
             }
         }
-#if defined(AMREX_USE_MULTI_THREADED_FFTW)
         if (nblocks > 1) { detail::set_fftw_planner_nthreads(nthreads_save); }
-#endif
 #endif
     }
 
@@ -1109,15 +1097,16 @@ struct Plan
         detail::sycl_execute<T,D>(std::get<1>(plan), p, p);
 #else
         amrex::ignore_unused(p);
-        int const nblocks = 1 + int(more_plans.size());
+        if (more_plans.empty()) {
+            // Not in an OpenMP region, because the plan may use FFTW's threads.
+            execute_fftw_plan(plan);
+        } else {
+            int const nblocks = 1 + int(more_plans.size());
 #ifdef AMREX_USE_OMP
-#pragma omp parallel for if (nblocks > 1)
+#pragma omp parallel for
 #endif
-        for (int ib = 0; ib < nblocks; ++ib) {
-            if constexpr (std::is_same_v<float,T>) {
-                fftwf_execute((ib == 0) ? plan : more_plans[ib-1]);
-            } else {
-                fftw_execute((ib == 0) ? plan : more_plans[ib-1]);
+            for (int ib = 0; ib < nblocks; ++ib) {
+                execute_fftw_plan((ib == 0) ? plan : more_plans[ib-1]);
             }
         }
 #endif
@@ -1588,23 +1577,35 @@ struct Plan
 
 #else /* FFTW */
 
-        int const np = defined2 ? 2 : 1; // plans per block
-        int const nblocks = 1 + int(more_plans.size())/np;
+        if (more_plans.empty()) {
+            // Not in an OpenMP region, because the plans may use FFTW's threads.
+            execute_fftw_plan(plan);
+            if (defined2) { execute_fftw_plan(plan2); }
+        } else {
+            int const np = defined2 ? 2 : 1; // plans per block
+            int const nblocks = 1 + int(more_plans.size())/np;
 #ifdef AMREX_USE_OMP
-#pragma omp parallel for if (nblocks > 1)
+#pragma omp parallel for
 #endif
-        for (int ib = 0; ib < nblocks; ++ib) {
-            if constexpr (std::is_same_v<float,T>) {
-                fftwf_execute((ib == 0) ? plan : more_plans[(ib-1)*np]);
-                if (defined2) { fftwf_execute((ib == 0) ? plan2 : more_plans[(ib-1)*np+1]); }
-            } else {
-                fftw_execute((ib == 0) ? plan : more_plans[(ib-1)*np]);
-                if (defined2) { fftw_execute((ib == 0) ? plan2 : more_plans[(ib-1)*np+1]); }
+            for (int ib = 0; ib < nblocks; ++ib) {
+                execute_fftw_plan((ib == 0) ? plan : more_plans[(ib-1)*np]);
+                if (defined2) { execute_fftw_plan((ib == 0) ? plan2 : more_plans[(ib-1)*np+1]); }
             }
         }
 
 #endif
     }
+
+#if !defined(AMREX_USE_GPU)
+    static void execute_fftw_plan (VendorPlan const& p)
+    {
+        if constexpr (std::is_same_v<float,T>) {
+            fftwf_execute(p);
+        } else {
+            fftw_execute(p);
+        }
+    }
+#endif
 
     /**
      * \brief Helper that destroys a vendor plan of the appropriate backend type.
