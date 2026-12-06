@@ -84,13 +84,12 @@ struct MLABecLapDriftBndry
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     bool isBndry (int cdir, IntVect const& iv) const noexcept
     {
-        if (!m[cdir]) { return false; }
         int const d = cdir % AMREX_SPACEDIM;
         IntVect const e = IntVect::TheDimensionVector(d);
         if (cdir < AMREX_SPACEDIM) {
-            return iv[d] == vbox.smallEnd(d) && m[cdir](iv-e) > 0;
+            return iv[d] == vbox.smallEnd(d) && m[cdir] && m[cdir](iv-e) > 0;
         } else {
-            return iv[d] == vbox.bigEnd(d) && m[cdir](iv+e) > 0;
+            return iv[d] == vbox.bigEnd(d) && m[cdir] && m[cdir](iv+e) > 0;
         }
     }
 
@@ -102,17 +101,16 @@ struct MLABecLapDriftBndry
     }
 };
 
-//! MLABecLapDriftBndry on all the boxes of a level, whose valid boxes are
-//! the boxes of \p a
+//! MLABecLapDriftBndry on all the boxes of a level
 template <typename T>
 struct MLABecLapDriftBndryMA
 {
     GpuArray<MultiArray4<int const>,2*AMREX_SPACEDIM> m;
     GpuArray<MultiArray4<T const>,2*AMREX_SPACEDIM> bv, f;
-    MultiArray4<T const> a;
 
+    //! The boundary of box \p box_no, whose valid box is \p vbox
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    MLABecLapDriftBndry<T> operator[] (int box_no) const noexcept
+    MLABecLapDriftBndry<T> operator() (int box_no, Box const& vbox) const noexcept
     {
         MLABecLapDriftBndry<T> r;
         for (int cdir = 0; cdir < 2*AMREX_SPACEDIM; ++cdir) {
@@ -120,7 +118,7 @@ struct MLABecLapDriftBndryMA
             if (bv[cdir]) { r.bv[cdir] = bv[cdir][box_no]; }
             if (f[cdir]) { r.f[cdir] = f[cdir][box_no]; }
         }
-        r.vbox = Box(a[box_no]);
+        r.vbox = vbox;
         return r;
     }
 };

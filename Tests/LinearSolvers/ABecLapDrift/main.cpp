@@ -133,12 +133,12 @@ int main (int argc, char* argv[])
         Array<LinOpBCType,AMREX_SPACEDIM> hibc{AMREX_D_DECL(LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet)};
-        if (conservation || walls) {
+        bool const wall_drift = conservation || walls;
+        if (wall_drift) {
             lobc.fill(LinOpBCType::Neumann);
             hibc.fill(LinOpBCType::Neumann);
             if (!conservation) { lobc[0] = LinOpBCType::Dirichlet; }
         }
-        bool const wall_drift = conservation || walls;
 
         RealBox const rb(AMREX_D_DECL(0.,0.,0.), AMREX_D_DECL(1.,1.,1.));
         Vector<Geometry> geom(nlevels);
