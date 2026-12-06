@@ -131,11 +131,11 @@ on all its faces needs the drift to flow out of it through at least one face;
 otherwise its equation has no diagonal term and the smoother cannot update it.
 
 The operator is not symmetric: the smoother relaxes the whole operator
-(Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and the bottom
-solver must be BiCGStab (the default) or the smoother. The CG, hypre, PETSc and
-AlgMG bottom solvers, NSolve, mixed precision, overset masks, semi-coarsening,
-a hidden dimension, and Robin or inhomogeneous Neumann boundary conditions are
-not available with drift. Without Dirichlet boundaries and with :math:`A = 0`,
+(Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and BiCGStab,
+the default, is the bottom solver to use; the CG bottom solvers are allowed but
+may not converge. The hypre, PETSc and AlgMG bottom solvers, NSolve, mixed
+precision, overset masks, semi-coarsening, a hidden dimension, and Robin or
+inhomogeneous Neumann boundary conditions are not available with drift. Without Dirichlet boundaries and with :math:`A = 0`,
 the operator is singular when no drift crosses the boundary of the level, and
 MLMG then makes the right-hand side solvable as without drift; with several
 components, the drift of either all or none of them must cross it.

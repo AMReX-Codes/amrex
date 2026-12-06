@@ -14,9 +14,10 @@
  *
  * Kernels of MLABecLaplacian with the upwind drift term of setDriftCoeffs,
  *
- *   alpha a phi - beta div(b grad phi) - cscalar div(c phi),
+ *   ascalar a phi - bscalar div(b grad phi) - cscalar div(c phi),
  *
- * where c are face velocities and the flux through a face is c times the cell
+ * (A alpha phi - B div(beta grad phi) - C div(c phi) in the documentation of
+ * MLABecLapDrift), where c are face velocities and the flux through a face is c times the cell
  * value upwind of it. For one direction, the row of cell i is
  *
  *   diag phi_i - wm phi_{i-1} - wp phi_{i+1},
@@ -33,7 +34,7 @@ struct MLABecLapDriftCoeffs
     Array4<T const> a;
     GpuArray<Array4<T const>,AMREX_SPACEDIM> b, c;
     GpuArray<T,AMREX_SPACEDIM> dxinv;
-    T alpha, beta, cscalar;
+    T ascalar, bscalar, cscalar;
 };
 
 //! The coefficients of the operator with drift on all the boxes of a level
@@ -43,12 +44,12 @@ struct MLABecLapDriftCoeffsMA
     MultiArray4<T const> a;
     GpuArray<MultiArray4<T const>,AMREX_SPACEDIM> b, c;
     GpuArray<T,AMREX_SPACEDIM> dxinv;
-    T alpha, beta, cscalar;
+    T ascalar, bscalar, cscalar;
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     MLABecLapDriftCoeffs<T> operator[] (int box_no) const noexcept
     {
-        MLABecLapDriftCoeffs<T> r{a[box_no], {}, {}, dxinv, alpha, beta, cscalar};
+        MLABecLapDriftCoeffs<T> r{a[box_no], {}, {}, dxinv, ascalar, bscalar, cscalar};
         for (int d = 0; d < AMREX_SPACEDIM; ++d) {
             r.b[d] = b[d][box_no];
             r.c[d] = c[d][box_no];
@@ -73,12 +74,12 @@ T mlabeclap_drift_row (IntVect const& iv, int n, MLABecLapDriftCoeffs<T> const& 
                        GpuArray<Array4<T const>,2*AMREX_SPACEDIM> const& f = {},
                        Box const& vbox = Box()) noexcept
 {
-    T diag = op.alpha*op.a(iv);
+    T diag = op.ascalar*op.a(iv);
     off = T(0.0);
     delta = T(0.0);
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         IntVect const e = IntVect::TheDimensionVector(d);
-        T const dhb = op.beta*op.dxinv[d]*op.dxinv[d];
+        T const dhb = op.bscalar*op.dxinv[d]*op.dxinv[d];
         T const dhc = op.cscalar*op.dxinv[d];
         T const bm = op.b[d](iv,n);
         T const bp = op.b[d](iv+e,n);
@@ -155,7 +156,7 @@ void mlabeclap_relax_drift (int i, int j, [[maybe_unused]] int k, int n, Array4<
     // and so does a cell with a = 0 and b = 0 on all its faces whose drift
     // only flows in, where the diagonal is zero. The relaxation leaves such a
     // cell alone instead of dividing by zero.
-    AMREX_ASSERT(d * ((op.beta != T(0.0)) ? op.beta : -op.cscalar) > T(0.0));
+    AMREX_ASSERT(d * ((op.bscalar != T(0.0)) ? op.bscalar : -op.cscalar) > T(0.0));
     if (d != T(0.0)) {
         phi(iv,n) += omega * res / d;
     }

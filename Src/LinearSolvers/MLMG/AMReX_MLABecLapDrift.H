@@ -13,8 +13,8 @@ namespace amrex {
  * \file AMReX_MLABecLapDrift.H
  *
  * Cell-centered multi-level operator for
- * ``alpha a - beta div(b grad phi) - C div(c phi)``, with an upwind drift
- * term on top of MLABecLaplacian.
+ * ``A alpha phi - B div(beta grad phi) - C div(c phi)``, MLABecLaplacian with
+ * an upwind drift term.
  */
 
 /**
@@ -23,8 +23,8 @@ namespace amrex {
  *
  * MLABecLaplacian with an upwind drift term: the flux through a face is c
  * times the cell value upwind of it (the ghost cell for the outside). Stable
- * when C has the sign opposite to B's; not symmetric, so the bottom solver
- * must be bicgstab or the smoother. c must not enter through a Neumann face.
+ * when C has the sign opposite to B's. Not symmetric: bicgstab, the default,
+ * is the bottom solver to use. c must not enter through a Neumann face.
  * With C = 0 or without setDriftCoeffs, this is MLABecLaplacian. See the
  * Linear Solvers chapter of the documentation for the restrictions.
  */
@@ -101,8 +101,6 @@ public:
     [[nodiscard]] bool supportsAlgMG () const override {
         return !hasDrift() && MLABecLaplacianT<MF>::supportsAlgMG();
     }
-    //! The operator with drift is not symmetric
-    [[nodiscard]] bool isSymmetric () const override { return !hasDrift(); }
 #if defined(AMREX_USE_HYPRE) && (AMREX_SPACEDIM > 1)
     [[nodiscard]] std::unique_ptr<Hypre> makeHypre (Hypre::Interface hypre_interface) const override {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!hasDrift(),
@@ -294,14 +292,7 @@ MLABecLapDriftT<MF>::updateDrift ()
     // stay in the left null space (the one the right-hand side must be
     // orthogonal to), unless the drift crosses the boundary of the level.
     // boundaryDrift also checks the Neumann faces.
-    bool domain_neumann = false;
-    for (int n = 0; n < this->getNComp(); ++n) {
-        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-            domain_neumann = domain_neumann
-                || this->m_lobc[n][idim] == LinOpBCType::Neumann
-                || this->m_hibc[n][idim] == LinOpBCType::Neumann;
-        }
-    }
+    bool const domain_neumann = this->hasBC(LinOpBCType::Neumann);
     for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
         if (!this->m_is_singular[alev] && !domain_neumann && !cfNeumann(alev)) { continue; }
         int const ncross = boundaryDrift(alev);
@@ -343,8 +334,8 @@ MLABecLapDriftT<MF>::driftArrays (int amrlev, int mglev) const
         r.c[idim] = m_c_coeffs[amrlev][mglev][idim].const_arrays();
         r.dxinv[idim] = static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(idim));
     }
-    r.alpha = this->m_a_scalar;
-    r.beta = this->m_b_scalar;
+    r.ascalar = this->m_a_scalar;
+    r.bscalar = this->m_b_scalar;
     r.cscalar = m_c_scalar;
     return r;
 }

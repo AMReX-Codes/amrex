@@ -1,8 +1,3 @@
-# The tolerances are for double precision
-if (AMReX_PRECISION STREQUAL "SINGLE")
-    return()
-endif ()
-
 foreach(D IN LISTS AMReX_SPACEDIM)
     if (D EQUAL 1)
        continue()

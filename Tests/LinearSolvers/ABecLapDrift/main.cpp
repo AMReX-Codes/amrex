@@ -18,6 +18,9 @@
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
 #include <AMReX_MLMG.H>
+
+#include <limits>
+#include <type_traits>
 #include <AMReX_MultiFab.H>
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_ParmParse.H>
@@ -71,8 +74,11 @@ int main (int argc, char* argv[])
         Real const bscalar = 1.0;
         Real cscalar = -20.0;
         int use_gauss_seidel = 1;
-        Real tol = 1.e-11;
-        Real max_error = 1.e-8;
+        // Apply differs from the operator written out by round-off only (of
+        // terms O(1/dx^2) larger than the result); the solve by its tolerance
+        Real const apply_tol = Real(1000.)*std::numeric_limits<Real>::epsilon();
+        Real tol = std::is_same_v<Real,double> ? Real(1.e-11) : Real(1.e-5);
+        Real max_error = std::is_same_v<Real,double> ? Real(1.e-8) : Real(5.e-3);
         int verbose = 1;
         {
             ParmParse pp;
@@ -247,7 +253,7 @@ int main (int argc, char* argv[])
             Real const aerr = ref.norminf(0, 0) / rhs[0].norminf(0, 0);
             amrex::Print() << "MLABecLapDrift: relative max-norm difference of apply "
                            << aerr << "\n";
-            if (!(aerr <= max_error)) {
+            if (!(aerr <= apply_tol)) {
                 amrex::Abort("ABecLapDrift: apply differs from the operator written out");
             }
         }
