@@ -233,7 +233,11 @@ LocalR2C<T,D,M>::LocalR2C (LocalR2C && rhs) noexcept
       m_spectral_size(rhs.m_spectral_size),
       m_cache_plan(rhs.m_cache_plan)
 {
-    rhs.m_cache_plan = true; // So that plans in rhs are not destroyed.
+    // rhs owns no plans now. On CPU, using it again re-plans.
+    rhs.m_fft_fwd = Plan<T>{};
+    rhs.m_fft_bwd = Plan<T>{};
+    rhs.m_p_fwd = nullptr;
+    rhs.m_p_bwd = nullptr;
 }
 
 template <typename T, FFT::Direction D, int M>
@@ -254,7 +258,11 @@ LocalR2C<T,D,M>& LocalR2C<T,D,M>::operator= (LocalR2C && rhs) noexcept
     m_spectral_size = rhs.m_spectral_size;
     m_cache_plan = rhs.m_cache_plan;
 
-    rhs.m_cache_plan = true; // So that plans in rhs are not destroyed.
+    // rhs owns no plans now. On CPU, using it again re-plans.
+    rhs.m_fft_fwd = Plan<T>{};
+    rhs.m_fft_bwd = Plan<T>{};
+    rhs.m_p_fwd = nullptr;
+    rhs.m_p_bwd = nullptr;
 
     return *this;
 }
