@@ -184,7 +184,7 @@ int main (int argc, char* argv[])
                         for (int m = 0; m < n; ++m) {
                             std::complex<double> r = 0;
                             for (int l = 0; l < n; ++l) {
-                                const double pi = 3.1415926535897932;
+                                const auto pi = Math::pi<double>();
                                 if (icase[idim] == 0) { // periodic
                                     r += line[l] * std::polar(1.0, -2.*pi*l*m/n);
                                 } else if (icase[idim] == 1) { // (even,even)
