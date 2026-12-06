@@ -4,7 +4,9 @@
 //
 // with Dirichlet and Neumann domain boundaries and face velocities that
 // change sign and leave through the Neumann face. c is upwinded, which is
-// stable for c_scalar of the sign opposite to b_scalar's (transport by c).
+// stable for c_scalar of the sign opposite to b_scalar's (transport by c),
+// with the boundary value outside Dirichlet faces and the coarse value
+// outside coarse/fine faces.
 //
 // - One level (max_level = 0): MLMG::apply of a known phi and MLMG::getFluxes
 //   are compared with the operator and the fluxes written out here, and the
@@ -18,10 +20,17 @@
 // - conservation = 1 (with max_level = 1): A = 0, Neumann walls and no drift
 //   through them, so no flux leaves the domain and the composite MLMG::apply
 //   (with the reflux at the coarse/fine boundary) must sum to zero.
+// - walls = 1: Neumann walls but the low x face, and no drift through them.
+// - ref_ratio, maxorder and bc_loc (Dirichlet faces moved out by bc_loc
+//   cells) with a large -c_scalar check that strong drift into the fine level
+//   or through a Dirichlet face stays stable; use_gmres = 1 solves with
+//   GMRESMLMG. The written-out checks need max_level = 0, maxorder = 3 and
+//   bc_loc = 0.
 
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
 #include <AMReX_MLMG.H>
+#include <AMReX_GMRES_MLMG.H>
 
 #include <limits>
 #include <type_traits>
@@ -81,6 +90,11 @@ int main (int argc, char* argv[])
         int max_grid_size = 16;
         int max_level = 0;
         int conservation = 0;
+        int walls = 0;
+        int ref_ratio = 2;
+        int use_gmres = 0;
+        Real bc_loc = 0.0; // Dirichlet faces moved out by bc_loc cells
+        int maxorder = 3;
         Real const bscalar = 1.0;
         Real cscalar = -20.0;
         int use_gauss_seidel = 1;
@@ -101,6 +115,11 @@ int main (int argc, char* argv[])
             pp.query("max_error", max_error);
             pp.query("verbose", verbose);
             pp.query("conservation", conservation);
+            pp.query("walls", walls);
+            pp.query("ref_ratio", ref_ratio);
+            pp.query("use_gmres", use_gmres);
+            pp.query("bc_loc", bc_loc);
+            pp.query("maxorder", maxorder);
         }
         AMREX_ALWAYS_ASSERT(max_level == 0 || max_level == 1);
         AMREX_ALWAYS_ASSERT(!conservation || max_level == 1);
@@ -114,11 +133,12 @@ int main (int argc, char* argv[])
         Array<LinOpBCType,AMREX_SPACEDIM> hibc{AMREX_D_DECL(LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet,
                                                             LinOpBCType::Dirichlet)};
-        if (conservation) {
+        if (conservation || walls) {
             lobc.fill(LinOpBCType::Neumann);
             hibc.fill(LinOpBCType::Neumann);
+            if (!conservation) { lobc[0] = LinOpBCType::Dirichlet; }
         }
-        bool const walls = conservation;
+        bool const wall_drift = conservation || walls;
 
         RealBox const rb(AMREX_D_DECL(0.,0.,0.), AMREX_D_DECL(1.,1.,1.));
         Vector<Geometry> geom(nlevels);
@@ -132,7 +152,7 @@ int main (int argc, char* argv[])
             grids[lev].define(Box(IntVect(0), IntVect(n_cell-1)));
             grids[lev].maxSize(max_grid_size);
             dmap[lev].define(grids[lev]);
-            domain.refine(2);
+            domain.refine(ref_ratio);
         }
 
         // phi_exact also gives the boundary values, in its ghost cells
@@ -180,7 +200,7 @@ int main (int argc, char* argv[])
                             x[d] = problo[d] + (Real(iv[d]) + (d == idim ? Real(0.) : Real(0.5)))*dx[d];
                         }
                         b(i,j,k) = Real(1.0) + Real(0.5)*x[idim]*x[idim];
-                        c(i,j,k) = velocity(idim, x, walls);
+                        c(i,j,k) = velocity(idim, x, wall_drift);
                     });
                 }
             }
@@ -188,8 +208,13 @@ int main (int argc, char* argv[])
 
         LPInfo info;
         MLABecLapDrift mlabec(geom, grids, dmap, info);
-        mlabec.setMaxOrder(3);
+        mlabec.setMaxOrder(maxorder);
         mlabec.setDomainBC(lobc, hibc);
+        if (bc_loc != Real(0.0)) {
+            Array<Real,AMREX_SPACEDIM> loc;
+            loc.fill(bc_loc / Real(n_cell));
+            mlabec.setDomainBCLoc(loc, loc);
+        }
         mlabec.setScalars(ascalar, bscalar, cscalar);
         for (int lev = 0; lev < nlevels; ++lev) {
             mlabec.setLevelBC(lev, &phi_exact[lev]);
@@ -205,7 +230,7 @@ int main (int argc, char* argv[])
         // rhs = A phi_exact, with the covered coarse cells the average of the
         // fine ones as in the composite solution
         if (nlevels > 1) {
-            amrex::average_down(phi_exact[1], phi_exact[0], 0, 1, 2);
+            amrex::average_down(phi_exact[1], phi_exact[0], 0, 1, ref_ratio);
         }
         for (int lev = 0; lev < nlevels; ++lev) {
             MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
@@ -223,7 +248,7 @@ int main (int argc, char* argv[])
             }
         }
 
-        if (nlevels == 1) {
+        if (nlevels == 1 && bc_loc == Real(0.0) && maxorder == 3) {
             // The operator written out, with the ghost cells of the boundary
             // conditions
             auto const& g = geom[0];
@@ -232,10 +257,15 @@ int main (int argc, char* argv[])
             MultiFab phi(grids[0], dmap[0], 1, 1);
             MultiFab::Copy(phi, phi_exact[0], 0, 0, 1, 0);
             phi.FillBoundary(g.periodicity());
+            // The upwind values of the drift: phi, with the boundary value
+            // outside a Dirichlet face (the drift does not use the ghost cell)
+            MultiFab phid(grids[0], dmap[0], 1, 1);
+            MultiFab::Copy(phid, phi, 0, 0, 1, 1);
             MultiFab ref(grids[0], dmap[0], 1, 0);
             for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
                 Box const& vbx = mfi.validbox();
                 auto const& p = phi.array(mfi);
+                auto const& q = phid.array(mfi);
                 auto const& bd = phi_exact[0].const_array(mfi);
                 for (OrientationIter oit; oit; ++oit) {
                     Orientation const ori = oit();
@@ -251,6 +281,7 @@ int main (int argc, char* argv[])
                         amrex::ignore_unused(k);
                         IntVect const gv(AMREX_D_DECL(i,j,k));
                         p(gv) = dirichlet ? dirichlet_ghost(bd(gv), p(gv+in), p(gv+2*in)) : p(gv+in);
+                        q(gv) = dirichlet ? bd(gv) : p(gv+in);
                     });
                 }
                 auto const& r = ref.array(mfi);
@@ -271,8 +302,8 @@ int main (int argc, char* argv[])
                         Real const fp = b[idim](iv+e) * (p(iv+e) - p(iv))   * dxinv[idim];
                         Real const um = c[idim](iv);
                         Real const up = c[idim](iv+e);
-                        Real const dm = um * (um > Real(0.) ? p(iv-e) : p(iv));
-                        Real const dp = up * (up > Real(0.) ? p(iv) : p(iv+e));
+                        Real const dm = um * (um > Real(0.) ? q(iv-e) : q(iv));
+                        Real const dp = up * (up > Real(0.) ? q(iv) : q(iv+e));
                         v -= bscalar * (fp - fm) * dxinv[idim] + cscalar * (dp - dm) * dxinv[idim];
                     }
                     r(iv) = v;
@@ -303,6 +334,7 @@ int main (int argc, char* argv[])
             for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
                 for (MFIter mfi(fref[idim]); mfi.isValid(); ++mfi) {
                     auto const& p = phi.const_array(mfi);
+                    auto const& q = phid.const_array(mfi);
                     auto const& b = bcoef[0][idim].const_array(mfi);
                     auto const& c = ccoef[0][idim].const_array(mfi);
                     auto const& f = fref[idim].array(mfi);
@@ -314,7 +346,7 @@ int main (int argc, char* argv[])
                         IntVect const iv(AMREX_D_DECL(i,j,k));
                         Real const u = c(iv);
                         f(iv) = -b(iv) * (p(iv) - p(iv-e)) * dxi
-                            - coverb * u * (u > Real(0.) ? p(iv-e) : p(iv));
+                            - coverb * u * (u > Real(0.) ? q(iv-e) : q(iv));
                     });
                 }
                 MultiFab::Subtract(fref[idim], flux[idim], 0, 0, 1, 0);
@@ -332,7 +364,15 @@ int main (int argc, char* argv[])
             auto check_solve = [&] (char const* what)
             {
                 for (int lev = 0; lev < nlevels; ++lev) { sol[lev].setVal(Real(0.0)); }
-                mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
+                int niters = 0;
+                if (use_gmres) {
+                    GMRESMLMG gmres(mlmg);
+                    gmres.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
+                    niters = gmres.getNumIters();
+                } else {
+                    mlmg.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), tol, Real(0.0));
+                    niters = mlmg.getNumIters();
+                }
 
                 Real err = 0.0;
                 for (int lev = 0; lev < nlevels; ++lev) {
@@ -340,7 +380,7 @@ int main (int argc, char* argv[])
                     err = std::max(err, sol[lev].norminf(0, 0) / phi_exact[lev].norminf(0, 0));
                 }
                 amrex::Print() << "MLABecLapDrift: relative max-norm difference of " << what
-                               << " " << err << " after " << mlmg.getNumIters() << " iterations\n";
+                               << " " << err << " after " << niters << " iterations\n";
                 if (!(err <= max_error)) {
                     amrex::Abort("ABecLapDrift: the solve does not give phi back");
                 }

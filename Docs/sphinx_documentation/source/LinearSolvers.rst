@@ -109,9 +109,11 @@ internal to ``MLMG`` and so no appreciable efficiency gains can be expected.
 
 where :math:`\vec{c}` holds face velocities. This is, for example, the
 drift-diffusion operator of the electrons in a plasma. The flux through a face
-is :math:`\vec{c}` times the cell value upwind of it, with the ghost cells
-of the domain and coarse/fine boundaries for the outside. Set the three scalars
-and the face velocities on every AMR level:
+is :math:`\vec{c}` times the cell value upwind of it. Through a Dirichlet face
+the drift brings in the boundary value, and through a coarse/fine face the
+coarse value (first-order upwind from the coarse cell), so that upwinding
+holds at any cell Péclet number. Set the three scalars and the face velocities
+on every AMR level:
 
   .. code-block::
 
@@ -129,9 +131,9 @@ is the cell itself and the inflow would be a source proportional to
 default) the operator matches :cpp:`MLABecLaplacian`. :cpp:`define` also keeps
 the scalars and removes the face velocities, so after a regrid call
 :cpp:`setDriftCoeffs` again on every level; the solver aborts if a level is
-missing. A cell with :math:`a = 0` and :math:`\beta = 0`
-on all its faces needs the drift to flow out of it through at least one face;
-otherwise its equation has no diagonal term and the smoother cannot update it.
+missing. A cell with :math:`a = 0` and :math:`\beta = 0` on all its faces
+needs the drift to flow out of it through at least one face; otherwise its
+equation has no diagonal term and the smoother cannot update it.
 
 The operator is not symmetric: the smoother relaxes the whole operator
 (Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and BiCGStab,
@@ -140,11 +142,21 @@ may not converge. The hypre, PETSc and AlgMG bottom solvers, semi-coarsening,
 a hidden dimension, and Robin or inhomogeneous Neumann boundary conditions are
 not available with drift, and mixed precision, overset masks and NSolve are
 not available with this operator at all. Without Dirichlet boundaries and with
-:math:`A = 0`, the operator is singular when no drift crosses the boundary of the level, and
-MLMG then makes the right-hand side solvable as without drift; with several
-components, the drift of either all or none of them must cross it.
+:math:`A = 0`, the operator is singular when no drift crosses the boundary of
+the level, and MLMG then makes the right-hand side solvable as without drift;
+with several components, the drift of either all or none of them must cross
+it.
 :cpp:`getFluxes` includes the drift flux, divided by :math:`B` like the
 diffusive flux unless :math:`B = 0`.
+
+Multigrid cycles rebuild the operator on each coarser level, where the cell
+Péclet number :math:`|C \vec{c}| h / |B \beta|` doubles. When the drift
+dominates there, for example where it flows towards walls or stagnation
+points, the cycles alone can stall or diverge ("MLMG failing so lets stop
+here"). Then solve with :cpp:`GMRESMLMG` (section
+:ref:`sec:linearsolver:gmres`), which uses MLMG as its preconditioner and
+converges in a few tens of iterations in such cases, or limit the coarsening
+with :cpp:`LPInfo::setMaxCoarseningLevel`.
 
 For :cpp:`MLNodeLaplacian`,
 one can set the variable :cpp:`sigma` with the member function

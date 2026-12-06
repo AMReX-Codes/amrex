@@ -1,5 +1,5 @@
 # MLABecLapDrift, MLABecLaplacian with the upwind drift term of setDriftCoeffs (see main.cpp).
-# Also run with max_level = 1, with max_level = 1 conservation = 1, and with cscalar = 0.
+# The other cases of CMakeLists.txt change some of these parameters, and those of main.cpp.
 n_cell = 32
 max_grid_size = 16
 max_level = 0

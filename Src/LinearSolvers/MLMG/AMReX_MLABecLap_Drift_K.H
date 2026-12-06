@@ -17,12 +17,19 @@
  *   ascalar a phi - bscalar div(b grad phi) - cscalar div(c phi),
  *
  * (A alpha phi - B div(beta grad phi) - C div(c phi) in the documentation of
- * MLABecLapDrift), where c are face velocities and the flux through a face is c times the cell
- * value upwind of it. For one direction, the row of cell i is
+ * MLABecLapDrift), where c are face velocities and the flux through a face is
+ * c times the cell value upwind of it. For one direction, the row of cell i is
  *
  *   diag phi_i - wm phi_{i-1} - wp phi_{i+1},
  *
  * with the diffusive and drift parts of the face weights wm and wp.
+ *
+ * Through a face of the valid box whose ghost cell is set by the boundary
+ * conditions (Dirichlet, or the coarse/fine boundary), the drift brings in
+ * the boundary value itself (zero in homogeneous mode), not the ghost cell:
+ * the ghost cell is a polynomial through the boundary value and the cells
+ * inside, which gives the cells inside weights of either sign, so its value
+ * would not be upwind.
  */
 
 namespace amrex {
@@ -59,20 +66,81 @@ struct MLABecLapDriftCoeffsMA
 };
 
 /**
+ * \brief The boundary of the valid box \p vbox, per face (Orientation index):
+ * the mask \p m of the ghost cells (> 0 where the boundary conditions set
+ * them), the boundary values \p bv (none in homogeneous mode), and for the
+ * relaxation, the coefficient \p f of the first cell inside in the ghost cell.
+ * Without \p m, there is no boundary face.
+ */
+template <typename T>
+struct MLABecLapDriftBndry
+{
+    GpuArray<Array4<int const>,2*AMREX_SPACEDIM> m;
+    GpuArray<Array4<T const>,2*AMREX_SPACEDIM> bv, f;
+    Box vbox;
+
+    //! Whether the ghost cell across face \p cdir of cell \p iv is set by the
+    //! boundary conditions
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool isBndry (int cdir, IntVect const& iv) const noexcept
+    {
+        if (!m[cdir]) { return false; }
+        int const d = cdir % AMREX_SPACEDIM;
+        IntVect const e = IntVect::TheDimensionVector(d);
+        if (cdir < AMREX_SPACEDIM) {
+            return iv[d] == vbox.smallEnd(d) && m[cdir](iv-e) > 0;
+        } else {
+            return iv[d] == vbox.bigEnd(d) && m[cdir](iv+e) > 0;
+        }
+    }
+
+    //! The boundary value in ghost cell \p gv across face \p cdir
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    T value (int cdir, IntVect const& gv, int n) const noexcept
+    {
+        return bv[cdir] ? bv[cdir](gv,n) : T(0.0);
+    }
+};
+
+//! MLABecLapDriftBndry on all the boxes of a level, whose valid boxes are
+//! the boxes of \p a
+template <typename T>
+struct MLABecLapDriftBndryMA
+{
+    GpuArray<MultiArray4<int const>,2*AMREX_SPACEDIM> m;
+    GpuArray<MultiArray4<T const>,2*AMREX_SPACEDIM> bv, f;
+    MultiArray4<T const> a;
+
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    MLABecLapDriftBndry<T> operator[] (int box_no) const noexcept
+    {
+        MLABecLapDriftBndry<T> r;
+        for (int cdir = 0; cdir < 2*AMREX_SPACEDIM; ++cdir) {
+            r.m[cdir] = m[cdir][box_no];
+            if (bv[cdir]) { r.bv[cdir] = bv[cdir][box_no]; }
+            if (f[cdir]) { r.f[cdir] = f[cdir][box_no]; }
+        }
+        r.vbox = Box(a[box_no]);
+        return r;
+    }
+};
+
+/**
  * \brief The row of cell (iv,n): returns the diagonal, and sets \p off to the
  * sum of the neighbor weights times \p x (when \p x is given) and \p delta to
- * the boundary folding of mlabeclap_relax_drift (when \p m is).
+ * the boundary folding of mlabeclap_relax_drift (when \p bd has \p f).
  *
  * It includes the A and B terms of MLABecLaplacian's stencil, so that apply,
- * normalize and the relaxation use exactly the same row.
+ * normalize and the relaxation use exactly the same row. The drift through a
+ * boundary face of the valid box brings in the boundary value of \p bd (see
+ * the file documentation), which does not depend on the cells inside, so it
+ * adds nothing to \p delta.
  */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 T mlabeclap_drift_row (IntVect const& iv, int n, MLABecLapDriftCoeffs<T> const& op,
-                       Array4<T const> const& x, T& off, T& delta,
-                       GpuArray<Array4<int const>,2*AMREX_SPACEDIM> const& m = {},
-                       GpuArray<Array4<T const>,2*AMREX_SPACEDIM> const& f = {},
-                       Box const& vbox = Box()) noexcept
+                       MLABecLapDriftBndry<T> const& bd, Array4<T const> const& x,
+                       T& off, T& delta) noexcept
 {
     T diag = op.ascalar*op.a(iv);
     off = T(0.0);
@@ -81,24 +149,29 @@ T mlabeclap_drift_row (IntVect const& iv, int n, MLABecLapDriftCoeffs<T> const& 
         IntVect const e = IntVect::TheDimensionVector(d);
         T const dhb = op.bscalar*op.dxinv[d]*op.dxinv[d];
         T const dhc = op.cscalar*op.dxinv[d];
-        T const bm = op.b[d](iv,n);
-        T const bp = op.b[d](iv+e,n);
+        T const wmb = dhb*op.b[d](iv,n);
+        T const wpb = dhb*op.b[d](iv+e,n);
         T const um = op.c[d](iv,n);
         T const up = op.c[d](iv+e,n);
-        diag += dhb*(bm + bp);
-        T wm = dhb*bm;
-        T wp = dhb*bp;
-        // The low face adds +dhc*um*phi_upwind, the high face -dhc*up*phi_upwind
-        if (um > T(0.0)) { wm -= dhc*um; } else { diag += dhc*um; }
-        if (up > T(0.0)) { diag -= dhc*up; } else { wp += dhc*up; }
-        if (x) { off += wm*x(iv-e,n) + wp*x(iv+e,n); }
-        if (m[d]) {
-            if (iv[d] == vbox.smallEnd(d) && m[d](iv-e) > 0) {
-                delta += wm*f[d](iv,n);
-            }
-            if (iv[d] == vbox.bigEnd(d) && m[d+AMREX_SPACEDIM](iv+e) > 0) {
-                delta += wp*f[d+AMREX_SPACEDIM](iv,n);
-            }
+        diag += wmb + wpb;
+        // The drift parts of the neighbor weights. The low face adds
+        // +dhc*um*phi_upwind, the high face -dhc*up*phi_upwind.
+        T wmc = T(0.0);
+        T wpc = T(0.0);
+        if (um > T(0.0)) { wmc = -dhc*um; } else { diag += dhc*um; }
+        if (up > T(0.0)) { diag -= dhc*up; } else { wpc = dhc*up; }
+        bool const lo_bndry = bd.isBndry(d, iv);
+        bool const hi_bndry = bd.isBndry(d+AMREX_SPACEDIM, iv);
+        if (x) {
+            off += wmb*x(iv-e,n) + wpb*x(iv+e,n)
+                + wmc*(lo_bndry ? bd.value(d, iv-e, n) : x(iv-e,n))
+                + wpc*(hi_bndry ? bd.value(d+AMREX_SPACEDIM, iv+e, n) : x(iv+e,n));
+        }
+        if (lo_bndry && bd.f[d]) {
+            delta += wmb*bd.f[d](iv,n);
+        }
+        if (hi_bndry && bd.f[d+AMREX_SPACEDIM]) {
+            delta += wpb*bd.f[d+AMREX_SPACEDIM](iv,n);
         }
     }
     return diag;
@@ -107,24 +180,27 @@ T mlabeclap_drift_row (IntVect const& iv, int n, MLABecLapDriftCoeffs<T> const& 
 //! y = A x at (i,j,k,n)
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_adotx_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& y,
-                            Array4<T const> const& x, MLABecLapDriftCoeffs<T> const& op) noexcept
+void mlabeclap_adotx_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n,
+                            Array4<T> const& y, Array4<T const> const& x,
+                            MLABecLapDriftCoeffs<T> const& op,
+                            MLABecLapDriftBndry<T> const& bd) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
     T off, delta;
-    T const diag = mlabeclap_drift_row(iv, n, op, x, off, delta);
+    T const diag = mlabeclap_drift_row(iv, n, op, bd, x, off, delta);
     y(iv,n) = diag*x(iv,n) - off;
 }
 
 //! x /= the diagonal of A at (i,j,k,n), where it is not zero
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_normalize_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& x,
-                                MLABecLapDriftCoeffs<T> const& op) noexcept
+void mlabeclap_normalize_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n,
+                                Array4<T> const& x, MLABecLapDriftCoeffs<T> const& op) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
     T off, delta;
-    T const diag = mlabeclap_drift_row(iv, n, op, Array4<T const>{}, off, delta);
+    T const diag = mlabeclap_drift_row(iv, n, op, MLABecLapDriftBndry<T>{},
+                                       Array4<T const>{}, off, delta);
     if (diag != T(0.0)) { x(iv,n) /= diag; }
 }
 
@@ -132,24 +208,24 @@ void mlabeclap_normalize_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] 
  * \brief Relaxation of cell (i,j,k,n): phi += omega * (rhs - A phi) / D.
  *
  * D is the diagonal of A with the boundary conditions: where the ghost cell
- * across a face of the valid box \p vbox is set from the cells inside (mask
- * \p m > 0), its weight times the coefficient \p f of this cell in it is taken
- * off the diagonal. With \p Ax, a Jacobi update with A phi given; without, a
+ * across a face of the valid box is set from the cells inside, its diffusive
+ * weight times the coefficient \p bd.f of this cell in it is taken off the
+ * diagonal. With \p Ax, a Jacobi update with A phi given; without, a
  * Gauss-Seidel update (the caller visits the cells of one color only).
  */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlabeclap_relax_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n, Array4<T> const& phi,
-                            Array4<T const> const& rhs, Array4<T const> const& Ax,
-                            MLABecLapDriftCoeffs<T> const& op,
-                            GpuArray<Array4<int const>,2*AMREX_SPACEDIM> const& m,
-                            GpuArray<Array4<T const>,2*AMREX_SPACEDIM> const& f,
-                            T omega, Box const& vbox, [[maybe_unused]] bool strict) noexcept
+void mlabeclap_relax_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int k, int n,
+                            Array4<T> const& phi, Array4<T const> const& rhs,
+                            Array4<T const> const& Ax, MLABecLapDriftCoeffs<T> const& op,
+                            MLABecLapDriftBndry<T> const& bd, T omega,
+                            [[maybe_unused]] bool strict) noexcept
 {
     IntVect const iv(AMREX_D_DECL(i,j,k));
     T off, delta;
-    T const diag = mlabeclap_drift_row(iv, n, op, Ax ? Array4<T const>{} : Array4<T const>(phi),
-                                       off, delta, m, f, vbox);
+    T const diag = mlabeclap_drift_row(iv, n, op, bd,
+                                       Ax ? Array4<T const>{} : Array4<T const>(phi),
+                                       off, delta);
     T const res = Ax ? rhs(iv,n) - Ax(iv,n) : rhs(iv,n) - (diag*phi(iv,n) - off);
     T const d = diag - delta;
     // The sign of a stable diagonal. Inflow through a Neumann face breaks it,
@@ -166,16 +242,25 @@ void mlabeclap_relax_drift (int i, [[maybe_unused]] int j, [[maybe_unused]] int 
 
 /**
  * \brief Add the drift flux -cscalar * c * phi_upwind to \p flux on face
- * \p iv of direction \p d.
+ * \p iv of direction \p d. Outside a boundary face of the valid box, the
+ * upwind value is the boundary value of \p bd.
  */
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlabeclap_flux_drift (IntVect const& iv, int d, int n, Array4<T> const& flux,
                            Array4<T const> const& sol, Array4<T const> const& c,
-                           T cscalar) noexcept
+                           MLABecLapDriftBndry<T> const& bd, T cscalar) noexcept
 {
+    IntVect const e = IntVect::TheDimensionVector(d);
     T const u = c(iv,n);
-    T const s = (u > T(0.0)) ? sol(iv-IntVect::TheDimensionVector(d),n) : sol(iv,n);
+    T s;
+    if (u > T(0.0)) {
+        // From the low side: the face is the low face of cell iv
+        s = bd.isBndry(d, iv) ? bd.value(d, iv-e, n) : sol(iv-e,n);
+    } else {
+        // From the high side: the face is the high face of cell iv-e
+        s = bd.isBndry(d+AMREX_SPACEDIM, iv-e) ? bd.value(d+AMREX_SPACEDIM, iv, n) : sol(iv,n);
+    }
     flux(iv,n) -= cscalar*u*s;
 }
 

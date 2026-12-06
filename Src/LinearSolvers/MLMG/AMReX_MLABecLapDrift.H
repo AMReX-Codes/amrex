@@ -23,8 +23,9 @@ namespace amrex {
  * \brief `(A \alpha - B \nabla \cdot \beta \nabla - C \nabla \cdot c) \phi = f`
  *
  * MLABecLaplacian with an upwind drift term: the flux through a face is c
- * times the cell value upwind of it (the ghost cell for the outside). Stable
- * when C has the sign opposite to B's. Not symmetric: bicgstab, the default,
+ * times the cell value upwind of it; outside a Dirichlet or coarse/fine face,
+ * the boundary or coarse value. Stable when C has the sign opposite to B's;
+ * for drift-dominated problems, solve with GMRESMLMG. Not symmetric: bicgstab, the default,
  * is the bottom solver to use. c must not enter through a Neumann face.
  * With C = 0 (the default) it matches MLABecLaplacian; C != 0 needs
  * setDriftCoeffs on every AMR level. Mixed precision, overset masks and NSolve
@@ -40,7 +41,9 @@ public:
     using FAB = typename MF::fab_type;
     using RT  = typename MF::value_type;
 
-    using Location = typename MLLinOpT<MF>::Location;
+    using Location  = typename MLLinOpT<MF>::Location;
+    using BCMode    = typename MLLinOpT<MF>::BCMode;
+    using StateMode = typename MLLinOpT<MF>::StateMode;
 
     MLABecLapDriftT () = default;
     MLABecLapDriftT (const Vector<Geometry>& a_geom,
@@ -122,6 +125,12 @@ public:
     }
 #endif
 
+    //! MLABecLaplacian's, and records the boundary values for the drift
+    //! through the boundary faces (none in homogeneous mode)
+    void applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateMode s_mode,
+                  const MLMGBndryT<MF>* bndry=nullptr,
+                  bool skip_fillboundary=false) const override;
+
     void Fapply (int amrlev, int mglev, MF& out, const MF& in) const override;
     void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs, int redblack) const override;
     void normalize (int amrlev, int mglev, MF& mf) const override;
@@ -154,6 +163,11 @@ private:
     RT m_drift_omega = RT(1.0);
     //! c changed since its last averaging down
     bool m_drift_needs_update = true;
+    //! Per AMR and MG level, the boundary values of the last applyBC, or
+    //! nullptr after a homogeneous one. Every user of the ghost cells (apply,
+    //! smooth, compFlux, reflux) calls applyBC on the level first, so the
+    //! drift kernels read the boundary values the ghost cells were made from.
+    mutable Vector<Vector<MLMGBndryT<MF> const*> > m_drift_bndry;
 
     //! Averaging down (when c changed) and singular flags of the drift; after
     //! the update of MLABecLaplacian
@@ -176,6 +190,10 @@ private:
 
     //! The coefficients of the operator with drift on (\p amrlev, \p mglev)
     [[nodiscard]] MLABecLapDriftCoeffsMA<RT> driftArrays (int amrlev, int mglev) const;
+
+    //! The boundary of the valid boxes on (\p amrlev, \p mglev), with the
+    //! relaxation coefficients if \p relax
+    [[nodiscard]] MLABecLapDriftBndryMA<RT> driftBndry (int amrlev, int mglev, bool relax) const;
 };
 
 template <typename MF>
@@ -227,8 +245,10 @@ MLABecLapDriftT<MF>::setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SP
         m_c_coeffs.clear();
         m_c_coeffs.resize(this->m_num_amr_levels);
         m_c_set.assign(this->m_num_amr_levels, 0);
+        m_drift_bndry.assign(this->m_num_amr_levels, {});
         for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
             m_c_coeffs[alev].resize(this->m_num_mg_levels[alev]);
+            m_drift_bndry[alev].assign(this->m_num_mg_levels[alev], nullptr);
             for (int mglev = 0; mglev < this->m_num_mg_levels[alev]; ++mglev) {
                 for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
                     const BoxArray& ba = amrex::convert(this->m_grids[alev][mglev],
@@ -360,6 +380,34 @@ MLABecLapDriftT<MF>::driftLayoutMatches () const
 }
 
 template <typename MF>
+void
+MLABecLapDriftT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateMode s_mode,
+                              const MLMGBndryT<MF>* bndry, bool skip_fillboundary) const
+{
+    MLABecLaplacianT<MF>::applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry, skip_fillboundary);
+    if (amrlev < std::ssize(m_drift_bndry) && mglev < std::ssize(m_drift_bndry[amrlev])) {
+        m_drift_bndry[amrlev][mglev] = (bc_mode == BCMode::Inhomogeneous) ? bndry : nullptr;
+    }
+}
+
+template <typename MF>
+MLABecLapDriftBndryMA<typename MF::value_type>
+MLABecLapDriftT<MF>::driftBndry (int amrlev, int mglev, bool relax) const
+{
+    MLABecLapDriftBndryMA<RT> r;
+    auto const* bndry = m_drift_bndry[amrlev][mglev];
+    for (OrientationIter oit; oit; ++oit) {
+        Orientation const ori = oit();
+        int const cdir(ori);
+        r.m[cdir] = this->m_maskvals[amrlev][mglev][ori].const_arrays();
+        if (bndry) { r.bv[cdir] = bndry->bndryValues(ori).const_arrays(); }
+        if (relax) { r.f[cdir] = this->m_undrrelxr[amrlev][mglev][ori].const_arrays(); }
+    }
+    r.a = this->m_a_coeffs[amrlev][mglev].const_arrays();
+    return r;
+}
+
+template <typename MF>
 MLABecLapDriftCoeffsMA<typename MF::value_type>
 MLABecLapDriftT<MF>::driftArrays (int amrlev, int mglev) const
 {
@@ -391,6 +439,16 @@ MLABecLapDriftT<MF>::FFlux (int amrlev, const MFIter& mfi,
     const int ncomp = this->getNComp();
     const RT cscalar = m_c_scalar;
     const auto& solarr = sol.const_array();
+    // The boundary of the valid box, for the drift through its boundary faces
+    MLABecLapDriftBndry<RT> bd;
+    auto const* bndry = m_drift_bndry[amrlev][mglev];
+    for (OrientationIter oit; oit; ++oit) {
+        Orientation const ori = oit();
+        int const cdir(ori);
+        bd.m[cdir] = this->m_maskvals[amrlev][mglev][ori].const_array(mfi);
+        if (bndry) { bd.bv[cdir] = bndry->bndryValues(ori)[mfi].const_array(); }
+    }
+    bd.vbox = mfi.validbox();
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         const auto& c = m_c_coeffs[amrlev][mglev][idim].const_array(mfi);
         const auto& f = flux[idim]->array();
@@ -402,9 +460,9 @@ MLABecLapDriftT<MF>::FFlux (int amrlev, const MFIter& mfi,
         {
             amrex::ignore_unused(j,k);
             IntVect const iv(AMREX_D_DECL(i,j,k));
-            mlabeclap_flux_drift(iv, idim, n, f, solarr, c, cscalar);
+            mlabeclap_flux_drift(iv, idim, n, f, solarr, c, bd, cscalar);
             if (face_only) {
-                mlabeclap_flux_drift(iv+hi_shift, idim, n, f, solarr, c, cscalar);
+                mlabeclap_flux_drift(iv+hi_shift, idim, n, f, solarr, c, bd, cscalar);
             }
         });
     }
@@ -420,12 +478,13 @@ MLABecLapDriftT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) const
     }
     BL_PROFILE("MLABecLapDrift::Fapply()");
     const auto op = driftArrays(amrlev, mglev);
+    const auto bd = driftBndry(amrlev, mglev, false);
     const auto& yma = out.arrays();
     const auto& xma = in.const_arrays();
     ParallelFor(out, IntVect(0), this->getNComp(),
     [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
     {
-        mlabeclap_adotx_drift(i, j, k, n, yma[box_no], xma[box_no], op[box_no]);
+        mlabeclap_adotx_drift(i, j, k, n, yma[box_no], xma[box_no], op[box_no], bd[box_no]);
     });
     if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
 }
@@ -449,18 +508,8 @@ MLABecLapDriftT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs,
         axma = Ax.const_arrays();
     }
 
-    const auto& undrrelxr = this->m_undrrelxr[amrlev][mglev];
-    const auto& maskvals  = this->m_maskvals [amrlev][mglev];
-    GpuArray<MultiArray4<int const>,2*AMREX_SPACEDIM> mma;
-    GpuArray<MultiArray4<RT const>,2*AMREX_SPACEDIM> fma;
-    for (OrientationIter oit; oit; ++oit) {
-        Orientation const ori = oit();
-        int const cdir(ori);
-        mma[cdir] = maskvals[cdir].const_arrays();
-        fma[cdir] = undrrelxr[ori].const_arrays();
-    }
-
     const auto op = driftArrays(amrlev, mglev);
+    const auto bd = driftBndry(amrlev, mglev, true);
     const auto& solma = sol.arrays();
     const auto& rhsma = rhs.const_arrays();
     // Jacobi takes 2/3 of the update, as without drift
@@ -470,15 +519,9 @@ MLABecLapDriftT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs,
     const bool strict = (mglev == 0);
     auto const relax = [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
     {
-        GpuArray<Array4<int const>,2*AMREX_SPACEDIM> m;
-        GpuArray<Array4<RT const>,2*AMREX_SPACEDIM> f;
-        for (int cdir = 0; cdir < 2*AMREX_SPACEDIM; ++cdir) {
-            m[cdir] = mma[cdir][box_no];
-            f[cdir] = fma[cdir][box_no];
-        }
         mlabeclap_relax_drift(i, j, k, n, solma[box_no], rhsma[box_no],
                               axma ? axma[box_no] : Array4<RT const>{}, op[box_no],
-                              m, f, omega, Box(op.a[box_no]), strict);
+                              bd[box_no], omega, strict);
     };
     const int ncomp = this->getNComp();
     if (this->m_use_gauss_seidel) {
