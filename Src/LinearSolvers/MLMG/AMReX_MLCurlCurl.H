@@ -297,14 +297,15 @@ public:
     void compresid (int amrlev, int mglev, MF& resid, MF const& b) const;
 
     /**
-     * \brief Apply physical BCs to \p mf for the chosen state type.
+     * \brief Apply physical BCs to the components in \p mfs for the chosen state type.
      *
      * \param amrlev AMR level index.
      * \param mglev  Multigrid level index.
-     * \param mf     Field updated in place.
+     * \param mfs    Fields updated in place.
      * \param type   State interpretation (solution vs correction).
      */
-    void applyPhysBC (int amrlev, int mglev, MultiFab& mf, CurlCurlStateType type) const;
+    void applyPhysBC (int amrlev, int mglev, Vector<MultiFab*> const& mfs,
+                      CurlCurlStateType type) const;
 
 private:
 
