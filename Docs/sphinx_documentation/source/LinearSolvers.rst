@@ -158,6 +158,13 @@ here"). Then solve with :cpp:`GMRESMLMG` (section
 converges in a few tens of iterations in such cases, or limit the coarsening
 with :cpp:`LPInfo::setMaxCoarseningLevel`.
 
+The relaxation factor of :cpp:`setDriftRelaxation` is 1 by default. Unlike the
+1.15 of :cpp:`MLABecLaplacian`'s 3D Gauss-Seidel, over-relaxation with drift
+helps only while the drift is weak: in 3D tests, 1.15 took 10-20% fewer
+iterations when the cell Péclet number was below about 4, but more beyond
+about 10, until the solve diverged, while 1 stayed robust. With weak drift
+throughout, :cpp:`setDriftRelaxation(1.15)` can be worth setting.
+
 For :cpp:`MLNodeLaplacian`,
 one can set the variable :cpp:`sigma` with the member function
 

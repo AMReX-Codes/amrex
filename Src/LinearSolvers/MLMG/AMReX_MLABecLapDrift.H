@@ -92,7 +92,9 @@ public:
     requires (std::is_convertible_v<typename AMF::value_type, typename MF::value_type>)
     void setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SPACEDIM>& c);
 
-    //! Relaxation factor of the smoother of the operator with drift (default 1)
+    //! Relaxation factor of the smoother of the operator with drift (default
+    //! 1). 1.15, as MLABecLaplacian's 3D Gauss-Seidel, saves iterations only
+    //! while the cell Peclet number stays small, and diverges beyond it.
     void setDriftRelaxation (RT omega) noexcept { m_drift_omega = omega; }
 
     //! Whether the operator has the drift term of setDriftCoeffs
