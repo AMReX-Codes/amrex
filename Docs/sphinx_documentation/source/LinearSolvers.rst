@@ -1526,6 +1526,53 @@ linear system in :cpp:`MLMG` using GMRES with :cpp:`MLMG` itself serving as
 the preconditioner. Like :cpp:`MLMG`, its :cpp:`solve` uses the solution
 passed in as the initial guess. The `GMRES tutorial`_ also shows its usage.
 
+:cpp:`GMRESMLMGT::setPreconditioner` replaces the MLMG preconditioner with
+another one, such as :cpp:`MLFAC` below; :cpp:`resetPreconditioner` restores
+it.
+
+.. _sec:linearsolver:fac:
+
+FAC Preconditioner
+------------------
+
+:cpp:`MLFAC` in ``AMReX_MLFAC.H`` is a FAC (fast adaptive composite)
+multigrid preconditioner for a multi-level :cpp:`MLABecLaplacian`. One
+application is one V-cycle that approximates the inverse of the composite
+AMR operator that :cpp:`MLMG` solves. Going down, each AMR level is smoothed
+with red-black Gauss-Seidel and its residual is restricted to the next
+coarser level; level 0 is solved approximately by one geometric V-cycle;
+going up, each level adds the interpolated coarse correction and is smoothed
+again. With refinement ratio 2, an :cpp:`MLMG` V-cycle has the same
+structure; :cpp:`MLFAC` does each step with fewer kernel launches and less
+communication, so one cycle is cheaper, especially on GPUs. This makes it a
+cheaper GMRES preconditioner than an :cpp:`MLMG` V-cycle, though :cpp:`MLMG`
+on its own may still be the faster solver.
+The cycle is a fixed linear map, so it can precondition GMRES:
+
+.. highlight:: c++
+
+::
+
+    MLABecLaplacian linop(geom, grids, dmap);
+    // ... set the boundary conditions and coefficients
+    MLMG mlmg(linop);
+    GMRESMLMG gmres(mlmg);
+    MLFAC fac(linop);
+    gmres.setPreconditioner(fac); // each solve calls fac.update()
+    gmres.solve(GetVecOfPtrs(sol), GetVecOfConstPtrs(rhs), reltol, abstol);
+
+:cpp:`MLFAC` uses the same coarse/fine interpolation, refluxing and domain
+boundary treatment as :cpp:`MLMG` (including the order set by
+:cpp:`setMaxOrder`), so the operator it approximates is exactly the one GMRES
+solves. Its smoothing sweeps are set with :cpp:`MLFACInfo`. It needs 3D, a
+single component, refinement ratio 2 between AMR levels, fine AMR level
+boxes that are coarsenable by 2 (even lengths and lower corners), and periodic,
+Dirichlet, Neumann, inhomogeneous Neumann, Robin or reflect-odd domain
+boundaries; embedded boundaries, overset masks and hidden dimensions are not
+supported. Used outside :cpp:`GMRESMLMGT`, call :cpp:`MLFAC::update` after
+:cpp:`MLMG` has prepared the operator (e.g., after :cpp:`MLMG::apply`)
+whenever its coefficients change, and then :cpp:`MLFAC::apply`.
+
 BiCGStab
 ========
 

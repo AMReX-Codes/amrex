@@ -881,6 +881,11 @@ public:
     //! True if this operator has a single precision copy for mixed precision.
     [[nodiscard]] bool isMixedPrecision () const noexcept { return m_sp_linop != nullptr; }
 
+    //! True if a hidden direction was set with LPInfo::setHiddenDirection.
+    [[nodiscard]] bool hasHiddenDimension () const noexcept { return info.hasHiddenDimension(); }
+    //! The hidden direction set with LPInfo::setHiddenDirection, or -1.
+    [[nodiscard]] int hiddenDirection () const noexcept { return info.hidden_direction; }
+
     /**
      * \brief Copy an NSolve solution from \p src to \p dst.
      *
@@ -1292,8 +1297,6 @@ protected:
         defineCoarseMGLevels();
     }
 
-    [[nodiscard]] bool hasHiddenDimension () const noexcept { return info.hasHiddenDimension(); }
-    [[nodiscard]] int hiddenDirection () const noexcept { return info.hidden_direction; }
     [[nodiscard]] Box compactify (Box const& b) const noexcept;
 
     template <typename T>
