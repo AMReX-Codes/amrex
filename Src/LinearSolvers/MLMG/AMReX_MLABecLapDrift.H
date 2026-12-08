@@ -375,9 +375,9 @@ MLABecLapDriftT<MF>::driftLayoutMatches () const
     for (int alev = 0; alev < this->m_num_amr_levels; ++alev) {
         if (std::ssize(m_c_coeffs[alev]) != this->m_num_mg_levels[alev]) { return false; }
         for (int mglev = 0; mglev < this->m_num_mg_levels[alev]; ++mglev) {
-            auto const& c = m_c_coeffs[alev][mglev][0];
-            if (!c.boxArray().CellEqual(this->m_grids[alev][mglev]) ||
-                c.DistributionMap() != this->m_dmap[alev][mglev]) {
+            // m_c_coeffs and MLABecLaplacian's coefficients are both made
+            // from m_grids, so they share its BoxArray and DistributionMapping
+            if (!isMFIterSafe(m_c_coeffs[alev][mglev][0], this->m_a_coeffs[alev][mglev])) {
                 return false;
             }
         }
