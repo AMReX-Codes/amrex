@@ -3,6 +3,7 @@
 #include <AMReX_Config.H>
 
 #include <AMReX_Arena.H>
+#include <AMReX_BLassert.H>
 
 #include <cstddef>
 #include <map>
@@ -76,11 +77,18 @@ void defineParticleTile (Tile& tile, ParticleTileConfig& c)
  * components in the ParticleTileConfig the allocator holds, including the ones added
  * at runtime. Tiles that are copied or moved into the map are left as they are.
  *
- * A copy of a ParticleLevel shares its configuration, and assigning or swapping a
- * ParticleLevel passes its configuration along. A ParticleLevel without a configuration,
- * such as a default-constructed one, never removes the configuration of the level it
- * is assigned or swapped to, so ParticleLevel().swap(pmap) and pmap = ParticleLevel{}
- * leave pmap able to set up new tiles.
+ * The configuration belongs to the level of one ParticleContainer, not to the tiles
+ * in it. A copy or a move-constructed ParticleLevel shares the configuration of the
+ * one it is made from. Assigning or swapping ParticleLevels moves their tiles, but each
+ * keeps its own configuration. A ParticleLevel without a configuration, such as a
+ * default-constructed one, takes the other one's, so ParticleLevel().swap(pmap) and
+ * pmap = ParticleLevel{} leave pmap able to set up new tiles.
+ *
+ * ParticleLevels of two different ParticleContainers cannot be assigned or swapped:
+ * their tiles would not match the container they end up in, and would refer to the
+ * component names of the other container. Debug builds abort if this is tried. To
+ * move particles between containers, use ParticleContainer::addParticles or
+ * copyParticles, for example with a container from make_alike.
  */
 template <class T, class Tile>
 class ParticleLevelAllocator // NOLINT(cppcoreguidelines-special-member-functions): moves copy on purpose
@@ -107,15 +115,24 @@ public:
     ParticleLevelAllocator (ParticleLevelAllocator const&) noexcept = default;
     ~ParticleLevelAllocator () = default;
 
-    // std::map assigns allocators when it is assigned or swapped. Keep the config
-    // if the other allocator has none, so that assigning or swapping in an empty
-    // map does not stop this map from setting up its tiles.
+    // std::map assigns its allocator when it is copy- or move-assigned, and swaps
+    // allocators with an unqualified call to swap when it is swapped. Neither passes
+    // the config along: each map keeps its own, and a map without one takes the
+    // other's. In debug builds, both abort if the maps belong to different containers.
     ParticleLevelAllocator& operator= (ParticleLevelAllocator const& other) noexcept
     {
-        if (this != &other && other.m_config) {
-            m_config = other.m_config;
+        if (this != &other) {
+            assertSameContainer(m_config, other.m_config);
+            if (!m_config) { m_config = other.m_config; }
         }
         return *this;
+    }
+
+    friend void swap (ParticleLevelAllocator& a, ParticleLevelAllocator& b) noexcept
+    {
+        assertSameContainer(a.m_config, b.m_config);
+        if (!a.m_config) { a.m_config = b.m_config; }
+        if (!b.m_config) { b.m_config = a.m_config; }
     }
 
     template <class U>
@@ -155,6 +172,15 @@ public:
     }
 
 private:
+
+    //! In debug builds, abort if a and b are the configs of two different containers.
+    static void assertSameContainer ([[maybe_unused]] std::shared_ptr<ParticleTileConfig> const& a,
+                                     [[maybe_unused]] std::shared_ptr<ParticleTileConfig> const& b) noexcept
+    {
+        AMREX_ASSERT_WITH_MESSAGE(!a || !b || a == b,
+            "ParticleLevels of different ParticleContainers cannot be swapped or assigned; "
+            "use addParticles or copyParticles to move particles between containers");
+    }
 
     //! Whether constructing a U from Args creates a tile from nothing, as
     //! value_type(piecewise_construct, forward_as_tuple(key), tuple<>()) does.
@@ -206,8 +232,11 @@ void setParticleLevelConfig (ParticleLevelMap<Tile>& pmap,
 {
     using Map = ParticleLevelMap<Tile>;
     if (pmap.get_allocator().config() != a_config) {
-        // The allocators are equal, so this moves the nodes, not the tiles.
-        pmap = Map(std::move(pmap), typename Map::allocator_type(a_config));
+        // Assignment keeps a map's config, so make a new map with this one. The
+        // allocators are equal, so this moves the nodes, not the tiles.
+        Map tmp(std::move(pmap), typename Map::allocator_type(a_config));
+        std::destroy_at(&pmap);
+        std::construct_at(&pmap, std::move(tmp));
     }
 }
 

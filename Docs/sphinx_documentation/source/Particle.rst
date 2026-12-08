@@ -419,6 +419,36 @@ to it by that name or with :cpp:`auto`, not as
 :cpp:`std::map<std::pair<int,int>, ParticleTileType>`, which is a different
 type.
 
+The map of a level belongs to its container. You can swap or assign it with a
+map of the same container, or with a temporary, for example to set its tiles
+aside and put them back later:
+
+.. highlight:: c++
+
+::
+
+    using ParticleLevel = MyParticleContainer::ParticleLevel;
+
+    ParticleLevel tmp;
+    std::swap(tmp, pc.GetParticles(lev)); // tmp now holds the tiles
+    // ...
+    pc.GetParticles(lev) = std::move(tmp); // put them back
+
+Tiles created afterwards in the map of :cpp:`pc` still have all of the
+components of :cpp:`pc`. Do not swap or assign the maps of two different
+containers, even if they have the same components: the tiles would not match the
+container they end up in, and would refer to the component names of the other
+container. Debug builds abort if this is tried. To move particles from one
+container to another, use :cpp:`addParticles` or :cpp:`copyParticles` instead. To
+make a container with the same components as an existing one, for example
+with a different allocator or memory arena, use :cpp:`make_alike`:
+
+::
+
+    auto tmp = pc.make_alike<amrex::PolymorphicArenaAllocator>();
+    tmp.SetArena(amrex::The_Pinned_Arena());
+    tmp.copyParticles(pc, true);
+
 For a container with a :cpp:`PolymorphicArenaAllocator`, a tile created by
 indexing the map before :cpp:`SetArena` has been called gets its components,
 but uses the container's arena only once it is defined with it, for example by

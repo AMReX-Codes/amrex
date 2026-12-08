@@ -5,8 +5,9 @@
 // checks that a container still finds its components by name after it is moved, and
 // that a container with a PolymorphicArenaAllocator can create tiles before its arena
 // is set. Finally, it checks that a level still sets up new tiles after an empty level
-// is swapped or assigned into it, and that components can be added after tiles were
-// created before the arena is set.
+// is swapped or assigned into it, or after its tiles are swapped into a temporary and
+// back, that a container from make_alike sets up its own tiles, and that components
+// can be added after tiles were created before the arena is set.
 #include <AMReX.H>
 #include <AMReX_Particles.H>
 #include <AMReX_Print.H>
@@ -175,6 +176,42 @@ void checkLevelSetup (Arena* arena)
 
     pc.GetParticles(0) = Level{};
     checkIndexedTile(pc);
+
+    // set a level's tiles aside in a temporary and swap them back
+    pc.GetParticles(0)[key].resize(3);
+    Level tmp;
+    std::swap(tmp, pc.GetParticles(0));
+    AMREX_ALWAYS_ASSERT(pc.GetParticles(0).empty() && tmp.at(key).numParticles() == 3);
+    checkIndexedTile(pc);
+    AMREX_ALWAYS_ASSERT(tmp[std::make_pair(0, -2)].NumRealComps() == pc.NumRealComps());
+    tmp.erase(std::make_pair(0, -2));
+    pc.GetParticles(0) = std::move(tmp);
+    AMREX_ALWAYS_ASSERT(pc.GetParticles(0).at(key).numParticles() == 3);
+    pc.GetParticles(0).clear();
+    checkIndexedTile(pc);
+
+    // a container like pc, possibly with another arena, sets up its own tiles
+    auto like = pc.template make_alike<>();
+    if constexpr (PC::has_polymorphic_allocator) { like.SetArena(The_Pinned_Arena()); }
+    bool has_tile = false;
+    std::pair<int, int> mfi_key;
+    {
+        MFIter const mfi = pc.MakeMFIter(0);
+        has_tile = mfi.isValid();
+        if (has_tile) { mfi_key = std::make_pair(mfi.index(), mfi.LocalTileIndex()); }
+    }
+    if (has_tile) { pc.GetParticles(0)[mfi_key].resize(3); }
+    like.copyParticles(pc, true);
+    if (has_tile) {
+        AMREX_ALWAYS_ASSERT(like.GetParticles(0).at(mfi_key).numParticles() == 3);
+        AMREX_ALWAYS_ASSERT(like.GetParticles(0).at(mfi_key).NumRealComps() == pc.NumRealComps());
+    }
+    checkIndexedTile(like);
+    if constexpr (PC::has_polymorphic_allocator) {
+        auto& ptile = like.GetParticles(0)[std::make_pair(0, -2)];
+        AMREX_ALWAYS_ASSERT(ptile.GetStructOfArrays().GetRealData("runtime_real_1").arena() == The_Pinned_Arena());
+    }
+    pc.GetParticles(0).clear();
 }
 
 template <class PC>
