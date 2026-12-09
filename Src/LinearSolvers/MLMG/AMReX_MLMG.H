@@ -789,6 +789,14 @@ private:
     bool linop_prepared = false;
     Long solve_called = 0;
 
+    //! getFluxes after a solve keeps the solve's coarse/fine limiter weights
+    bool m_cf_keep_limiter = false;
+
+    //! One MLMG solve; solve() repeats it for the coarse/fine limiter
+    template <typename AMF>
+    RT solveOnce (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
+                  RT a_tol_rel, RT a_tol_abs, const char* checkpoint_file);
+
     //! N Solve
     int do_nsolve = false;
     int nsolve_grid_size = 16;
@@ -916,6 +924,31 @@ auto
 MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
                   RT a_tol_rel, RT a_tol_abs, const char* checkpoint_file) -> RT
 {
+    RT r = solveOnce(a_sol, a_rhs, a_tol_rel, a_tol_abs, checkpoint_file);
+
+    // Coarse/fine limiter (MLCellLinOpT::setCFLimiter): the weights were
+    // computed from the initial guess and frozen during the solve.  Tighten
+    // them so that they also bound the ghost values of the solution, and
+    // re-solve from the current solution until no weight decreases.
+    const int max_outer = linop.cfLimiterOuterIters();
+    for (int it = 1; it <= max_outer; ++it) {
+        const Long ndec = linop.updateCFLimiter(GetVecOfPtrs(sol));
+        if (verbose >= 1) {
+            amrex::Print() << print_ident << "MLMG: coarse/fine limiter pass " << it
+                           << ", weights decreased at " << ndec << " ghost values\n";
+        }
+        if (ndec == 0) { break; }
+        r = solveOnce(a_sol, a_rhs, a_tol_rel, a_tol_abs, checkpoint_file);
+    }
+    return r;
+}
+
+template <typename MF>
+template <typename AMF>
+auto
+MLMGT<MF>::solveOnce (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
+                      RT a_tol_rel, RT a_tol_abs, const char* checkpoint_file) -> RT
+{
     BL_PROFILE("MLMG::solve()");
 
     // If requested with setNoGpuSync(true), run the whole solve in a
@@ -1014,6 +1047,8 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
     m_iter_fine_resnorm0.clear();
 
     prepareForSolve(a_sol, a_rhs);
+
+    linop.prepareCFLimiter(GetVecOfPtrs(sol));
 
     computeMLResidual(finest_amr_lev);
 
@@ -1343,6 +1378,8 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
 
     AMREX_ASSERT(sol.size() == a_flux.size());
 
+    // Fluxes of the last solve's solution use that solve's limiter weights.
+    m_cf_keep_limiter = true;
     if constexpr (std::is_same<AMF,MF>()) {
         getFluxes(a_flux, GetVecOfPtrs(sol), a_loc);
     } else {
@@ -1360,6 +1397,7 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
             }
         }
     }
+    m_cf_keep_limiter = false;
 }
 
 template <typename MF>
@@ -1383,7 +1421,9 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
        amrex::Abort("Calling wrong getFluxes for nodal solver");
     }
 
+    // A standalone flux evaluation computes the limiter weights from a_sol.
     if constexpr (std::is_same<AMF,MF>()) {
+        if (!m_cf_keep_limiter) { linop.prepareCFLimiter(a_sol); }
         linop.getFluxes(a_flux, a_sol, a_loc);
     } else {
         Vector<Array<MF,AMREX_SPACEDIM>> fluxes(namrlevs);
@@ -1394,6 +1434,7 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
             }
             LocalCopy(sol[ilev], *a_sol[ilev], 0, 0, ncomp, nGrowVect(sol[ilev]));
         }
+        if (!m_cf_keep_limiter) { linop.prepareCFLimiter(GetVecOfPtrs(sol)); }
         linop.getFluxes(GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(sol), a_loc);
         for (int ilev = 0; ilev < namrlevs; ++ilev) {
             for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -1419,6 +1460,8 @@ void
 MLMGT<MF>::getFluxes (const Vector<AMF*> & a_flux, Location a_loc)
 {
     AMREX_ASSERT(sol.size() == a_flux.size());
+    // Fluxes of the last solve's solution use that solve's limiter weights.
+    m_cf_keep_limiter = true;
     if constexpr (std::is_same<AMF,MF>()) {
         getFluxes(a_flux, GetVecOfPtrs(sol), a_loc);
     } else {
@@ -1432,6 +1475,7 @@ MLMGT<MF>::getFluxes (const Vector<AMF*> & a_flux, Location a_loc)
             LocalCopy(*a_flux[ilev], fluxes[ilev], 0, 0, AMREX_SPACEDIM, IntVect(0));
         }
     }
+    m_cf_keep_limiter = false;
 }
 
 template <typename MF>
@@ -1569,6 +1613,7 @@ MLMGT<MF>::compResidual (const Vector<MF*>& a_res, const Vector<MF*>& a_sol,
 
     prepareLinOp();
 
+    linop.prepareCFLimiter(GetVecOfPtrs(sol));
 
     // The rhs with the boundary terms the solve adds; kept for every level
     // because reflux uses the finer level's
@@ -1652,6 +1697,8 @@ MLMGT<MF>::apply (const Vector<MF*>& out, const Vector<MF*>& a_in)
         linop.applyInhomogNeumannTerm(alev, rh[alev]);
     }
 
+
+    linop.prepareCFLimiter(in);
 
     for (int alev = finest_amr_lev; alev >= 0; --alev) {
         const MF* crse_bcdata = (alev > 0) ? in[alev-1] : nullptr;

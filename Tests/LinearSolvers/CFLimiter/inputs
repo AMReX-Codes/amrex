@@ -1,0 +1,7 @@
+n_cell = 32
+max_grid_size = 16
+ref_ratio = 2
+maxorder = 4
+steep = 1
+dt_factor = 0.1
+verbose = 1

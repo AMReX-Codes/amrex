@@ -667,6 +667,39 @@ to 3. With embedded boundaries, AlgMG, PETSc and hypre's IJ interface support
 orders up to 3. MLMG lowers a higher order to what the solver supports, and the
 operator keeps that order afterwards.
 
+Bound-Preserving Coarse-Fine Boundaries
+---------------------------------------
+
+With :cpp:`maxorder` > 2 the extrapolated ghost value at a coarse-fine boundary can
+lie outside the range of the coarse value :math:`c` and the first fine value
+:math:`f_0`.  Next to a steep fine profile (e.g., a sharp front two or three fine
+cells inside the coarse-fine boundary) the face flux then has the wrong sign: it
+drains coarse cells that hold almost nothing, and a non-negative field, such as a
+mass fraction in an implicit diffusion step, turns negative.  The cell-centered
+operators (e.g., :cpp:`MLABecLaplacian` and :cpp:`MLPoisson`) have an opt-in limiter,
+
+.. highlight:: c++
+
+::
+
+    void setCFLimiter (bool flag, int max_outer_iters = 10);
+
+With it, each coarse-fine ghost value (per cell and component) is
+:math:`\theta g_{high} + (1-\theta) g_{linear}`, with :math:`\theta \in [0,1]` the
+largest value that keeps it in :math:`[\min(c,f_0), \max(c,f_0)]`.  Where the
+solution is smooth, :math:`\theta = 1` and the operator and the solution are the
+same as without the limiter.  :math:`\theta` is computed from the solution at the
+start of each solve and frozen during it, so each MLMG solve is linear;
+:cpp:`MLMG::solve` then tightens :math:`\theta` from the solution and solves again
+from it until no :math:`\theta` decreases, at most :cpp:`max_outer_iters` times.
+:cpp:`MLMG::getFluxes` without a solution argument uses the final :math:`\theta` of
+the solve; :cpp:`MLMG::apply`, :cpp:`MLMG::compResidual` and :cpp:`MLMG::getFluxes`
+with a solution argument compute it from the given solution, and :cpp:`GMRESMLMG`
+uses the :math:`\theta` of the initial solution without outer passes.  The limiter is meant
+for bounded fields; it is not supported with EB or for tensor operators, and only
+the extrapolation normal to the boundary is limited.  See
+``amrex/Tests/LinearSolvers/CFLimiter``.
+
 Nodal Divergence at Domain Boundaries
 =====================================
 

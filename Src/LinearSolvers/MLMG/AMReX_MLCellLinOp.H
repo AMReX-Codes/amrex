@@ -122,6 +122,54 @@ public:
      * \param crse_bcdata Coarse BC MultiFab copied into the cache.
      */
     void updateSolBC (int amrlev, const MF& crse_bcdata) const;
+
+    /**
+     * \brief Enable the bound-preserving coarse/fine limiter (opt-in).
+     *
+     * At a coarse/fine Dirichlet face the fine-level ghost value is
+     * extrapolated from the coarse value and up to maxorder-1 fine cells.
+     * With maxorder > 2 the extrapolation can overshoot: next to a steep
+     * fine profile the ghost value lies outside [c, f0] (c the coarse value,
+     * f0 the first fine cell), and the face flux can drain a coarse cell
+     * that holds nothing, so a non-negative field turns negative.
+     *
+     * With the limiter, each ghost value (per cell and component) is
+     * theta*g_high + (1-theta)*g_linear, with theta in [0,1] the largest
+     * value that keeps it in [min(c,f0), max(c,f0)].  Where the solution is
+     * smooth theta is 1 and the operator is unchanged.  theta is computed
+     * from the solution at the start of each solve (or apply, residual or
+     * flux evaluation) and frozen during it, so each MLMG solve is linear.
+     * MLMG::solve then tightens theta from the solution (theta only
+     * decreases) and re-solves from the current solution until no theta
+     * changes, at most max_outer_iters times; the bound then holds for the
+     * solution.  getFluxes without a solution argument uses the final theta
+     * of the solve, so the fluxes are consistent with it.
+     *
+     * Intended for bounded fields (mass fractions, concentrations) in scalar
+     * cell-centered operators (MLABecLaplacian, MLPoisson).  Not supported
+     * with EB or for tensor operators.  Applied on AMR levels > 0, normal
+     * direction only (the tangential interpolation of the coarse values is
+     * not limited).
+     *
+     * \param flag            Enable (true) or disable (false) the limiter.
+     * \param max_outer_iters Maximum number of re-solves in MLMG::solve.
+     */
+    void setCFLimiter (bool flag, int max_outer_iters = 10);
+    [[nodiscard]] bool hasCFLimiter () const noexcept { return m_cf_limit; }
+
+    void prepareCFLimiter (const Vector<MF*>& a_sol) const override;
+    Long updateCFLimiter (const Vector<MF*>& a_sol) const override;
+    [[nodiscard]] int cfLimiterOuterIters () const override {
+        return m_cf_limit ? m_cf_outer_iters : 0;
+    }
+
+    /// \cond
+    // Public because they contain device lambdas (nvcc).
+    enum struct CFLimiterMode { fresh, tighten, reset };
+    Long computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const;
+    void applyCFLimiter (int amrlev, MF& in, BCMode bc_mode,
+                         const MLMGBndryT<MF>* bndry) const;
+    /// \endcond
     /**
      * \brief Refresh stored correction BC data from coarse inputs.
      *
@@ -518,6 +566,11 @@ protected:
 
     // used to save interpolation coefficients of the first interior cells
     mutable Vector<Vector<BndryRegisterT<MF>> > m_undrrelxr;
+
+    // coarse/fine limiter: weights theta of the high-order ghost values
+    bool m_cf_limit = false;
+    int m_cf_outer_iters = 10;
+    mutable Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta;
 
     // boundary cell flags for covered, not_covered, outside_domain
     Vector<Vector<Array<MultiMask,2*AMREX_SPACEDIM> > > m_maskvals;
@@ -1255,6 +1308,270 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
             amrex::Abort("Not supported");
         }
 #endif
+    }
+
+    if (m_cf_limit && amrlev > 0 && mglev == 0) {
+        applyCFLimiter(amrlev, in, bc_mode, bndry);
+    }
+}
+
+namespace detail {
+// Ghost-cell weights at -1/2 for the points {-bcl_dxi, 1/2, 3/2, 5/2}, nx points
+template <typename RT>
+void mlcell_cf_ghost_coef (RT bcl_dxi, int nx, GpuArray<RT,4>& coef)
+{
+    GpuArray<RT,4> x{{-bcl_dxi, RT(0.5), RT(1.5), RT(2.5)}};
+    for (auto& c : coef) { c = RT(0.0); }
+    poly_interp_coeff(-RT(0.5), x.data(), nx, coef.data());
+}
+// Is this face of the valid box a coarse/fine (not a physical) boundary?
+inline bool mlcell_cf_face (Box const& vbx, Orientation ori, Box const& domain,
+                            GpuArray<int,AMREX_SPACEDIM> const& is_periodic)
+{
+    const int idim = ori.coordDir();
+    const bool at_domain = ori.isLow() ? vbx.smallEnd(idim) == domain.smallEnd(idim)
+                                       : vbx.bigEnd(idim)   == domain.bigEnd(idim);
+    return !(at_domain && !is_periodic[idim]);
+}
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::setCFLimiter (bool flag, int max_outer_iters)
+{
+    if (flag) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->isTensorOp(),
+            "MLCellLinOp::setCFLimiter: not supported for tensor operators");
+#ifdef AMREX_USE_EB
+        if (!this->m_factory.empty() && !this->m_factory[0].empty()) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                dynamic_cast<EBFArrayBoxFactory const*>(this->m_factory[0][0].get()) == nullptr,
+                "MLCellLinOp::setCFLimiter: not supported with EB");
+        }
+#endif
+    }
+    m_cf_limit = flag;
+    m_cf_outer_iters = amrex::max(0, max_outer_iters);
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::prepareCFLimiter (const Vector<MF*>& a_sol) const
+{
+    if (m_cf_limit) {
+        computeCFLimiter(a_sol, CFLimiterMode::fresh);
+    } else if (!m_cf_theta.empty()) {
+        // Turned off since the last use: restore the smoother weights.
+        computeCFLimiter(a_sol, CFLimiterMode::reset);
+        m_cf_theta.clear();
+    }
+}
+
+template <typename MF>
+Long
+MLCellLinOpT<MF>::updateCFLimiter (const Vector<MF*>& a_sol) const
+{
+    if (!m_cf_limit) { return 0; }
+    return computeCFLimiter(a_sol, CFLimiterMode::tighten);
+}
+
+template <typename MF>
+Long
+MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const
+{
+    BL_PROFILE("MLCellLinOp::computeCFLimiter()");
+    const int ncomp = this->getNComp();
+    const int imaxorder = this->maxorder;
+    const int mglev = 0;
+    const bool tighten = (mode == CFLimiterMode::tighten);
+    const bool reset = (mode == CFLimiterMode::reset);
+    m_cf_theta.resize(this->m_num_amr_levels);
+
+    ReduceOps<ReduceOpSum, ReduceOpSum> reduce_op;
+    ReduceData<Long, Long> reduce_data(reduce_op);
+    using ReduceTuple = typename decltype(reduce_data)::Type;
+
+    for (int amrlev = 1; amrlev < this->m_num_amr_levels; ++amrlev)
+    {
+        auto& theta_reg = m_cf_theta[amrlev];
+        if (!theta_reg || theta_reg->boxes() != this->m_grids[amrlev][mglev]) {
+            theta_reg = std::make_unique<BndryRegisterT<MF>>
+                (this->m_grids[amrlev][mglev], this->m_dmap[amrlev][mglev], 0, 1, 0, ncomp);
+            if (tighten) {
+                for (OrientationIter oit; oit; ++oit) { (*theta_reg)[oit()].setVal(RT(1.0)); }
+            }
+        }
+
+        // Coarse values from the current coarse solution
+        if (!reset) { updateSolBC(amrlev, *a_sol[amrlev-1]); }
+
+        const MF& sol = *a_sol[amrlev];
+        const auto& maskvals = m_maskvals[amrlev][mglev];
+        const auto& bcondloc = *m_bcondloc[amrlev][mglev];
+        auto& undrrelxr = m_undrrelxr[amrlev][mglev];
+        const Box& domain = this->m_geom[amrlev][mglev].Domain();
+        const auto is_periodic = this->m_geom[amrlev][mglev].isPeriodicArray();
+        const Real* dxinv = this->m_geom[amrlev][mglev].InvCellSize();
+        const int hidden = this->hiddenDirection();
+
+        for (MFIter mfi(sol); mfi.isValid(); ++mfi)
+        {
+            const Box& vbx = mfi.validbox();
+            const auto& phi = sol.const_array(mfi);
+            const auto& bdlv = bcondloc.bndryLocs(mfi);
+            const auto& bdcv = bcondloc.bndryConds(mfi);
+            for (OrientationIter oit; oit; ++oit)
+            {
+                const Orientation ori = oit();
+                const int idim = ori.coordDir();
+                const auto& th = (*theta_reg)[ori].array(mfi);
+                const Box bbx = amrex::adjCell(vbx, ori);
+                if (!tighten) {
+                    AMREX_HOST_DEVICE_PARALLEL_FOR_4D(bbx, ncomp, i, j, k, n,
+                    {
+                        th(i,j,k,n) = RT(1.0);
+                    });
+                }
+                if (idim == hidden) { continue; }
+                if (!detail::mlcell_cf_face(vbx, ori, domain, is_periodic)) { continue; }
+                if (bdcv[0][ori] != AMREX_LO_DIRICHLET) { continue; }
+
+                const int s = ori.isLow() ? 1 : -1;
+                const int blen = vbx.length(idim);
+                const RT bcl = static_cast<RT>(bdlv[0][ori]);
+                const RT dxi = static_cast<RT>(dxinv[idim]);
+                // Same number of points as the standard ghost-cell fill
+                const int nh = amrex::min(blen+1, lo_bc_maxorder(imaxorder, bcl, dxi));
+                GpuArray<RT,4> ch, cl;
+                detail::mlcell_cf_ghost_coef(bcl*dxi, nh, ch);
+                detail::mlcell_cf_ghost_coef(bcl*dxi, amrex::min(blen+1, 2), cl);
+
+                const auto& mask = maskvals[ori].const_array(mfi);
+                const auto& f = undrrelxr[ori].array(mfi);
+                Array4<RT const> bv;
+                if (!reset) { bv = m_bndry_sol[amrlev]->bndryValues(ori).const_array(mfi); }
+
+                reduce_op.eval(bbx, reduce_data,
+                [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
+                {
+                    Long nlim = 0, ndec = 0;
+                    if (mask(i,j,k) <= 0) { return {nlim, ndec}; }
+                    const IntVect ivb(AMREX_D_DECL(i,j,k));
+                    IntVect iv1 = ivb; iv1[idim] += s;
+                    for (int n = 0; n < ncomp; ++n) {
+                        RT theta = RT(1.0);
+                        if (!reset) {
+                            const RT c  = bv(ivb,n);
+                            const RT f0 = phi(iv1,n);
+                            RT gh = ch[0]*c;
+                            for (int m = 1; m < nh; ++m) {
+                                IntVect ivm = ivb; ivm[idim] += m*s;
+                                gh += ch[m]*phi(ivm,n);
+                            }
+                            const RT gl = cl[0]*c + cl[1]*f0; // in [c, f0]
+                            const RT lo = amrex::min(c, f0);
+                            const RT hi = amrex::max(c, f0);
+                            const RT tol = RT(1.e-12) * amrex::max(amrex::max(amrex::Math::abs(c),
+                                                                              amrex::Math::abs(f0)),
+                                                                   std::numeric_limits<RT>::min());
+                            if (gh > hi + tol) {
+                                theta = (hi-gl)/(gh-gl);
+                            } else if (gh < lo - tol) {
+                                theta = (lo-gl)/(gh-gl);
+                            }
+                            theta = amrex::max(RT(0.0), amrex::min(RT(1.0), theta));
+                            if (tighten) {
+                                const RT old = th(ivb,n);
+                                if (theta < old - RT(1.e-6)) { ++ndec; }
+                                theta = amrex::min(theta, old);
+                            }
+                            if (theta < RT(1.0)) { ++nlim; }
+                        }
+                        th(ivb,n) = theta;
+                        // Smoother: weight of the first interior cell in the ghost value
+                        f(iv1,n) = theta*ch[1] + (RT(1.0)-theta)*cl[1];
+                    }
+                    return {nlim, ndec};
+                });
+            }
+        }
+    }
+
+    auto hv = reduce_data.value(reduce_op);
+    Long nlim = amrex::get<0>(hv);
+    Long ndec = amrex::get<1>(hv);
+    ParallelDescriptor::ReduceLongSum({nlim, ndec});
+    if (this->verbose >= 2 && !reset) {
+        amrex::Print() << "MLCellLinOp: coarse/fine limiter active at " << nlim
+                       << " ghost values\n";
+    }
+    return ndec;
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::applyCFLimiter (int amrlev, MF& in, BCMode bc_mode,
+                                  const MLMGBndryT<MF>* bndry) const
+{
+    if (amrlev >= static_cast<int>(m_cf_theta.size()) || !m_cf_theta[amrlev]) { return; }
+    const int mglev = 0;
+    const int ncomp = this->getNComp();
+    const int imaxorder = this->maxorder;
+    const bool inhomog = (bc_mode == BCMode::Inhomogeneous) && (bndry != nullptr);
+    const auto& maskvals = m_maskvals[amrlev][mglev];
+    const auto& bcondloc = *m_bcondloc[amrlev][mglev];
+    const Box& domain = this->m_geom[amrlev][mglev].Domain();
+    const auto is_periodic = this->m_geom[amrlev][mglev].isPeriodicArray();
+    const Real* dxinv = this->m_geom[amrlev][mglev].InvCellSize();
+    const int hidden = this->hiddenDirection();
+
+    for (MFIter mfi(in); mfi.isValid(); ++mfi)
+    {
+        const Box& vbx = mfi.validbox();
+        const auto& phi = in.array(mfi);
+        const auto& bdlv = bcondloc.bndryLocs(mfi);
+        const auto& bdcv = bcondloc.bndryConds(mfi);
+        for (OrientationIter oit; oit; ++oit)
+        {
+            const Orientation ori = oit();
+            const int idim = ori.coordDir();
+            if (idim == hidden) { continue; }
+            if (!detail::mlcell_cf_face(vbx, ori, domain, is_periodic)) { continue; }
+            if (bdcv[0][ori] != AMREX_LO_DIRICHLET) { continue; }
+            const int s = ori.isLow() ? 1 : -1;
+            const int blen = vbx.length(idim);
+            const RT bcl = static_cast<RT>(bdlv[0][ori]);
+            const RT dxi = static_cast<RT>(dxinv[idim]);
+            const int nh = amrex::min(blen+1, lo_bc_maxorder(imaxorder, bcl, dxi));
+            GpuArray<RT,4> ch, cl;
+            detail::mlcell_cf_ghost_coef(bcl*dxi, nh, ch);
+            detail::mlcell_cf_ghost_coef(bcl*dxi, amrex::min(blen+1, 2), cl);
+            const auto& mask = maskvals[ori].const_array(mfi);
+            const auto& th = (*m_cf_theta[amrlev])[ori].const_array(mfi);
+            const Box bbx = amrex::adjCell(vbx, ori);
+            Array4<RT const> bv;
+            if (inhomog) { bv = bndry->bndryValues(ori).const_array(mfi); }
+            AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bbx, i, j, k,
+            {
+                if (mask(i,j,k) > 0) {
+                    const IntVect ivb(AMREX_D_DECL(i,j,k));
+                    for (int n = 0; n < ncomp; ++n) {
+                        const RT theta = th(ivb,n);
+                        if (theta >= RT(1.0)) { continue; }
+                        RT g = RT(0.0);
+                        for (int m = 1; m < nh; ++m) {
+                            IntVect ivm = ivb; ivm[idim] += m*s;
+                            const RT w = theta*ch[m] + ((m < 2) ? (RT(1.0)-theta)*cl[m] : RT(0.0));
+                            g += w*phi(ivm,n);
+                        }
+                        if (inhomog) {
+                            g += (theta*ch[0] + (RT(1.0)-theta)*cl[0]) * bv(ivb,n);
+                        }
+                        phi(ivb,n) = g;
+                    }
+                }
+            });
+        }
     }
 }
 
