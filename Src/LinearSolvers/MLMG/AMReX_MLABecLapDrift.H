@@ -650,6 +650,8 @@ MLABecLapDriftT<MF>::boundaryDrift (int amrlev) const
     return ncross;
 }
 
+extern template class MLABecLapDriftT<MultiFab>;
+
 using MLABecLapDrift = MLABecLapDriftT<MultiFab>;
 
 }

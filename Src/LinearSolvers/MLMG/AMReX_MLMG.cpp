@@ -1,6 +1,7 @@
 #include <AMReX_AlgMG.H>
 #include <AMReX_MLMG.H>
 #include <AMReX_MLABecLaplacian.H>
+#include <AMReX_MLABecLapDrift.H>
 #include <AMReX_MLALaplacian.H>
 #include <AMReX_MLPoisson.H>
 
@@ -15,6 +16,7 @@ template class MLLinOpT<MultiFab>;
 template class MLCellLinOpT<MultiFab>;
 template class MLCellABecLapT<MultiFab>;
 template class MLABecLaplacianT<MultiFab>;
+template class MLABecLapDriftT<MultiFab>;
 template class MLALaplacianT<MultiFab>;
 template class MLPoissonT<MultiFab>;
 
