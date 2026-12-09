@@ -134,16 +134,23 @@ public:
      * that holds nothing, so a non-negative field turns negative.
      *
      * With the limiter, each ghost value (per cell and component) is
-     * theta*g_high + (1-theta)*g_linear, with theta in [0,1] the largest
-     * value that keeps it in [min(c,f0), max(c,f0)].  Where the solution is
-     * smooth theta is 1 and the operator is unchanged.  theta is computed
-     * from the solution at the start of each solve (or apply, residual or
-     * flux evaluation) and frozen during it, so each MLMG solve is linear.
-     * MLMG::solve then tightens theta from the solution (theta only
-     * decreases) and re-solves from the current solution until no theta
-     * changes, at most max_outer_iters times; the bound then holds for the
-     * solution.  getFluxes without a solution argument uses the final theta
-     * of the solve, so the fluxes are consistent with it.
+     * theta*g_high + (1-theta)*g_linear, with a weight theta in [0,1] held
+     * by the operator.  The weights are 1 (operator unchanged) until
+     * computeCFLimiter or tightenCFLimiter sets them from a solution, and
+     * nothing else changes them: solves, apply, residuals and fluxes all use
+     * the weights the operator holds, so the operator stays linear.
+     *
+     * The iteration that makes the bound hold for the solution of a solve
+     * belongs to the application, e.g.,
+     *
+     * \code
+     *   op.setCFLimiter(true);
+     *   mlmg.solve(sol, rhs, tol_rel, tol_abs);
+     *   for (int it = 0; it < max_outer; ++it) {
+     *       if (op.tightenCFLimiter(GetVecOfConstPtrs(sol)) == 0) { break; }
+     *       mlmg.solve(sol, rhs, tol_rel, tol_abs);
+     *   }
+     * \endcode
      *
      * Intended for bounded fields (mass fractions, concentrations) in scalar
      * cell-centered operators (MLABecLaplacian, MLPoisson).  Not supported
@@ -151,37 +158,63 @@ public:
      * direction only (the tangential interpolation of the coarse values is
      * not limited).
      *
-     * \param flag            Enable (true) or disable (false) the limiter.
-     * \param max_outer_iters Maximum number of re-solves in MLMG::solve.
+     * \param flag Enable (true) or disable (false) the limiter.  Disabling
+     *             discards the weights.
      */
-    void setCFLimiter (bool flag, int max_outer_iters = 10);
+    void setCFLimiter (bool flag);
     [[nodiscard]] bool hasCFLimiter () const noexcept { return m_cf_limit; }
 
-    void prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const override;
-    Long updateCFLimiter (const Vector<MF*>& a_sol) const override;
-    void saveCFLimiter () const override;
-    void restoreCFLimiter () const override;
-    [[nodiscard]] int cfLimiterOuterIters () const override {
-        return m_cf_limit ? m_cf_outer_iters : 0;
-    }
+    /**
+     * \brief Set the coarse/fine limiter weights from a solution: each weight
+     * is the largest theta in [0,1] that keeps the ghost value of \p a_sol in
+     * [min(c,f0), max(c,f0)].
+     *
+     * setLevelBC must have been called on every level.  The coarse/fine
+     * boundary values the operator holds become those of \p a_sol.
+     *
+     * \param a_sol Per-level solution (valid cells are used).
+     * \return Number of ghost values (summed over ranks) with a weight below 1.
+     */
+    Long computeCFLimiter (const Vector<MF const*>& a_sol);
 
-    //! How computeCFLimiter sets the limiter weights.
+    /**
+     * \brief Tighten the coarse/fine limiter weights so that they also bound
+     * the ghost values of \p a_sol: each weight becomes the smaller of its
+     * current value and the one computeCFLimiter would give.  Decreases of at
+     * most 1e-6 are not made, so a return value of 0 means the operator is
+     * unchanged.
+     *
+     * setLevelBC must have been called on every level.  The coarse/fine
+     * boundary values the operator holds become those of \p a_sol.
+     *
+     * \param a_sol Per-level solution (valid cells are used).
+     * \return Number of ghost values (summed over ranks) whose weight decreased.
+     */
+    Long tightenCFLimiter (const Vector<MF const*>& a_sol);
+
+    //! Set the coarse/fine limiter weights back to 1 (operator unchanged).
+    void resetCFLimiter ();
+
+    //! How setCFLimiterWeights sets the limiter weights.
     enum struct CFLimiterMode {
         fresh,   //!< from the solution
         tighten, //!< min of the current weights and those from the solution
         keep,    //!< keep the weights, refresh the smoother weights
-        reset    //!< all 1 (limiter off)
+        reset    //!< all 1
     };
 
     /**
-     * \brief Compute the coarse/fine limiter weights and the matching smoother
-     * weights (public because it contains a device lambda).
+     * \brief Set the coarse/fine limiter weights and the matching smoother
+     * weights (public because it contains a device lambda; use
+     * computeCFLimiter, tightenCFLimiter or resetCFLimiter).
      *
-     * \param a_sol Per-level solution the weights are computed from.
+     * \param a_sol Per-level solution (modes fresh and tighten only).
      * \param mode  How the weights are set.
-     * \return Number of ghost values (summed over ranks) whose weight decreased.
+     * \return Number of ghost values (summed over ranks) with a weight
+     *         below 1, and the number whose weight decreased.
      */
-    Long computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const;
+    std::pair<Long,Long> setCFLimiterWeights (const Vector<MF const*>& a_sol,
+                                              CFLimiterMode mode);
 
     /**
      * \brief Overwrite the coarse/fine ghost values of \p in with the limited
@@ -593,9 +626,7 @@ protected:
 
     // coarse/fine limiter: weights theta of the high-order ghost values
     bool m_cf_limit = false;
-    int m_cf_outer_iters = 10;
-    mutable Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta;
-    mutable Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta_solve; // saved after a solve
+    Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta;
 
     // boundary cell flags for covered, not_covered, outside_domain
     Vector<Vector<Array<MultiMask,2*AMREX_SPACEDIM> > > m_maskvals;
@@ -1362,84 +1393,45 @@ inline bool mlcell_cf_face (Box const& vbx, Orientation ori, Box const& domain,
 
 template <typename MF>
 void
-MLCellLinOpT<MF>::setCFLimiter (bool flag, int max_outer_iters)
+MLCellLinOpT<MF>::setCFLimiter (bool flag)
 {
+    if (!flag) { resetCFLimiter(); }
     m_cf_limit = flag;
-    m_cf_outer_iters = amrex::max(0, max_outer_iters);
-}
-
-template <typename MF>
-void
-MLCellLinOpT<MF>::prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const
-{
-    if (m_cf_limit) {
-        const bool have = !m_cf_theta.empty();
-        computeCFLimiter(a_sol, (keep_weights && have) ? CFLimiterMode::keep
-                                                       : CFLimiterMode::fresh);
-    } else if (!m_cf_theta.empty()) {
-        // Turned off since the last use: restore the smoother weights.
-        computeCFLimiter(a_sol, CFLimiterMode::reset);
-        m_cf_theta.clear();
-        m_cf_theta_solve.clear();
-    }
-}
-
-template <typename MF>
-void
-MLCellLinOpT<MF>::saveCFLimiter () const
-{
-    if (!m_cf_limit) { return; }
-    m_cf_theta_solve.resize(m_cf_theta.size());
-    for (int amrlev = 1; amrlev < static_cast<int>(m_cf_theta.size()); ++amrlev) {
-        auto const& src = m_cf_theta[amrlev];
-        auto& dst = m_cf_theta_solve[amrlev];
-        if (!src) { dst.reset(); continue; }
-        if (!dst || dst->boxes() != src->boxes()
-            || dst->DistributionMap() != src->DistributionMap()
-            || (*dst)[Orientation(0,Orientation::low)].nComp()
-               != (*src)[Orientation(0,Orientation::low)].nComp())
-        {
-            dst = std::make_unique<BndryRegisterT<MF>>
-                (src->boxes(), src->DistributionMap(), 0, 1, 0,
-                 (*src)[Orientation(0,Orientation::low)].nComp());
-        }
-        for (OrientationIter oit; oit; ++oit) {
-            const Orientation ori = oit();
-            const int nc = (*src)[ori].nComp();
-            for (MFIter mfi((*src)[ori].multiFab()); mfi.isValid(); ++mfi) {
-                auto const& a = (*src)[ori].const_array(mfi);
-                auto const& b = (*dst)[ori].array(mfi);
-                AMREX_HOST_DEVICE_PARALLEL_FOR_4D(mfi.fabbox(), nc, i, j, k, n,
-                {
-                    b(i,j,k,n) = a(i,j,k,n);
-                });
-            }
-        }
-    }
-}
-
-template <typename MF>
-void
-MLCellLinOpT<MF>::restoreCFLimiter () const
-{
-    if (!m_cf_limit || m_cf_theta_solve.size() != m_cf_theta.size()) { return; }
-    std::swap(m_cf_theta, m_cf_theta_solve);
-    saveCFLimiter(); // m_cf_theta_solve = m_cf_theta again
 }
 
 template <typename MF>
 Long
-MLCellLinOpT<MF>::updateCFLimiter (const Vector<MF*>& a_sol) const
+MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF const*>& a_sol)
 {
-    if (!m_cf_limit) { return 0; }
-    return computeCFLimiter(a_sol, CFLimiterMode::tighten);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_cf_limit,
+        "MLCellLinOp::computeCFLimiter: call setCFLimiter(true) first");
+    return setCFLimiterWeights(a_sol, CFLimiterMode::fresh).first;
 }
 
 template <typename MF>
 Long
-MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const
+MLCellLinOpT<MF>::tightenCFLimiter (const Vector<MF const*>& a_sol)
 {
-    BL_PROFILE("MLCellLinOp::computeCFLimiter()");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_cf_limit,
+        "MLCellLinOp::tightenCFLimiter: call setCFLimiter(true) first");
+    return setCFLimiterWeights(a_sol, CFLimiterMode::tighten).second;
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::resetCFLimiter ()
+{
+    if (m_cf_theta.empty()) { return; }
+    // Also restores the smoother weights
+    setCFLimiterWeights({}, CFLimiterMode::reset);
+    m_cf_theta.clear();
+}
+
+template <typename MF>
+std::pair<Long,Long>
+MLCellLinOpT<MF>::setCFLimiterWeights (const Vector<MF const*>& a_sol, CFLimiterMode mode)
+{
+    BL_PROFILE("MLCellLinOp::setCFLimiterWeights()");
     if (mode != CFLimiterMode::reset) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->isTensorOp(),
             "MLCellLinOp: the coarse/fine limiter is not supported for tensor operators");
@@ -1478,7 +1470,6 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
         // Coarse values from the current coarse solution
         if (!reset && !keep) { updateSolBC(amrlev, *a_sol[amrlev-1]); }
 
-        const MF& sol = *a_sol[amrlev];
         const auto& maskvals = m_maskvals[amrlev][mglev];
         const auto& bcondloc = *m_bcondloc[amrlev][mglev];
         auto& undrrelxr = m_undrrelxr[amrlev][mglev];
@@ -1487,10 +1478,12 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
         const Real* dxinv = this->m_geom[amrlev][mglev].InvCellSize();
         const int hidden = this->hiddenDirection();
 
-        for (MFIter mfi(sol); mfi.isValid(); ++mfi)
+        for (MFIter mfi(this->m_grids[amrlev][mglev], this->m_dmap[amrlev][mglev]);
+             mfi.isValid(); ++mfi)
         {
             const Box& vbx = mfi.validbox();
-            const auto& phi = sol.const_array(mfi);
+            Array4<RT const> phi;
+            if (!reset && !keep) { phi = a_sol[amrlev]->const_array(mfi); }
             const auto& bdlv = bcondloc.bndryLocs(mfi);
             const auto& bdcv = bcondloc.bndryConds(mfi);
             for (OrientationIter oit; oit; ++oit)
@@ -1584,7 +1577,7 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
         amrex::Print() << "MLCellLinOp: coarse/fine limiter active at " << nlim
                        << " ghost values\n";
     }
-    return ndec;
+    return {nlim, ndec};
 }
 
 template <typename MF>
@@ -2727,6 +2720,12 @@ MLCellLinOpT<MF>::prepareForSolve ()
                 }
             }
         }
+    }
+
+    // The coarse/fine limiter weights the operator holds also set the
+    // smoother weights computed above.
+    if (m_cf_limit && !m_cf_theta.empty()) {
+        setCFLimiterWeights({}, CFLimiterMode::keep);
     }
 
 #ifdef AMREX_USE_GPU

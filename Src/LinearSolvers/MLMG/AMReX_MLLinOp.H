@@ -695,40 +695,6 @@ public:
     virtual void prepareForSolve () = 0;
 
     /**
-     * \brief Compute and freeze the solution-dependent coarse/fine boundary
-     * weights of an operator with the coarse/fine limiter enabled (see
-     * MLCellLinOpT::setCFLimiter). No-op by default.
-     *
-     * \param a_sol        Per-level solution the weights are computed from.
-     * \param keep_weights Keep the current weights (only refresh the data
-     *                     derived from them), e.g. for a re-solve.
-     */
-    virtual void prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const {
-        amrex::ignore_unused(a_sol, keep_weights);
-    }
-
-    //! Save the coarse/fine limiter weights of the solve just completed.
-    virtual void saveCFLimiter () const {}
-
-    //! Restore the coarse/fine limiter weights saved by saveCFLimiter.
-    virtual void restoreCFLimiter () const {}
-
-    /**
-     * \brief Tighten the frozen coarse/fine limiter weights so that they also
-     * bound the ghost values of \p a_sol (weights only decrease).
-     *
-     * \param a_sol Per-level solution.
-     * \return Number of ghost values (summed over ranks) whose weight decreased.
-     */
-    virtual Long updateCFLimiter (const Vector<MF*>& a_sol) const {
-        amrex::ignore_unused(a_sol);
-        return 0;
-    }
-
-    //! Maximum number of limiter re-solves in MLMG::solve (0: limiter off).
-    [[nodiscard]] virtual int cfLimiterOuterIters () const { return 0; }
-
-    /**
      * \brief Prepare auxiliary data used when the operator acts as a
      * preconditioner.
      */

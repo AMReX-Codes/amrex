@@ -682,24 +682,51 @@ operators (e.g., :cpp:`MLABecLaplacian` and :cpp:`MLPoisson`) have an opt-in lim
 
 ::
 
-    void setCFLimiter (bool flag, int max_outer_iters = 10);
+    void setCFLimiter (bool flag);
+    Long computeCFLimiter (const Vector<MF const*>& sol);
+    Long tightenCFLimiter (const Vector<MF const*>& sol);
+    void resetCFLimiter ();
 
 With it, each coarse-fine ghost value (per cell and component) is
-:math:`\theta g_{high} + (1-\theta) g_{linear}`, with :math:`\theta \in [0,1]` the
-largest value that keeps it in :math:`[\min(c,f_0), \max(c,f_0)]`.  Where the
-solution is smooth, :math:`\theta = 1` and the operator and the solution are the
-same as without the limiter.  :math:`\theta` is computed from the solution at the
-start of each solve and frozen during it, so each MLMG solve is linear;
-:cpp:`MLMG::solve` then tightens :math:`\theta` from the solution (it only
-decreases) and solves again from it with the tightened :math:`\theta` until no
-:math:`\theta` decreases (by more than :math:`10^{-6}`), at most
-:cpp:`max_outer_iters` times.  :cpp:`MLMG::getFluxes` without a solution argument
-uses the final :math:`\theta` of the last solve; :cpp:`MLMG::apply`,
-:cpp:`MLMG::compResidual` and :cpp:`MLMG::getFluxes` with a solution argument
-compute it from the given solution.  :cpp:`GMRESMLMG` freezes :math:`\theta` at
-its initial solution: neither its operator nor its MLMG preconditioner changes it.  The limiter is meant
-for bounded fields; it is not supported with EB or for tensor operators, and only
-the extrapolation normal to the boundary is limited.  See
+:math:`\theta g_{high} + (1-\theta) g_{linear}`, with a weight
+:math:`\theta \in [0,1]` held by the operator.  The weights are 1, and the operator
+is the same as without the limiter, until one of the following calls sets them from
+a solution (after :cpp:`setLevelBC` has been called on every level):
+
+* :cpp:`computeCFLimiter` sets each weight to the largest :math:`\theta` that keeps
+  the ghost value of the given solution in :math:`[\min(c,f_0), \max(c,f_0)]`, and
+  returns the number of ghost values with :math:`\theta < 1`.  Where the solution
+  is smooth, :math:`\theta = 1`.
+
+* :cpp:`tightenCFLimiter` sets each weight to the smaller of its current value and
+  the one :cpp:`computeCFLimiter` would give, and returns the number of weights
+  that decreased (by more than :math:`10^{-6}`).  A return value of 0 means that the
+  operator is unchanged and that its weights bound the ghost values of the given
+  solution.
+
+* :cpp:`resetCFLimiter` sets the weights back to 1.
+
+Nothing else changes the weights.  :cpp:`MLMG::solve`, :cpp:`MLMG::apply`,
+:cpp:`MLMG::compResidual`, :cpp:`MLMG::getFluxes` and :cpp:`GMRESMLMG` all use the
+weights the operator holds, so each solve is linear and the fluxes are those of the
+operator that was solved.  The bound then holds for the ghost values of the
+solution the weights were computed from, not necessarily for the solution of the
+next solve.  The iteration that makes it hold for the solution is left to the
+application, which can choose how to update the weights and when to stop, e.g.,
+
+.. highlight:: c++
+
+::
+
+    op.setCFLimiter(true);
+    mlmg.solve(sol, rhs, tol_rel, tol_abs);
+    for (int it = 0; it < max_outer; ++it) {
+        if (op.tightenCFLimiter(GetVecOfConstPtrs(sol)) == 0) { break; }
+        mlmg.solve(sol, rhs, tol_rel, tol_abs); // from the current solution
+    }
+
+The limiter is meant for bounded fields; it is not supported with EB or for tensor
+operators, and only the extrapolation normal to the boundary is limited.  See
 ``amrex/Tests/LinearSolvers/CFLimiter``.
 
 Nodal Divergence at Domain Boundaries

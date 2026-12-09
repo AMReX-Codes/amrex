@@ -311,9 +311,6 @@ void GMRESMLMGT<MF>::solve (Vector<MF*> const& a_sol, Vector<MF const*> const& a
     auto cor = makeVecLHS();
 
     m_mlmg->apply(GetVecOfPtrs(res), a_sol); // res = L(sol)
-    // The operator (incl. any coarse/fine limiter weights) is frozen at this
-    // apply for the GMRES iterations; MLMG::getFluxes after the solve uses it.
-    m_linop->saveCFLimiter();
     // res = L(sol) - rhs
     bool need_to_scale_rhs = m_linop->scaleRHS(0,nullptr);
     for (int ilev = 0; ilev < m_nlevels; ++ilev) {

@@ -15,14 +15,17 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        CMDLINE_PARAMS_AFTER_INPUTS ${_ctest_params})
 
     # smooth: the limiter must not change the solution
-    # gmres: the same with GMRESMLMG (limiter weights frozen, no re-solves)
+    # gmres: the steep case with GMRESMLMG as the linear solver
+    # newmlmg: the steep case with a new MLMG object for each solve
     set(_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/${D}d)
-    foreach (_case IN ITEMS smooth gmres)
+    foreach (_case IN ITEMS smooth gmres newmlmg)
         set(_name LinearSolvers_CFLimiter_${_case}_${D}d)
         if (_case STREQUAL "smooth")
             set(_args steep=0)
-        else ()
+        elseif (_case STREQUAL "gmres")
             set(_args use_gmres=1)
+        else ()
+            set(_args new_mlmg=1)
         endif ()
         set(_cmd ${_exe_dir}/Test_LinearSolvers_CFLimiter_${D}d inputs ${_ctest_params} ${_args})
         if (AMReX_MPI AND NOT AMReX_OMP)
