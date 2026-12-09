@@ -787,10 +787,9 @@ private:
     int finest_amr_lev;
 
     bool linop_prepared = false;
-    Long solve_called = 0;
-
     //! getFluxes after a solve keeps the solve's coarse/fine limiter weights
     bool m_cf_keep_limiter = false;
+    Long solve_called = 0;
 
     //! One MLMG solve; solve() repeats it for the coarse/fine limiter
     template <typename AMF>
