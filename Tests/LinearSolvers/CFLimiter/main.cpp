@@ -17,13 +17,16 @@
 //   solution is the same as without it.
 //
 // Both solves are done; the test fails if the limited solution is negative
-// (steep = 1) or differs from the unlimited one (steep = 0).  The residual of
-// the limited solution with the weights recomputed from it (MLMG::apply) is
-// printed as well.
+// (steep = 1) or differs from the unlimited one (steep = 0).  The residual of the limited solution
+// with the weights recomputed from it (MLMG::apply) is printed as well.
+// use_gmres = 1 solves with GMRESMLMG instead (weights frozen at the initial
+// solution, here zero, so the limiter is inactive); the run must complete and
+// the smooth solution must not change.
 
 #include <AMReX.H>
 #include <AMReX_MLABecLaplacian.H>
 #include <AMReX_MLMG.H>
+#include <AMReX_GMRES_MLMG.H>
 #include <AMReX_MultiFab.H>
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_ParmParse.H>
@@ -42,6 +45,7 @@ struct Params {
     int steep = 1;
     int max_outer_iters = 10;
     int verbose = 1;
+    int use_gmres = 0;
     Real dt_factor = Real(1.0);  // dt = dt_factor * dx_fine^2
 };
 
@@ -84,7 +88,13 @@ solve (Params const& p, Vector<Geometry> const& geom, Vector<BoxArray> const& gr
     MLMG mlmg(op);
     mlmg.setVerbose(p.verbose);
     const Real tol_rel = std::is_same_v<Real,double> ? Real(1.e-11) : Real(1.e-5);
-    mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), tol_rel, Real(0.0));
+    if (p.use_gmres != 0) {
+        GMRESMLMG gmsolver(mlmg);
+        gmsolver.setVerbose(p.verbose);
+        gmsolver.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), tol_rel, Real(0.0));
+    } else {
+        mlmg.solve(GetVecOfPtrs(phi), GetVecOfConstPtrs(rhs), tol_rel, Real(0.0));
+    }
 
     // Residual with the limiter weights recomputed from the solution
     Vector<MultiFab> lap(nlevs);
@@ -118,6 +128,7 @@ int main (int argc, char* argv[])
             pp.query("max_outer_iters", p.max_outer_iters);
             pp.query("verbose", p.verbose);
             pp.query("dt_factor", p.dt_factor);
+            pp.query("use_gmres", p.use_gmres);
         }
 
         const int nlevs = 2;
@@ -191,7 +202,7 @@ int main (int argc, char* argv[])
                        << res_on << "\n";
 
         const Real tol = std::is_same_v<Real,double> ? Real(1.e-12) : Real(1.e-6);
-        if (steep && min_on < -tol) {
+        if (steep && p.use_gmres == 0 && min_on < -tol) {
             amrex::Print() << "FAILED: the limited solution is negative\n";
             status = 1;
         }

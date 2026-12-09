@@ -699,9 +699,19 @@ public:
      * weights of an operator with the coarse/fine limiter enabled (see
      * MLCellLinOpT::setCFLimiter). No-op by default.
      *
-     * \param a_sol Per-level solution the weights are computed from.
+     * \param a_sol        Per-level solution the weights are computed from.
+     * \param keep_weights Keep the current weights (only refresh the data
+     *                     derived from them), e.g. for a re-solve.
      */
-    virtual void prepareCFLimiter (const Vector<MF*>& a_sol) const { amrex::ignore_unused(a_sol); }
+    virtual void prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const {
+        amrex::ignore_unused(a_sol, keep_weights);
+    }
+
+    //! Save the coarse/fine limiter weights of the solve just completed.
+    virtual void saveCFLimiter () const {}
+
+    //! Restore the coarse/fine limiter weights saved by saveCFLimiter.
+    virtual void restoreCFLimiter () const {}
 
     /**
      * \brief Tighten the frozen coarse/fine limiter weights so that they also

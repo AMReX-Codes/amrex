@@ -157,8 +157,10 @@ public:
     void setCFLimiter (bool flag, int max_outer_iters = 10);
     [[nodiscard]] bool hasCFLimiter () const noexcept { return m_cf_limit; }
 
-    void prepareCFLimiter (const Vector<MF*>& a_sol) const override;
+    void prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const override;
     Long updateCFLimiter (const Vector<MF*>& a_sol) const override;
+    void saveCFLimiter () const override;
+    void restoreCFLimiter () const override;
     [[nodiscard]] int cfLimiterOuterIters () const override {
         return m_cf_limit ? m_cf_outer_iters : 0;
     }
@@ -167,6 +169,7 @@ public:
     enum struct CFLimiterMode {
         fresh,   //!< from the solution
         tighten, //!< min of the current weights and those from the solution
+        keep,    //!< keep the weights, refresh the smoother weights
         reset    //!< all 1 (limiter off)
     };
 
@@ -592,6 +595,7 @@ protected:
     bool m_cf_limit = false;
     int m_cf_outer_iters = 10;
     mutable Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta;
+    mutable Vector<std::unique_ptr<BndryRegisterT<MF>>> m_cf_theta_solve; // saved after a solve
 
     // boundary cell flags for covered, not_covered, outside_domain
     Vector<Vector<Array<MultiMask,2*AMREX_SPACEDIM> > > m_maskvals;
@@ -1360,32 +1364,67 @@ template <typename MF>
 void
 MLCellLinOpT<MF>::setCFLimiter (bool flag, int max_outer_iters)
 {
-    if (flag) {
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->isTensorOp(),
-            "MLCellLinOp::setCFLimiter: not supported for tensor operators");
-#ifdef AMREX_USE_EB
-        if (!this->m_factory.empty() && !this->m_factory[0].empty()) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                dynamic_cast<EBFArrayBoxFactory const*>(this->m_factory[0][0].get()) == nullptr,
-                "MLCellLinOp::setCFLimiter: not supported with EB");
-        }
-#endif
-    }
     m_cf_limit = flag;
     m_cf_outer_iters = amrex::max(0, max_outer_iters);
 }
 
 template <typename MF>
 void
-MLCellLinOpT<MF>::prepareCFLimiter (const Vector<MF*>& a_sol) const
+MLCellLinOpT<MF>::prepareCFLimiter (const Vector<MF*>& a_sol, bool keep_weights) const
 {
     if (m_cf_limit) {
-        computeCFLimiter(a_sol, CFLimiterMode::fresh);
+        const bool have = !m_cf_theta.empty();
+        computeCFLimiter(a_sol, (keep_weights && have) ? CFLimiterMode::keep
+                                                       : CFLimiterMode::fresh);
     } else if (!m_cf_theta.empty()) {
         // Turned off since the last use: restore the smoother weights.
         computeCFLimiter(a_sol, CFLimiterMode::reset);
         m_cf_theta.clear();
+        m_cf_theta_solve.clear();
     }
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::saveCFLimiter () const
+{
+    if (!m_cf_limit) { return; }
+    m_cf_theta_solve.resize(m_cf_theta.size());
+    for (int amrlev = 1; amrlev < static_cast<int>(m_cf_theta.size()); ++amrlev) {
+        auto const& src = m_cf_theta[amrlev];
+        auto& dst = m_cf_theta_solve[amrlev];
+        if (!src) { dst.reset(); continue; }
+        if (!dst || dst->boxes() != src->boxes()
+            || dst->DistributionMap() != src->DistributionMap()
+            || (*dst)[Orientation(0,Orientation::low)].nComp()
+               != (*src)[Orientation(0,Orientation::low)].nComp())
+        {
+            dst = std::make_unique<BndryRegisterT<MF>>
+                (src->boxes(), src->DistributionMap(), 0, 1, 0,
+                 (*src)[Orientation(0,Orientation::low)].nComp());
+        }
+        for (OrientationIter oit; oit; ++oit) {
+            const Orientation ori = oit();
+            const int nc = (*src)[ori].nComp();
+            for (MFIter mfi((*src)[ori].multiFab()); mfi.isValid(); ++mfi) {
+                auto const& a = (*src)[ori].const_array(mfi);
+                auto const& b = (*dst)[ori].array(mfi);
+                AMREX_HOST_DEVICE_PARALLEL_FOR_4D(mfi.fabbox(), nc, i, j, k, n,
+                {
+                    b(i,j,k,n) = a(i,j,k,n);
+                });
+            }
+        }
+    }
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::restoreCFLimiter () const
+{
+    if (!m_cf_limit || m_cf_theta_solve.size() != m_cf_theta.size()) { return; }
+    std::swap(m_cf_theta, m_cf_theta_solve);
+    saveCFLimiter(); // m_cf_theta_solve = m_cf_theta again
 }
 
 template <typename MF>
@@ -1401,11 +1440,23 @@ Long
 MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const
 {
     BL_PROFILE("MLCellLinOp::computeCFLimiter()");
+    if (mode != CFLimiterMode::reset) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->isTensorOp(),
+            "MLCellLinOp: the coarse/fine limiter is not supported for tensor operators");
+#ifdef AMREX_USE_EB
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(0,0)) == nullptr,
+            "MLCellLinOp: the coarse/fine limiter is not supported with EB");
+#endif
+    }
     const int ncomp = this->getNComp();
     const int imaxorder = this->maxorder;
     const int mglev = 0;
     const bool tighten = (mode == CFLimiterMode::tighten);
+    const bool keep = (mode == CFLimiterMode::keep);
     const bool reset = (mode == CFLimiterMode::reset);
+    // Bound tolerance relative to max(|c|,|f0|): roundoff must not trip it
+    const RT rtol = amrex::max(RT(1.e-12), RT(64)*std::numeric_limits<RT>::epsilon());
     m_cf_theta.resize(this->m_num_amr_levels);
 
     ReduceOps<ReduceOpSum, ReduceOpSum> reduce_op;
@@ -1415,16 +1466,17 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
     for (int amrlev = 1; amrlev < this->m_num_amr_levels; ++amrlev)
     {
         auto& theta_reg = m_cf_theta[amrlev];
-        if (!theta_reg || theta_reg->boxes() != this->m_grids[amrlev][mglev]) {
+        if (!theta_reg || theta_reg->boxes() != this->m_grids[amrlev][mglev]
+            || theta_reg->DistributionMap() != this->m_dmap[amrlev][mglev]
+            || (*theta_reg)[Orientation(0,Orientation::low)].nComp() != ncomp)
+        {
             theta_reg = std::make_unique<BndryRegisterT<MF>>
                 (this->m_grids[amrlev][mglev], this->m_dmap[amrlev][mglev], 0, 1, 0, ncomp);
-            if (tighten) {
-                for (OrientationIter oit; oit; ++oit) { (*theta_reg)[oit()].setVal(RT(1.0)); }
-            }
+            for (OrientationIter oit; oit; ++oit) { (*theta_reg)[oit()].setVal(RT(1.0)); }
         }
 
         // Coarse values from the current coarse solution
-        if (!reset) { updateSolBC(amrlev, *a_sol[amrlev-1]); }
+        if (!reset && !keep) { updateSolBC(amrlev, *a_sol[amrlev-1]); }
 
         const MF& sol = *a_sol[amrlev];
         const auto& maskvals = m_maskvals[amrlev][mglev];
@@ -1447,7 +1499,7 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
                 const int idim = ori.coordDir();
                 const auto& th = (*theta_reg)[ori].array(mfi);
                 const Box bbx = amrex::adjCell(vbx, ori);
-                if (!tighten) {
+                if (!tighten && !keep) {
                     AMREX_HOST_DEVICE_PARALLEL_FOR_4D(bbx, ncomp, i, j, k, n,
                     {
                         th(i,j,k,n) = RT(1.0);
@@ -1470,7 +1522,7 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
                 const auto& mask = maskvals[ori].const_array(mfi);
                 const auto& f = undrrelxr[ori].array(mfi);
                 Array4<RT const> bv;
-                if (!reset) { bv = m_bndry_sol[amrlev]->bndryValues(ori).const_array(mfi); }
+                if (!reset && !keep) { bv = m_bndry_sol[amrlev]->bndryValues(ori).const_array(mfi); }
 
                 reduce_op.eval(bbx, reduce_data,
                 [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept -> ReduceTuple
@@ -1480,8 +1532,8 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
                     const IntVect ivb(AMREX_D_DECL(i,j,k));
                     IntVect iv1 = ivb; iv1[idim] += s;
                     for (int n = 0; n < ncomp; ++n) {
-                        RT theta = RT(1.0);
-                        if (!reset) {
+                        RT theta = keep ? th(ivb,n) : RT(1.0);
+                        if (!reset && !keep) {
                             const RT c  = bv(ivb,n);
                             const RT f0 = phi(iv1,n);
                             RT gh = ch[0]*c;
@@ -1492,9 +1544,9 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
                             const RT gl = cl[0]*c + cl[1]*f0; // in [c, f0]
                             const RT lo = amrex::min(c, f0);
                             const RT hi = amrex::max(c, f0);
-                            const RT tol = RT(1.e-12) * amrex::max(amrex::max(amrex::Math::abs(c),
-                                                                              amrex::Math::abs(f0)),
-                                                                   std::numeric_limits<RT>::min());
+                            const RT tol = rtol * amrex::max(amrex::max(amrex::Math::abs(c),
+                                                                        amrex::Math::abs(f0)),
+                                                             std::numeric_limits<RT>::min());
                             if (gh > hi + tol) {
                                 theta = (hi-gl)/(gh-gl);
                             } else if (gh < lo - tol) {
@@ -1502,12 +1554,18 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
                             }
                             theta = amrex::max(RT(0.0), amrex::min(RT(1.0), theta));
                             if (tighten) {
+                                // Commit (and count) only decreases above a
+                                // threshold, so that no count means the
+                                // operator is unchanged
                                 const RT old = th(ivb,n);
-                                if (theta < old - RT(1.e-6)) { ++ndec; }
-                                theta = amrex::min(theta, old);
+                                if (theta < old - RT(1.e-6)) {
+                                    ++ndec;
+                                } else {
+                                    theta = old;
+                                }
                             }
-                            if (theta < RT(1.0)) { ++nlim; }
                         }
+                        if (!reset && theta < RT(1.0)) { ++nlim; }
                         th(ivb,n) = theta;
                         // Smoother: weight of the first interior cell in the ghost value
                         f(iv1,n) = theta*ch[1] + (RT(1.0)-theta)*cl[1];
@@ -1521,8 +1579,8 @@ MLCellLinOpT<MF>::computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode
     auto hv = reduce_data.value(reduce_op);
     Long nlim = amrex::get<0>(hv);
     Long ndec = amrex::get<1>(hv);
-    ParallelDescriptor::ReduceLongSum({nlim, ndec});
-    if (this->verbose >= 2 && !reset) {
+    ParallelAllReduce::Sum<Long>({nlim, ndec}, ParallelContext::CommunicatorSub());
+    if (this->verbose >= 2 && !reset && !keep) {
         amrex::Print() << "MLCellLinOp: coarse/fine limiter active at " << nlim
                        << " ghost values\n";
     }

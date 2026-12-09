@@ -690,12 +690,14 @@ largest value that keeps it in :math:`[\min(c,f_0), \max(c,f_0)]`.  Where the
 solution is smooth, :math:`\theta = 1` and the operator and the solution are the
 same as without the limiter.  :math:`\theta` is computed from the solution at the
 start of each solve and frozen during it, so each MLMG solve is linear;
-:cpp:`MLMG::solve` then tightens :math:`\theta` from the solution and solves again
-from it until no :math:`\theta` decreases, at most :cpp:`max_outer_iters` times.
-:cpp:`MLMG::getFluxes` without a solution argument uses the final :math:`\theta` of
-the solve; :cpp:`MLMG::apply`, :cpp:`MLMG::compResidual` and :cpp:`MLMG::getFluxes`
-with a solution argument compute it from the given solution, and :cpp:`GMRESMLMG`
-uses the :math:`\theta` of the initial solution without outer passes.  The limiter is meant
+:cpp:`MLMG::solve` then tightens :math:`\theta` from the solution (it only
+decreases) and solves again from it with the tightened :math:`\theta` until no
+:math:`\theta` decreases (by more than :math:`10^{-6}`), at most
+:cpp:`max_outer_iters` times.  :cpp:`MLMG::getFluxes` without a solution argument
+uses the final :math:`\theta` of the last solve; :cpp:`MLMG::apply`,
+:cpp:`MLMG::compResidual` and :cpp:`MLMG::getFluxes` with a solution argument
+compute it from the given solution.  :cpp:`GMRESMLMG` freezes :math:`\theta` at
+its initial solution: neither its operator nor its MLMG preconditioner changes it.  The limiter is meant
 for bounded fields; it is not supported with EB or for tensor operators, and only
 the extrapolation normal to the boundary is limited.  See
 ``amrex/Tests/LinearSolvers/CFLimiter``.
