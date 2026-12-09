@@ -165,7 +165,7 @@ int main (int argc, char* argv[])
                     IntVect iv(AMREX_D_DECL(i,j,k));
                     Real r2 = Real(0.0);
                     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                        const Real x = (iv[d] + Real(0.5))*dx[d] - Real(0.5);
+                        const Real x = (static_cast<Real>(iv[d]) + Real(0.5))*dx[d] - Real(0.5);
                         r2 += x*x;
                     }
                     const Real r = std::sqrt(r2);
