@@ -163,13 +163,34 @@ public:
         return m_cf_limit ? m_cf_outer_iters : 0;
     }
 
-    /// \cond
-    // Public because they contain device lambdas (nvcc).
-    enum struct CFLimiterMode { fresh, tighten, reset };
+    //! How computeCFLimiter sets the limiter weights.
+    enum struct CFLimiterMode {
+        fresh,   //!< from the solution
+        tighten, //!< min of the current weights and those from the solution
+        reset    //!< all 1 (limiter off)
+    };
+
+    /**
+     * \brief Compute the coarse/fine limiter weights and the matching smoother
+     * weights (public because it contains a device lambda).
+     *
+     * \param a_sol Per-level solution the weights are computed from.
+     * \param mode  How the weights are set.
+     * \return Number of ghost values (summed over ranks) whose weight decreased.
+     */
     Long computeCFLimiter (const Vector<MF*>& a_sol, CFLimiterMode mode) const;
+
+    /**
+     * \brief Overwrite the coarse/fine ghost values of \p in with the limited
+     * ones (public because it contains a device lambda).
+     *
+     * \param amrlev  AMR level (> 0), multigrid level 0.
+     * \param in      Data whose ghost cells are filled.
+     * \param bc_mode Homogeneous or inhomogeneous boundary values.
+     * \param bndry   Boundary values for the inhomogeneous case.
+     */
     void applyCFLimiter (int amrlev, MF& in, BCMode bc_mode,
                          const MLMGBndryT<MF>* bndry) const;
-    /// \endcond
     /**
      * \brief Refresh stored correction BC data from coarse inputs.
      *
