@@ -19,6 +19,8 @@ module amrex_boxarray_module
      generic   :: assignment(=) => amrex_boxarray_assign, amrex_boxarray_install  ! shallow copy
      procedure :: clone         => amrex_boxarray_clone    ! deep copy
      procedure :: move          => amrex_boxarray_move     ! transfer ownership
+     procedure :: coarsen       => amrex_boxarray_coarsen
+     procedure :: refine        => amrex_boxarray_refine
      generic   :: maxSize       => amrex_boxarray_maxsize_int, &  ! make the boxes smaller
           &                        amrex_boxarray_maxsize_int3, amrex_boxarray_maxsize_iv
      procedure :: nboxes        => amrex_boxarray_nboxes
@@ -84,6 +86,20 @@ module amrex_boxarray_module
        type(c_ptr) :: bao
        type(c_ptr), value :: bai
      end subroutine amrex_fi_clone_boxarray
+
+     subroutine amrex_fi_coarsen_boxarray (ba, rr) bind(c)
+       import
+       implicit none
+       type(c_ptr) :: ba
+       integer, value :: rr
+     end subroutine
+
+     subroutine amrex_fi_refine_boxarray (ba, rr) bind(c)
+       import
+       implicit none
+       type(c_ptr) :: ba
+       integer, value :: rr
+     end subroutine
 
      subroutine amrex_fi_boxarray_maxsize (ba,s) bind(c)
        import
@@ -202,6 +218,18 @@ contains
     src%owner = .false.
     src%p = c_null_ptr
   end subroutine amrex_boxarray_move
+
+  subroutine amrex_boxarray_coarsen (this, rr)
+    class(amrex_boxarray) :: this
+    integer, intent(in) :: rr
+    call amrex_fi_coarsen_boxarray(this%p, rr)
+  end subroutine amrex_boxarray_coarsen
+
+  subroutine amrex_boxarray_refine (this, rr)
+    class(amrex_boxarray) :: this
+    integer, intent(in) :: rr
+    call amrex_fi_refine_boxarray(this%p, rr)
+  end subroutine amrex_boxarray_refine
 
   subroutine amrex_boxarray_maxsize_int (this, s)
     class(amrex_boxarray) :: this
