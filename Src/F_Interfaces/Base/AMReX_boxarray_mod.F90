@@ -220,13 +220,13 @@ contains
   end subroutine amrex_boxarray_move
 
   subroutine amrex_boxarray_coarsen (this, rr)
-    class(amrex_boxarray) :: this
+    class(amrex_boxarray), intent(inout) :: this
     integer, intent(in) :: rr
     call amrex_fi_coarsen_boxarray(this%p, rr)
   end subroutine amrex_boxarray_coarsen
 
   subroutine amrex_boxarray_refine (this, rr)
-    class(amrex_boxarray) :: this
+    class(amrex_boxarray), intent(inout) :: this
     integer, intent(in) :: rr
     call amrex_fi_refine_boxarray(this%p, rr)
   end subroutine amrex_boxarray_refine
