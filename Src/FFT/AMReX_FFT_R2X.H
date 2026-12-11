@@ -274,7 +274,8 @@ R2X<T>::R2X (Box const& domain,
         // x-fft: r2c(m_rx->m_cx)
         m_dom_cx = Box(IntVect(0), IntVect(AMREX_D_DECL(domain.length(0)/2,
                                                         domain.bigEnd(1),
-                                                        domain.bigEnd(2))));
+                                                        domain.bigEnd(2))),
+                       domain.ixType()); // same type as the boxes of m_cx
         BoxList bl = bax.boxList();
         for (auto & b : bl) {
             b.setBig(0, m_dom_cx.bigEnd(0));

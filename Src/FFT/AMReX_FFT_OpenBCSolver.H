@@ -145,6 +145,9 @@ template <typename T>
 Box OpenBCSolver<T>::make_grown_domain (Box const& domain, IntVect const& padded_len,
                                         Info const& info)
 {
+    // Checked here because this runs before the R2C member is built.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!info.oned_mode,
+        "FFT::OpenBCSolver does not support FFT::Info::oned_mode");
     IntVect len = padded_len;
     int ndims = AMREX_SPACEDIM;
 #if (AMREX_SPACEDIM == 3)
@@ -178,9 +181,9 @@ OpenBCSolver<T>::OpenBCSolver (Box const& domain, Info const& info)
         auto gdom = make_grown_domain(domain, m_padded_length, m_info);
         gdom.enclosedCells(2);
         gdom.setSmall(2, 0);
-        int nprocs = std::min({ParallelContext::NProcsSub(),
-                               m_info.nprocs,
-                               m_domain.length(2)});
+        // One plane of G on each rank that has spectral data. This is not
+        // the number of z points: a nodal z is decomposed by cells.
+        int nprocs = m_r2c.getSpectralData().first->size();
         gdom.setBig(2, nprocs-1);
         m_r2c_green = std::make_unique<R2C<T>>(gdom,m_info);
         auto [sd, ord] = m_r2c_green->getSpectralData();
