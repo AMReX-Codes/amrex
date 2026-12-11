@@ -396,6 +396,9 @@ int main (int argc, char* argv[])
             test_convolution(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size);
             // A domain that does not start at zero.
             test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size);
+            // A non-cubic domain with odd lengths.
+            test_convolution(Box(IntVect(AMREX_D_DECL(-2,1,3)),
+                                 IntVect(AMREX_D_DECL(14,13,9))), max_grid_size);
 
 #if (AMREX_SPACEDIM == 3)
             test_twod_mode(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size);

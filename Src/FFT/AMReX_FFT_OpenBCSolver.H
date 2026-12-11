@@ -64,6 +64,10 @@ public:
     /**
      * \brief Solve for \p phi given right-hand side \p rho.
      *
+     * Only cells inside the domain are computed. Values in ghost cells of
+     * \p phi outside the domain are unspecified. To get the solution there,
+     * build the solver on a grown domain, as PoissonOpenBC does.
+     *
      * \param phi Solution MultiFab (overwritten in place).
      * \param rho Right-hand-side MultiFab.
      */
@@ -163,7 +167,8 @@ OpenBCSolver<T>::OpenBCSolver (Box const& domain, Info const& info)
       m_info(info),
       m_padded_length(OpenBCSolver<T>::make_padded_length(domain, info)),
       m_r2c(OpenBCSolver<T>::make_grown_domain(domain, m_padded_length, info),
-            m_info.setDomainStrategy(FFT::DomainStrategy::slab))
+            m_info.setDomainStrategy(FFT::DomainStrategy::slab),
+            (AMREX_SPACEDIM == 3) && !info.twod_mode)
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_info.batch_size == 1,
         "FFT::OpenBCSolver does not support FFT::Info::batch_size > 1");
@@ -257,7 +262,11 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
     if (m_info.twod_mode) {
         m_r2c_green->forward(m_r2c_green->m_rx);
     } else {
+        // In 3D, m_rx holds the lower half in z only. The upper half is its
+        // mirror image.
+        m_r2c.m_openbc_mirror = m_r2c.m_openbc_half;
         m_r2c.forward(m_r2c.m_rx);
+        m_r2c.m_openbc_mirror = false;
     }
 
     if (!m_info.twod_mode) {
@@ -272,8 +281,6 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
                 amrex::Abort("FFT::OpenBCSolver: how did this happen");
             }
         }
-
-        m_r2c.prepare_openbc();
     }
 }
 
@@ -328,9 +335,7 @@ void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
     inmf.setVal(T(0));
     inmf.ParallelCopy(rho, 0, 0, 1);
 
-    m_r2c.m_openbc_half = (AMREX_SPACEDIM == 3) && !m_info.twod_mode;
     m_r2c.forward(inmf);
-    m_r2c.m_openbc_half = false;
 
     auto scaling_factor = m_r2c.scalingFactor();
 
@@ -364,9 +369,7 @@ void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
         }
     }
 
-    m_r2c.m_openbc_half = (AMREX_SPACEDIM == 3) && !m_info.twod_mode;
     m_r2c.backward_doit(phi, phi.nGrowVect());
-    m_r2c.m_openbc_half = false;
 }
 
 }
