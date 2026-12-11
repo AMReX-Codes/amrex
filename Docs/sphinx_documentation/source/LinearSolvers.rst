@@ -667,6 +667,69 @@ to 3. With embedded boundaries, AlgMG, PETSc and hypre's IJ interface support
 orders up to 3. MLMG lowers a higher order to what the solver supports, and the
 operator keeps that order afterwards.
 
+Bound-Preserving Coarse-Fine Boundaries
+---------------------------------------
+
+With :cpp:`maxorder` > 2 the extrapolated ghost value at a coarse-fine boundary can
+lie outside the range of the coarse value :math:`c` and the first fine value
+:math:`f_0`.  Next to a steep fine profile (e.g., a sharp front two or three fine
+cells inside the coarse-fine boundary) the face flux then has the wrong sign: it
+drains coarse cells that hold almost nothing, and a non-negative field, such as a
+mass fraction in an implicit diffusion step, turns negative.  The cell-centered
+operators (e.g., :cpp:`MLABecLaplacian` and :cpp:`MLPoisson`) have an opt-in limiter,
+
+.. highlight:: c++
+
+::
+
+    void setCFLimiter (bool flag);
+    Long computeCFLimiter (const Vector<MF const*>& sol);
+    Long tightenCFLimiter (const Vector<MF const*>& sol);
+    void resetCFLimiter ();
+
+With it, each coarse-fine ghost value (per cell and component) is
+:math:`\theta g_{high} + (1-\theta) g_{linear}`, with a weight
+:math:`\theta \in [0,1]` held by the operator.  The weights are 1, and the operator
+is the same as without the limiter, until one of the following calls sets them from
+a solution (after :cpp:`setLevelBC` has been called on every level):
+
+* :cpp:`computeCFLimiter` sets each weight to the largest :math:`\theta` that keeps
+  the ghost value of the given solution in :math:`[\min(c,f_0), \max(c,f_0)]`, and
+  returns the number of ghost values with :math:`\theta < 1`.  Where the solution
+  is smooth, :math:`\theta = 1`.
+
+* :cpp:`tightenCFLimiter` sets each weight to the smaller of its current value and
+  the one :cpp:`computeCFLimiter` would give, and returns the number of weights
+  that decreased (by more than :math:`10^{-6}`).  A return value of 0 means that the
+  operator is unchanged and that its weights bound the ghost values of the given
+  solution.
+
+* :cpp:`resetCFLimiter` sets the weights back to 1.
+
+Nothing else changes the weights.  :cpp:`MLMG::solve`, :cpp:`MLMG::apply`,
+:cpp:`MLMG::compResidual`, :cpp:`MLMG::getFluxes` and :cpp:`GMRESMLMG` all use the
+weights the operator holds, so each solve is linear and the fluxes are those of the
+operator that was solved.  The bound then holds for the ghost values of the
+solution the weights were computed from, not necessarily for the solution of the
+next solve.  The iteration that makes it hold for the solution is left to the
+application, which can choose how to update the weights and when to stop, e.g.,
+
+.. highlight:: c++
+
+::
+
+    op.setCFLimiter(true);
+    mlmg.solve(sol, rhs, tol_rel, tol_abs);
+    for (int it = 0; it < max_outer; ++it) {
+        if (op.tightenCFLimiter(GetVecOfConstPtrs(sol)) == 0) { break; }
+        mlmg.solve(sol, rhs, tol_rel, tol_abs); // from the current solution
+    }
+
+The limiter is meant for bounded fields; it is not supported with EB, for tensor
+operators or with mixed precision (:cpp:`LPInfo::setMixedPrecision`), and only the
+extrapolation normal to the boundary is limited.  See
+``amrex/Tests/LinearSolvers/CFLimiter``.
+
 Nodal Divergence at Domain Boundaries
 =====================================
 
