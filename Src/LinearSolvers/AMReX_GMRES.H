@@ -146,7 +146,9 @@ public:
     /**
      * \brief Cap the number of iterations performed by solve().
      *
-     * \param niters Maximum iterations; negative preserves the previous limit.
+     * \param niters Maximum number of iterations (default 2000), used when
+     *               solve() is not given \p a_its. With a value <= 0,
+     *               solve() does no iteration.
      */
     void setMaxIters (int niters) { m_maxiter = niters; }
 

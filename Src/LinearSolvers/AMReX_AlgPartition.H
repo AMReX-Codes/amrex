@@ -41,7 +41,8 @@ public:
     //! Replace the partition, taking ownership of \p rows.
     void define (Vector<Long>&& rows);
 
-    //! True if the partition contains no rows.
+    //! True if the partition has not been defined. A defined partition with
+    //! no rows is not empty.
     [[nodiscard]] bool empty () const { return m_ref->m_row.empty(); }
 
     //! Starting global row index owned by rank \p i.
