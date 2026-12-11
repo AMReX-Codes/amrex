@@ -154,7 +154,8 @@ public:
      *
      * Intended for bounded fields (mass fractions, concentrations) in scalar
      * cell-centered operators (MLABecLaplacian, MLPoisson).  Not supported
-     * with EB or for tensor operators.  Applied on AMR levels > 0, normal
+     * with EB, for tensor operators or with mixed precision
+     * (LPInfo::setMixedPrecision).  Applied on AMR levels > 0, normal
      * direction only (the tangential interpolation of the coarse values is
      * not limited).
      *
@@ -1395,6 +1396,8 @@ template <typename MF>
 void
 MLCellLinOpT<MF>::setCFLimiter (bool flag)
 {
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!flag || !this->info.mixed_precision,
+        "MLCellLinOp: the coarse/fine limiter is not supported with mixed precision");
     if (!flag) { resetCFLimiter(); }
     m_cf_limit = flag;
 }
@@ -1435,6 +1438,9 @@ MLCellLinOpT<MF>::setCFLimiterWeights (const Vector<MF const*>& a_sol, CFLimiter
     if (mode != CFLimiterMode::reset) {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->isTensorOp(),
             "MLCellLinOp: the coarse/fine limiter is not supported for tensor operators");
+        // Also checked here for an operator defined after setCFLimiter(true)
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->info.mixed_precision,
+            "MLCellLinOp: the coarse/fine limiter is not supported with mixed precision");
 #ifdef AMREX_USE_EB
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
             dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(0,0)) == nullptr,

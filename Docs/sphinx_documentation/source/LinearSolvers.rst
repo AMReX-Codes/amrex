@@ -725,8 +725,9 @@ application, which can choose how to update the weights and when to stop, e.g.,
         mlmg.solve(sol, rhs, tol_rel, tol_abs); // from the current solution
     }
 
-The limiter is meant for bounded fields; it is not supported with EB or for tensor
-operators, and only the extrapolation normal to the boundary is limited.  See
+The limiter is meant for bounded fields; it is not supported with EB, for tensor
+operators or with mixed precision (:cpp:`LPInfo::setMixedPrecision`), and only the
+extrapolation normal to the boundary is limited.  See
 ``amrex/Tests/LinearSolvers/CFLimiter``.
 
 Nodal Divergence at Domain Boundaries
