@@ -667,6 +667,10 @@ to 3. With embedded boundaries, AlgMG, PETSc and hypre's IJ interface support
 orders up to 3. MLMG lowers a higher order to what the solver supports, and the
 operator keeps that order afterwards.
 
+With :cpp:`MLEBTensorOp`, use :cpp:`maxorder = 2`.  With higher orders the
+viscous terms can be wrong in cut cells where the embedded boundary meets a
+domain boundary or a coarse-fine boundary, and solves may fail to converge.
+
 Bound-Preserving Coarse-Fine Boundaries
 ---------------------------------------
 
