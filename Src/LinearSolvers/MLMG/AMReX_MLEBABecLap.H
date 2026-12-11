@@ -240,6 +240,9 @@ public:
     //! EB discretization uses a non-cross stencil.
     bool isCrossStencil () const override { return false; }
 
+    //! Zero \p mf in overset-masked and EB covered cells so that GMRES ignores them.
+    void setDirichletNodesToZero (int amrlev, int mglev, MultiFab& mf) const override;
+
     //! Apply physical BCs to \p in on (\p amrlev,\p mglev) using the supplied BC metadata.
     void applyBC (int amrlev, int mglev, MultiFab& in, BCMode bc_mode, StateMode s_mode,
                           const MLMGBndry* bndry=nullptr, bool skip_fillboundary=false) const override;
