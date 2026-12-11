@@ -130,11 +130,17 @@ module amrex_multifab_module
      procedure :: dataPtr       => amrex_imultifab_dataptr
      generic   :: setval        => amrex_imultifab_setval, amrex_imultifab_setval_gv
      generic   :: copy          => amrex_imultifab_copy, amrex_imultifab_copy_cgv ! This copies the data
+     generic   :: parallel_copy => amrex_imultifab_parallel_copy, amrex_imultifab_parallel_copy_c, &
+                                   amrex_imultifab_parallel_copy_cg, amrex_imultifab_parallel_copy_cgv
      procedure, private :: amrex_imultifab_assign
      procedure, private :: amrex_imultifab_setval_gv
      procedure, private :: amrex_imultifab_setval
      procedure, private :: amrex_imultifab_copy
      procedure, private :: amrex_imultifab_copy_cgv
+     procedure, private :: amrex_imultifab_parallel_copy
+     procedure, private :: amrex_imultifab_parallel_copy_c
+     procedure, private :: amrex_imultifab_parallel_copy_cg
+     procedure, private :: amrex_imultifab_parallel_copy_cgv
      final :: amrex_imultifab_destroy
   end type amrex_imultifab
 
@@ -490,6 +496,23 @@ module amrex_multifab_module
        integer(c_int), value :: srccomp, dstcomp, nc
        integer(c_int), intent(in) :: ng(*)
      end subroutine amrex_fi_imultifab_copy
+
+     subroutine amrex_fi_imultifab_parallelcopy(dstmf, srcmf, srccomp, dstcomp, nc,&
+          srcng, dstng, geom) bind(c)
+       import
+       implicit none
+       type(c_ptr), value :: dstmf, srcmf, geom
+       integer(c_int), value :: srccomp, dstcomp, nc, srcng, dstng
+     end subroutine amrex_fi_imultifab_parallelcopy
+
+     subroutine amrex_fi_imultifab_parallelcopy_gv(dstmf, srcmf, srccomp, dstcomp, nc,&
+          srcng, dstng, geom) bind(c)
+       import
+       implicit none
+       type(c_ptr), value :: dstmf, srcmf, geom
+       integer(c_int), value :: srccomp, dstcomp, nc
+       integer, intent(in) :: srcng(*), dstng(*)
+     end subroutine amrex_fi_imultifab_parallelcopy_gv
 
      subroutine amrex_fi_imultifab_dataptr (imf, mfi, dp, lo, hi) bind(c)
        import
@@ -1305,6 +1328,38 @@ contains
     integer, intent(in) :: srccomp, dstcomp, nc, ng(*)
     call amrex_fi_imultifab_copy(this%p, srcmf%p, srccomp-1, dstcomp-1, nc, ng)
   end subroutine amrex_imultifab_copy_cgv
+
+  subroutine amrex_imultifab_parallel_copy (this, srcmf, geom)
+    class(amrex_imultifab) :: this
+    type(amrex_imultifab), intent(in) :: srcmf
+    type(amrex_geometry), intent(in) :: geom
+    call amrex_fi_imultifab_parallelcopy(this%p, srcmf%p, 0, 0, this%nc, 0, 0, geom%p)
+  end subroutine amrex_imultifab_parallel_copy
+
+  subroutine amrex_imultifab_parallel_copy_c (this, srcmf, srccomp, dstcomp, nc, geom)
+    class(amrex_imultifab) :: this
+    type(amrex_imultifab), intent(in) :: srcmf
+    type(amrex_geometry), intent(in) :: geom
+    integer, intent(in) :: srccomp, dstcomp, nc
+    call amrex_fi_imultifab_parallelcopy(this%p, srcmf%p, srccomp-1, dstcomp-1, nc, 0, 0, geom%p)
+  end subroutine amrex_imultifab_parallel_copy_c
+
+  subroutine amrex_imultifab_parallel_copy_cg (this, srcmf, srccomp, dstcomp, nc, srcng, dstng, geom)
+    class(amrex_imultifab) :: this
+    type(amrex_imultifab), intent(in) :: srcmf
+    type(amrex_geometry), intent(in) :: geom
+    integer, intent(in) :: srccomp, dstcomp, nc, srcng, dstng
+    call amrex_fi_imultifab_parallelcopy(this%p, srcmf%p, srccomp-1, dstcomp-1, nc, srcng, dstng, geom%p)
+  end subroutine amrex_imultifab_parallel_copy_cg
+
+  subroutine amrex_imultifab_parallel_copy_cgv (this, srcmf, srccomp, dstcomp, nc, srcng, dstng, geom)
+    class(amrex_imultifab) :: this
+    type(amrex_imultifab), intent(in) :: srcmf
+    type(amrex_geometry), intent(in) :: geom
+    integer, intent(in) :: srccomp, dstcomp, nc
+    integer, intent(in) :: srcng(*), dstng(*)
+    call amrex_fi_imultifab_parallelcopy_gv(this%p, srcmf%p, srccomp-1, dstcomp-1, nc, srcng, dstng, geom%p)
+  end subroutine amrex_imultifab_parallel_copy_cgv
 
   subroutine amrex_imultifab_setval_gv (this, val, icomp, ncomp, nghost)
     class(amrex_imultifab), intent(inout) :: this
