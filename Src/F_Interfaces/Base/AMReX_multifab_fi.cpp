@@ -249,6 +249,12 @@ extern "C" {
         }
     }
 
+    void amrex_fi_imultifab_copy (iMultiFab* dstmf, const iMultiFab* srcmf,
+                                 int srccomp, int dstcomp, int nc, const int* ng)
+    {
+        iMultiFab::Copy(*dstmf, *srcmf, srccomp, dstcomp, nc, IntVect(ng));
+    }
+
     void amrex_fi_imultifab_setval (iMultiFab* imf, int val, int ic, int nc, const int* ng)
     {
         imf->setVal(val, ic, nc, IntVect(ng));
