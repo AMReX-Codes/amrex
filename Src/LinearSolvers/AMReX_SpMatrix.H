@@ -1489,6 +1489,8 @@ void SpMatrix<T,Allocator>::startComm_tr (AlgPartition const& col_partition)
 
     Vector<MPI_Request> mpi_requests;
     mpi_requests.reserve(nprocs);
+    // send_counts holds the send buffers until the MPI_Waitall below.
+    m_comm_tr.send_counts.reserve(nprocs);
     if (m_csr_remote.nnz > 0) {
         Long it = 0;
         for (int iproc = 0; iproc < nprocs; ++iproc) {
@@ -1501,10 +1503,10 @@ void SpMatrix<T,Allocator>::startComm_tr (AlgPartition const& col_partition)
                 mpi_requests.push_back(MPI_REQUEST_NULL);
                 AMREX_ALWAYS_ASSERT(n < std::numeric_limits<int>::max());
                 std::array<int,2> nn{int(n), int(m_remote_cols_vv[iproc].size())};
-                BL_MPI_REQUIRE(MPI_Isend(nn.data(), 2, MPI_INT, iproc, mpi_tag,
-                                         mpi_comm, &(mpi_requests.back())));
                 m_comm_tr.send_to.push_back(iproc);
                 m_comm_tr.send_counts.push_back(nn);
+                BL_MPI_REQUIRE(MPI_Isend(m_comm_tr.send_counts.back().data(), 2, MPI_INT,
+                                         iproc, mpi_tag, mpi_comm, &(mpi_requests.back())));
             }
         }
     }
