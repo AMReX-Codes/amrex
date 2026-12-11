@@ -41,6 +41,16 @@ extern "C" {
         bao = new BoxArray(*bai);
     }
 
+    void amrex_fi_coarsen_boxarray (BoxArray*& ba, int rr)
+    {
+        ba->coarsen(rr);
+    }
+
+    void amrex_fi_refine_boxarray (BoxArray*& ba, int rr)
+    {
+        ba->refine(rr);
+    }
+
     void amrex_fi_boxarray_maxsize (BoxArray* ba, int sz[])
     {
         IntVect iv(AMREX_D_DECL(sz[0],sz[1],sz[2]));
