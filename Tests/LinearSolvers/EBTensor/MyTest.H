@@ -38,6 +38,8 @@ private:
     bool consolidation = true;
     int max_coarsening_level = 30;
     amrex::Real max_error = -1; // abort if a max-norm error exceeds it (if > 0)
+    bool use_gmres = false;
+    amrex::Real covered_rhs = 0; // rhs in covered cells; must not matter
 
     amrex::Geometry geom;
     amrex::BoxArray grids;
