@@ -235,6 +235,11 @@ changes only the internal FFT work arrays, not the user-provided
 :cpp:`MultiFab` domains. Users can disable it with
 :cpp:`FFT::Info::setOpenBCPadding(false)` or tune the factor count with
 :cpp:`FFT::Info::setOpenBCPaddingNumPrimeFactors(nfactors)`.
+:cpp:`FFT::OpenBCSolver::solve` computes the solution only inside the domain
+the solver was built on. Values in ghost cells of the solution outside that
+domain are unspecified. To get the solution there, build the solver on a grown
+domain, as
+:cpp:`FFT::PoissonOpenBC` does with its ``ngrow`` argument.
 
 .. highlight:: c++
 
