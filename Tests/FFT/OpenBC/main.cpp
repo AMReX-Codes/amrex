@@ -405,6 +405,9 @@ int main (int argc, char* argv[])
             // A domain whose z range is entirely negative.
             test_twod_mode(Box(IntVect(0,0,-n_cell), IntVect(n_cell-1,n_cell-1,-1)),
                            max_grid_size);
+            // Nodal with two z points: fewer z boxes than z points.
+            test_twod_mode(amrex::surroundingNodes(Box(IntVect(0), IntVect(n_cell-1,n_cell-1,0))),
+                           max_grid_size);
 #endif
         }
     }

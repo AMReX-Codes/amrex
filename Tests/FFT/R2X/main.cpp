@@ -256,12 +256,14 @@ int main (int argc, char* argv[])
 #if (AMREX_SPACEDIM == 2)
                 {Box(IntVect(0),IntVect(0,31)),
                  Box(IntVect(0),IntVect(31,0)),
-                 Box(IntVect(0),IntVect(31,15))};
+                 Box(IntVect(0),IntVect(31,15)),
+                 Box(IntVect(0),IntVect(31,15),IntVect(1))}; // nodal
 #else
                 {Box(IntVect(0),IntVect(0,31,15)),
                  Box(IntVect(0),IntVect(31,0,15)),
                  Box(IntVect(0),IntVect(31,15,0)),
-                 Box(IntVect(0),IntVect(31,15,7))};
+                 Box(IntVect(0),IntVect(31,15,7)),
+                 Box(IntVect(0),IntVect(31,15,7),IntVect(1))}; // nodal
 #endif
             Vector<std::pair<std::string,FFT::Info>> modes;
             modes.emplace_back("plain", test_info());
