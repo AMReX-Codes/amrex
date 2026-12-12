@@ -214,6 +214,13 @@ WriteGenericPlotfileHeaderHDF5 (hid_t fid,
     CreateWriteHDF5AttrInt(grp, "SpaceDim", 1, &ndim);
     H5Gclose(grp);
 
+    // The VisIt Chombo reader (avtChomboFileFormat) reads prob_lo from
+    // the root group only, and falls back to an origin of (0,0,0) when it is absent
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        lo[idim] = static_cast<double>(geom[0].ProbLo(idim));
+    }
+    CreateWriteHDF5AttrDouble(fid, "prob_lo", AMREX_SPACEDIM, lo);
+
     hid_t comp_dtype;
 
     comp_dtype = H5Tcreate (H5T_COMPOUND, 2 * AMREX_SPACEDIM * sizeof(int));
