@@ -1796,6 +1796,48 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
         cmf = & cfine;
     }
 
+    IntVect r2(2);
+    if (this->hasHiddenDimension()) { r2[this->hiddenDirection()] = 1; }
+    if (refratio != r2) {
+        // Linear interpolation for any ratio (semicoarsening, MLTerrainPoisson).
+        // Not reached with EB, which supports ratio 2 only.
+        auto const& fma = fine.arrays();
+        auto const& cma = cmf->const_arrays();
+        ParallelFor(fine, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+        {
+            IntVect const iv(AMREX_D_DECL(i,j,k));
+            IntVect const ic = amrex::coarsen(iv, refratio);
+            IntVect off;
+            GpuArray<RT,AMREX_SPACEDIM> w;
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                // fine cell center relative to coarse cell center, in units of 1/(2r)
+                int const s = 2*(iv[d]-ic[d]*refratio[d]) + 1 - refratio[d];
+                off[d] = (s > 0) ? 1 : ((s < 0) ? -1 : 0);
+                w[d] = RT(off[d]*s) / RT(2*refratio[d]);
+            }
+            RT r = 0;
+            for (int c = 0; c < (1 << AMREX_SPACEDIM); ++c) {
+                RT wc = 1;
+                IntVect jv = ic;
+                for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                    if ((c >> d) & 1) {
+                        wc *= w[d];
+                        jv[d] += off[d];
+                    } else {
+                        wc *= RT(1) - w[d];
+                    }
+                }
+                r += wc * cma[box_no](jv,n);
+            }
+            fma[box_no](i,j,k,n) = r;
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+
     bool isEB = fine.hasEBFabFactory();
     ignore_unused(isEB);
 
