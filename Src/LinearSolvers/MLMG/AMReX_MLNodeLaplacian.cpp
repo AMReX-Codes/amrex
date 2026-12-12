@@ -721,6 +721,11 @@ MLNodeLaplacianT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF&
     if (sigma[0] == nullptr) {
         AMREX_ALWAYS_ASSERT(regular_coarsening);
     }
+    // The harmonic/mapped prolongation assumes regular coarsening.
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+        regular_coarsening || (this->info.semicoarsening_direction < 0) ||
+        !((m_use_harmonic_average && fmglev > 0) || m_use_mapped),
+        "MLNodeLaplacian: harmonic average or mapped sigma does not support a fixed semicoarsening direction");
 
 #ifdef AMREX_USE_GPU
     auto fine_ma = fine.arrays();
