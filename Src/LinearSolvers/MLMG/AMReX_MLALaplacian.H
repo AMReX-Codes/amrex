@@ -481,6 +481,38 @@ MLALaplacianT<MF>::Fapply_doit (int amrlev, int mglev, MF& out, const MF& in, co
     const RT ascalar = m_a_scalar;
     const RT bscalar = m_b_scalar;
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && !this->hasHiddenDimension())
+    {
+        const auto& xma = in.const_arrays();
+        const auto& yma = out.arrays();
+        const auto& ama = acoef.const_arrays();
+        // Null without b.
+        const auto& bma = b ? b->const_arrays() : MultiArray4<RT const>{};
+#if (AMREX_SPACEDIM != 3)
+        const bool has_metric_term = this->m_has_metric_term;
+#endif
+        ParallelFor(out, [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
+        {
+            Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+#if (AMREX_SPACEDIM != 3)
+            if (has_metric_term) {
+                mlalap_adotx_m(tbx, yma[box_no], xma[box_no], ama[box_no], dxinv, ascalar, bscalar,
+                               dx, probxlo, ncomp);
+            } else
+#endif
+            {
+                mlalap_adotx(tbx, yma[box_no], xma[box_no], ama[box_no], dxinv, ascalar, bscalar, ncomp);
+            }
+            if (bma) { mllinop_resid(tbx, yma[box_no], bma[box_no], ncomp); }
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
