@@ -1,6 +1,7 @@
 #ifndef AMREX_MLNODELAP_2D_K_H_
 #define AMREX_MLNODELAP_2D_K_H_
 #include <AMReX_Config.H>
+#include <AMReX_Vector.H>
 
 namespace amrex {
 
@@ -447,21 +448,19 @@ void mlndlap_gauss_seidel_c (Box const& bx, Array4<T> const& sol,
 
 template <typename T>
 AMREX_FORCE_INLINE
-void tridiagonal_solve (Array1D<T,0,31>& a_ls, Array1D<T,0,31>& b_ls, Array1D<T,0,31>& c_ls,
-                        Array1D<T,0,31>& r_ls, Array1D<T,0,31>& u_ls, Array1D<T,0,31>& gam,
-                        int ilen )
+void mlndlap_tridiagonal_solve (T* a_ls, T* b_ls, T* c_ls, T* r_ls, T* u_ls, T* gam, int ilen)
 {
-    T bet = b_ls(0);
-    u_ls(0) = r_ls(0) / bet;
+    T bet = b_ls[0];
+    u_ls[0] = r_ls[0] / bet;
 
     for (int i = 1; i <= ilen - 1; i++) {
-        gam(i) = c_ls(i-1) / bet;
-        bet = b_ls(i) - a_ls(i)*gam(i);
+        gam[i] = c_ls[i-1] / bet;
+        bet = b_ls[i] - a_ls[i]*gam[i];
         if (bet == 0) { amrex::Abort(">>>TRIDIAG FAILED"); }
-        u_ls(i) = (r_ls(i)-a_ls(i)*u_ls(i-1)) / bet;
+        u_ls[i] = (r_ls[i]-a_ls[i]*u_ls[i-1]) / bet;
     }
     for (int i = ilen-2; i >= 0; i--) {
-        u_ls(i) = u_ls(i) - gam(i+1)*u_ls(i+1);
+        u_ls[i] = u_ls[i] - gam[i+1]*u_ls[i+1];
     }
 }
 
@@ -498,11 +497,13 @@ void mlndlap_gauss_seidel_with_line_solve_aa (Box const& bx, Array4<T> const& so
         ilen = hi.x - lo.x + 1;
     }
 
-    if (ilen > 32) {
-        amrex::Abort("mlndlap_gauss_seidel_with_line_solve_aa is hard-wired to be no longer than 32");
-    }
-
-    Array1D<T,0,31> a_ls,b_ls,c_ls,u_ls,r_ls,gam;
+    Vector<T> ls_scratch(6*static_cast<std::size_t>(ilen));
+    T* a_ls = ls_scratch.data();
+    T* b_ls = a_ls + ilen;
+    T* c_ls = b_ls + ilen;
+    T* r_ls = c_ls + ilen;
+    T* u_ls = r_ls + ilen;
+    T* gam  = u_ls + ilen;
 
     if (idir == 1) {
         for (int i = lo.x; i <= hi.x; ++i)
@@ -510,11 +511,11 @@ void mlndlap_gauss_seidel_with_line_solve_aa (Box const& bx, Array4<T> const& so
             for (int j = lo.y; j <= hi.y; ++j)
             {
                 if (msk(i,j,k)) {
-                    a_ls(j-lo.y) = 0.;
-                    b_ls(j-lo.y) = 1.;
-                    c_ls(j-lo.y) = 0.;
-                    u_ls(j-lo.y) = 0.;
-                    r_ls(j-lo.y) = 0.;
+                    a_ls[j-lo.y] = 0.;
+                    b_ls[j-lo.y] = 1.;
+                    c_ls[j-lo.y] = 0.;
+                    u_ls[j-lo.y] = 0.;
+                    r_ls[j-lo.y] = 0.;
                 }
                 else
                 {
@@ -527,18 +528,21 @@ void mlndlap_gauss_seidel_with_line_solve_aa (Box const& bx, Array4<T> const& so
                             + sol(i-1,j,k)*f2xmy*(sig(i-1,j-1,k)+sig(i-1,j,k))
                             + sol(i+1,j,k)*f2xmy*(sig(i  ,j-1,k)+sig(i  ,j,k));
 
-                    a_ls(j-lo.y) = fmx2y*(sig(i-1,j-1,k)+sig(i,j-1,k));
-                    b_ls(j-lo.y) = s0;
-                    c_ls(j-lo.y) = fmx2y*(sig(i-1,j  ,k)+sig(i,j  ,k));
-                    u_ls(j-lo.y) = 0.;
-                    r_ls(j-lo.y) = rhs(i,j,k) - Ax;
+                    a_ls[j-lo.y] = fmx2y*(sig(i-1,j-1,k)+sig(i,j-1,k));
+                    b_ls[j-lo.y] = s0;
+                    c_ls[j-lo.y] = fmx2y*(sig(i-1,j  ,k)+sig(i,j  ,k));
+                    u_ls[j-lo.y] = 0.;
+                    r_ls[j-lo.y] = rhs(i,j,k) - Ax;
+                    // couplings to the nodes beyond the line ends
+                    if (j == lo.y) { r_ls[j-lo.y] -= a_ls[j-lo.y]*sol(i,j-1,k); }
+                    if (j == hi.y) { r_ls[j-lo.y] -= c_ls[j-lo.y]*sol(i,j+1,k); }
                 }
             }
-            tridiagonal_solve(a_ls, b_ls, c_ls, r_ls, u_ls, gam, ilen);
+            mlndlap_tridiagonal_solve(a_ls, b_ls, c_ls, r_ls, u_ls, gam, ilen);
 
             for (int j = lo.y; j <= hi.y; ++j)
             {
-                sol(i,j,k) = u_ls(j-lo.y);
+                sol(i,j,k) = u_ls[j-lo.y];
             }
         }
     } else if (idir == 0) {
@@ -547,11 +551,11 @@ void mlndlap_gauss_seidel_with_line_solve_aa (Box const& bx, Array4<T> const& so
             for (int i = lo.x; i <= hi.x; ++i)
             {
                 if (msk(i,j,k)) {
-                    a_ls(i-lo.x) = 0.;
-                    b_ls(i-lo.x) = 1.;
-                    c_ls(i-lo.x) = 0.;
-                    u_ls(i-lo.x) = 0.;
-                    r_ls(i-lo.x) = 0.;
+                    a_ls[i-lo.x] = 0.;
+                    b_ls[i-lo.x] = 1.;
+                    c_ls[i-lo.x] = 0.;
+                    u_ls[i-lo.x] = 0.;
+                    r_ls[i-lo.x] = 0.;
                 }
                 else
                 {
@@ -564,25 +568,92 @@ void mlndlap_gauss_seidel_with_line_solve_aa (Box const& bx, Array4<T> const& so
                             + sol(i,j-1,k)*fmx2y*(sig(i-1,j-1,k)+sig(i,j-1,k))
                             + sol(i,j+1,k)*fmx2y*(sig(i-1,j  ,k)+sig(i,j  ,k));
 
-                    a_ls(i-lo.x) = f2xmy*(sig(i-1,j-1,k)+sig(i-1,j,k));
-                    b_ls(i-lo.x) = s0;
-                    c_ls(i-lo.x) = f2xmy*(sig(i  ,j-1,k)+sig(i  ,j,k));
-                    u_ls(i-lo.x) = 0.;
-                    r_ls(i-lo.x) = rhs(i,j,k) - Ax;
+                    a_ls[i-lo.x] = f2xmy*(sig(i-1,j-1,k)+sig(i-1,j,k));
+                    b_ls[i-lo.x] = s0;
+                    c_ls[i-lo.x] = f2xmy*(sig(i  ,j-1,k)+sig(i  ,j,k));
+                    u_ls[i-lo.x] = 0.;
+                    r_ls[i-lo.x] = rhs(i,j,k) - Ax;
+                    // couplings to the nodes beyond the line ends
+                    if (i == lo.x) { r_ls[i-lo.x] -= a_ls[i-lo.x]*sol(i-1,j,k); }
+                    if (i == hi.x) { r_ls[i-lo.x] -= c_ls[i-lo.x]*sol(i+1,j,k); }
 
                 }
             }
-            tridiagonal_solve(a_ls, b_ls, c_ls, r_ls, u_ls, gam, ilen);
+            mlndlap_tridiagonal_solve(a_ls, b_ls, c_ls, r_ls, u_ls, gam, ilen);
 
             for (int i = lo.x; i <= hi.x; ++i)
             {
-                sol(i,j,k) = u_ls(i-lo.x);
+                sol(i,j,k) = u_ls[i-lo.x];
             }
         }
     } else {
         amrex::Abort("mlndlap_gauss_seidel_with_line_solve_aa is wrong direction.");
     }
 
+}
+
+// GPU line smoother: solve the line through (i,j) along idir over the valid
+// nodes [ilo,ihi], with the nodes off the line and beyond its ends held fixed.
+// tmp has two components on the box: the forward-sweep solution and the
+// Thomas multipliers.  sol is written only in the back substitution.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_gs_line_aa (int i, int j, int idir, int ilo, int ihi, Array4<T> const& sol,
+                         Array4<std::type_identity_t<T> const> const& rhs,
+                         Array4<std::type_identity_t<T> const> const& sig,
+                         Array4<int const> const& msk, Array4<T> const& tmp,
+                         GpuArray<std::type_identity_t<T>,AMREX_SPACEDIM> const& dxinv) noexcept
+{
+    T facx = T(1.0/6.0)*dxinv[0]*dxinv[0];
+    T facy = T(1.0/6.0)*dxinv[1]*dxinv[1];
+    T fxy = facx + facy;
+    T fline = (idir == 0) ? T(2.0)*facx - facy : T(2.0)*facy - facx;
+    int const di = (idir == 0) ? 1 : 0;
+    int const dj = 1 - di;
+
+    T bet = T(1.0);
+    T cprev = T(0.0);
+    for (int m = ilo; m <= ihi; ++m) {
+        int const ii = (idir == 0) ? m : i;
+        int const jj = (idir == 0) ? j : m;
+        T a = T(0.0);
+        T b = T(1.0);
+        T c = T(0.0);
+        T r = T(0.0);
+        if (!msk(ii,jj,0)) {
+            if (idir == 0) {
+                a = fline*(sig(ii-1,jj-1,0)+sig(ii-1,jj,0));
+                c = fline*(sig(ii  ,jj-1,0)+sig(ii  ,jj,0));
+            } else {
+                a = fline*(sig(ii-1,jj-1,0)+sig(ii,jj-1,0));
+                c = fline*(sig(ii-1,jj  ,0)+sig(ii,jj  ,0));
+            }
+            b = (-T(2.0))*fxy*(sig(ii-1,jj-1,0)+sig(ii,jj-1,0)+sig(ii-1,jj,0)+sig(ii,jj,0));
+            // rhs minus the couplings to nodes that are not unknowns of this line
+            r = rhs(ii,jj,0) - mlndlap_adotx_aa(ii,jj,0,Array4<T const>(sol),sig,msk,false,dxinv)
+                + b*sol(ii,jj,0);
+            if (m > ilo) { r += a*sol(ii-di,jj-dj,0); }
+            if (m < ihi) { r += c*sol(ii+di,jj+dj,0); }
+        }
+        if (m == ilo) {
+            bet = b;
+            tmp(ii,jj,0,0) = r/bet;
+        } else {
+            T const g = cprev/bet;
+            bet = b - a*g;
+            tmp(ii,jj,0,1) = g;
+            tmp(ii,jj,0,0) = (r - a*tmp(ii-di,jj-dj,0,0))/bet;
+        }
+        cprev = c;
+    }
+
+    T u = T(0.0);
+    for (int m = ihi; m >= ilo; --m) {
+        int const ii = (idir == 0) ? m : i;
+        int const jj = (idir == 0) ? j : m;
+        u = (m == ihi) ? tmp(ii,jj,0,0) : tmp(ii,jj,0,0) - tmp(ii+di,jj+dj,0,1)*u;
+        sol(ii,jj,0) = u;
+    }
 }
 
 //
