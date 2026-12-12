@@ -289,24 +289,24 @@ void test_min_max_random (std::uint64_t seed)
         emin[b] = random_value<T>(rng);   // random starting contents too
         emax[b] = random_value<T>(rng);
     }
-    Gpu::DeviceVector<T> dv(N), dmin(nbins), dmax(nbins), domin(N), domax(N);
+    Gpu::DeviceVector<T> dv(N), dmin(nbins), dmax(nbins), doldmin(N), doldmax(N);
     Gpu::copyAsync(Gpu::hostToDevice, hv.begin(), hv.end(), dv.begin());
     Gpu::copyAsync(Gpu::hostToDevice, emin.begin(), emin.end(), dmin.begin());
     Gpu::copyAsync(Gpu::hostToDevice, emax.begin(), emax.end(), dmax.begin());
     T const* pv = dv.data();
     T* pmin = dmin.data();
     T* pmax = dmax.data();
-    T* pomin = domin.data();
-    T* pomax = domax.data();
+    T* poldmin = doldmin.data();
+    T* poldmax = doldmax.data();
     amrex::For(N, [=] AMREX_GPU_DEVICE (int i) noexcept
     {
-        pomin[i] = Gpu::Atomic::Min(pmin + i%nbins, pv[i]);
-        pomax[i] = Gpu::Atomic::Max(pmax + i%nbins, pv[i]);
+        poldmin[i] = Gpu::Atomic::Min(pmin + i%nbins, pv[i]);
+        poldmax[i] = Gpu::Atomic::Max(pmax + i%nbins, pv[i]);
     });
     auto hmin = to_host(dmin);
     auto hmax = to_host(dmax);
-    auto homin = to_host(domin);
-    auto homax = to_host(domax);
+    auto holdmin = to_host(doldmin);
+    auto holdmax = to_host(doldmax);
 
     // Min and Max return the old value. The updates that changed a bin must
     // chain from its starting contents to its final contents, and every
@@ -314,8 +314,8 @@ void test_min_max_random (std::uint64_t seed)
     for (int b = 0; b < nbins; ++b) {
         std::vector<std::pair<T,T>> cmin, cmax;   // (old, new)
         for (int i = b; i < N; i += nbins) {
-            if (hv[i] < homin[i]) { cmin.emplace_back(homin[i], hv[i]); }
-            if (hv[i] > homax[i]) { cmax.emplace_back(homax[i], hv[i]); }
+            if (hv[i] < holdmin[i]) { cmin.emplace_back(holdmin[i], hv[i]); }
+            if (hv[i] > holdmax[i]) { cmax.emplace_back(holdmax[i], hv[i]); }
         }
         std::sort(cmin.begin(), cmin.end(), std::greater<>());
         std::sort(cmax.begin(), cmax.end());
@@ -330,8 +330,8 @@ void test_min_max_random (std::uint64_t seed)
         }
         AMREX_ALWAYS_ASSERT(smin.back() == hmin[b] && smax.back() == hmax[b]);
         for (int i = b; i < N; i += nbins) {
-            AMREX_ALWAYS_ASSERT(std::find(smin.begin(), smin.end(), homin[i]) != smin.end());
-            AMREX_ALWAYS_ASSERT(std::find(smax.begin(), smax.end(), homax[i]) != smax.end());
+            AMREX_ALWAYS_ASSERT(std::find(smin.begin(), smin.end(), holdmin[i]) != smin.end());
+            AMREX_ALWAYS_ASSERT(std::find(smax.begin(), smax.end(), holdmax[i]) != smax.end());
         }
     }
 
