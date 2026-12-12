@@ -380,16 +380,17 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
 
     const iMultiFab& dmsk = *this->m_dirichlet_mask[amrlev][mglev];
 
-#ifdef AMREX_USE_GPU
-    auto const& solarr_ma = sol.arrays();
-    auto const& rhsarr_ma = rhs.const_arrays();
-    auto const& dmskarr_ma = dmsk.const_arrays();
-#else
     bool regular_coarsening = true;
     if (amrlev == 0 && mglev > 0)
     {
         regular_coarsening = this->mg_coarsen_ratio_vec[mglev-1] == this->mg_coarsen_ratio;
     }
+
+#ifdef AMREX_USE_GPU
+    auto const& solarr_ma = sol.arrays();
+    auto const& rhsarr_ma = rhs.const_arrays();
+    auto const& dmskarr_ma = dmsk.const_arrays();
+#else
     if (sigma[0] == nullptr) {
         AMREX_ALWAYS_ASSERT(regular_coarsening);
     }
@@ -530,19 +531,90 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
 #ifdef AMREX_USE_GPU
             if (Gpu::inLaunchRegion())
             {
-                auto const& sarr_ma = sigma[0]->const_arrays();
-                for (int color = 0; color < AMREX_D_TERM(2,*2,*2); ++color)
-                {
-                    ParallelForStrided(sol, IntVect(2), multicolor_offset(color),
-                    [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
-                    {
-                        mlndlap_gscolor_aa(i,j,k, solarr_ma[box_no], rhsarr_ma[box_no],
-                                           sarr_ma[box_no], dmskarr_ma[box_no], dxinvarr
-#if (AMREX_SPACEDIM == 2)
-                                           ,is_rz
+#if (AMREX_SPACEDIM == 1)
+                bool const line_solve = false;
+#elif (AMREX_SPACEDIM == 2)
+                bool const line_solve = !regular_coarsening && !is_rz;
+#else
+                bool const line_solve = !regular_coarsening;
 #endif
-                            );
-                    });
+                if (line_solve)
+                {
+#if (AMREX_SPACEDIM > 1)
+                    // Line Gauss-Seidel along the direction of the smallest
+                    // cell size, as on the CPU, but with the lines colored so
+                    // that lines of one color are not coupled.
+                    int idir = -1;
+#if (AMREX_SPACEDIM == 2)
+                    if (dxinvarr[0] <= dxinvarr[1]) { idir = 1; }
+                    if (dxinvarr[1] <= dxinvarr[0]) { idir = 0; }
+#else
+                    if ((dxinvarr[0] <= dxinvarr[2]) && (dxinvarr[1] <= dxinvarr[2])) { idir = 2; }
+                    if ((dxinvarr[0] <= dxinvarr[1]) && (dxinvarr[2] <= dxinvarr[1])) { idir = 1; }
+                    if ((dxinvarr[1] <= dxinvarr[0]) && (dxinvarr[2] <= dxinvarr[0])) { idir = 0; }
+#endif
+                    MF tmp(sol.boxArray(), sol.DistributionMap(), 2, 0,
+                           MFInfo().SetArena(The_Async_Arena()));
+                    for (MFIter mfi(sol); mfi.isValid(); ++mfi)
+                    {
+                        Box const& vbx = mfi.validbox();
+                        Array4<RT const> const& sarr = sigma[0]->const_array(mfi);
+                        Array4<RT> const& solarr = sol.array(mfi);
+                        Array4<RT const> const& rhsarr = rhs.const_array(mfi);
+                        Array4<int const> const& dmskarr = dmsk.const_array(mfi);
+                        Array4<RT> const& tmparr = tmp.array(mfi);
+                        int const ilo = vbx.smallEnd(idir);
+                        int const ihi = vbx.bigEnd(idir);
+                        IntVect const vlo = vbx.smallEnd();
+                        for (int color = 0; color < AMREX_D_TERM(1,*2,*2); ++color)
+                        {
+                            // Line starts of this color: every other node in
+                            // each direction across the lines.
+                            IntVect off(0);
+                            IntVect nlines(1);
+                            for (int d = 0, bit = 0; d < AMREX_SPACEDIM; ++d) {
+                                if (d != idir) {
+                                    off[d] = (color >> bit) & 1;
+                                    nlines[d] = (vbx.length(d) - off[d] + 1) / 2;
+                                    ++bit;
+                                }
+                            }
+                            if (nlines.min() <= 0) { continue; }
+                            ParallelFor(Box(IntVect(0), nlines - 1),
+                            [=] AMREX_GPU_DEVICE (int p, int q, int s) noexcept
+                            {
+                                amrex::ignore_unused(p,q,s);
+                                IntVect iv(AMREX_D_DECL(p,q,s));
+                                iv = vlo + off + iv*2;
+                                iv[idir] = ilo;
+#if (AMREX_SPACEDIM == 2)
+                                mlndlap_gs_line_aa(iv[0], iv[1], idir, ilo, ihi, solarr, rhsarr,
+                                                   sarr, dmskarr, tmparr, dxinvarr);
+#else
+                                mlndlap_gs_line_aa(iv[0], iv[1], iv[2], idir, ilo, ihi, solarr, rhsarr,
+                                                   sarr, dmskarr, tmparr, dxinvarr);
+#endif
+                            });
+                        }
+                    }
+#endif
+                }
+                else
+                {
+                    auto const& sarr_ma = sigma[0]->const_arrays();
+                    for (int color = 0; color < AMREX_D_TERM(2,*2,*2); ++color)
+                    {
+                        ParallelForStrided(sol, IntVect(2), multicolor_offset(color),
+                        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
+                        {
+                            mlndlap_gscolor_aa(i,j,k, solarr_ma[box_no], rhsarr_ma[box_no],
+                                               sarr_ma[box_no], dmskarr_ma[box_no], dxinvarr
+#if (AMREX_SPACEDIM == 2)
+                                               ,is_rz
+#endif
+                                );
+                        });
+                    }
                 }
             } else
 #endif
@@ -558,7 +630,10 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
                     Array4<RT const> const& rhsarr = rhs.const_array(mfi);
                     Array4<int const> const& dmskarr = dmsk.const_array(mfi);
 
-#ifndef AMREX_USE_GPU
+#if defined(AMREX_USE_GPU) && (AMREX_SPACEDIM == 2)
+                    // RZ: point smoother, as in the GPU launch path
+                    if ( regular_coarsening || is_rz )
+#else
                     if ( regular_coarsening )
 #endif
                     {
@@ -571,7 +646,6 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
                                 );
                         }
                     }
-#ifndef AMREX_USE_GPU
                     else {
                         for (int ns = 0; ns < this->m_smooth_num_sweeps; ++ns) {
                             mlndlap_gauss_seidel_with_line_solve_aa(bx, solarr, rhsarr,
@@ -582,7 +656,6 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
                                 );
                         }
                     }
-#endif
                 }
             }
         }

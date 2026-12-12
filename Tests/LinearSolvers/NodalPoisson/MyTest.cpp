@@ -47,11 +47,15 @@ MyTest::solve ()
     info.setMaxCoarseningLevel(max_coarsening_level);
     info.setMixedPrecision(mixed_precision);
     info.setMaxSemicoarseningLevel(max_semicoarsening_level);
+    info.setSemicoarseningDirection(semicoarsening_direction);
 
     if (composite_solve)
     {
         MLNodeLaplacian linop(geom, grids, dmap, info);
         //linop.setSmoothNumSweeps(smooth_num_sweeps);
+        if (sigma_coarsening) {
+            linop.setCoarseningStrategy(MLNodeLaplacian::CoarseningStrategy::Sigma);
+        }
 
         // periodic: singular problem (the exact solution is periodic)
         const auto bct = periodic ? LinOpBCType::Periodic : LinOpBCType::Dirichlet;
@@ -400,6 +404,8 @@ MyTest::readParameters ()
     pp.query("max_error", max_error);
     pp.query("max_coarsening_level", max_coarsening_level);
     pp.query("max_semicoarsening_level", max_semicoarsening_level);
+    pp.query("semicoarsening_direction", semicoarsening_direction);
+    pp.query("sigma_coarsening", sigma_coarsening);
     //pp.query("smooth_num_sweeps", smooth_num_sweeps);
 
     pp.query("do_plots", do_plots);
