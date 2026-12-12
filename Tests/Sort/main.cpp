@@ -39,7 +39,7 @@ std::vector<T> make_keys (Long n)
     if constexpr (std::is_same_v<T,Pt>) {
         std::uniform_int_distribution<int> di(0, 9);
         std::uniform_real_distribution<double> dr(-1.0, 1.0);
-        for (auto& x : h) { x = Pt{di(rng), double(di(rng)) + dr(rng)*0.5}; }
+        for (auto& x : h) { x = Pt{.a = di(rng), .b = double(di(rng)) + dr(rng)*0.5}; }
     } else if constexpr (std::is_floating_point_v<T>) {
         std::uniform_real_distribution<T> d(T(-100), T(100));
         for (auto& x : h) { x = d(rng); }

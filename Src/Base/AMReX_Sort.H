@@ -372,9 +372,11 @@ void sort_impl (K* keys, V* values, Long n, O const* offsets, int nsegs, Comp co
  * most INT_MAX items are supported. The function returns after the sort is
  * done. The sort is stable: equal elements keep their relative order.
  *
- * \param comp strict weak ordering, callable on the device (e.g.,
- *             std::less<T> (default), std::greater<T>, or a lambda marked
- *             AMREX_GPU_HOST_DEVICE).
+ * \param first pointer to the first element
+ * \param last  pointer past the last element
+ * \param comp  strict weak ordering, callable on the device (e.g.,
+ *              std::less<T> (default), std::greater<T>, or a lambda marked
+ *              AMREX_GPU_HOST_DEVICE)
  */
 template <typename T, typename Comp = std::less<T>>
 void sort (T* first, T* last, Comp comp = Comp())
@@ -389,6 +391,12 @@ void sort (T* first, T* last, Comp comp = Comp())
  * values starting at values_first in the same way.
  *
  * See Gpu::sort for the requirements.
+ *
+ * \param keys_first   pointer to the first key
+ * \param keys_last    pointer past the last key
+ * \param values_first pointer to the first value; there must be as many
+ *                     values as keys
+ * \param comp         strict weak ordering of the keys (see Gpu::sort)
  */
 template <typename K, typename V, typename Comp = std::less<K>>
 void sort_by_key (K* keys_first, K* keys_last, V* values_first, Comp comp = Comp())
@@ -405,6 +413,12 @@ void sort_by_key (K* keys_first, K* keys_last, V* values_first, Comp comp = Comp
  * nondecreasing entries with offsets[0] = 0 and offsets[nsegs] =
  * last-first. With GPU support, offsets must be in device-accessible
  * memory. See Gpu::sort for the other requirements.
+ *
+ * \param first   pointer to the first element
+ * \param last    pointer past the last element
+ * \param offsets segment offsets, nsegs+1 entries
+ * \param nsegs   number of segments
+ * \param comp    strict weak ordering (see Gpu::sort)
  */
 template <typename T, typename O, typename Comp = std::less<T>>
 requires std::integral<O>
@@ -421,6 +435,14 @@ void segmented_sort (T* first, T* last, O const* offsets, int nsegs, Comp comp =
  *
  * See Gpu::segmented_sort for the segments and Gpu::sort for the other
  * requirements.
+ *
+ * \param keys_first   pointer to the first key
+ * \param keys_last    pointer past the last key
+ * \param values_first pointer to the first value; there must be as many
+ *                     values as keys
+ * \param offsets      segment offsets, nsegs+1 entries
+ * \param nsegs        number of segments
+ * \param comp         strict weak ordering of the keys (see Gpu::sort)
  */
 template <typename K, typename V, typename O, typename Comp = std::less<K>>
 requires std::integral<O>
@@ -432,14 +454,25 @@ void segmented_sort_by_key (K* keys_first, K* keys_last, V* values_first,
     detail::sort_impl<K,V,O>(keys_first, values_first, n, offsets, nsegs, comp);
 }
 
-//! Sort a PODVector (e.g., Gpu::DeviceVector) in place.
+/**
+ * \brief Sort a PODVector (e.g., Gpu::DeviceVector) in place.
+ *
+ * \param v    vector to sort
+ * \param comp strict weak ordering (see Gpu::sort)
+ */
 template <typename T, typename A, typename Comp = std::less<T>>
 void sort (PODVector<T,A>& v, Comp comp = Comp())
 {
     Gpu::sort(v.data(), v.data()+v.size(), comp);
 }
 
-//! Sort keys in place and reorder values in the same way.
+/**
+ * \brief Sort keys in place and reorder values in the same way.
+ *
+ * \param keys   keys to sort
+ * \param values values to reorder, at least as many as keys
+ * \param comp   strict weak ordering of the keys (see Gpu::sort)
+ */
 template <typename K, typename AK, typename V, typename AV, typename Comp = std::less<K>>
 void sort_by_key (PODVector<K,AK>& keys, PODVector<V,AV>& values, Comp comp = Comp())
 {
@@ -447,7 +480,14 @@ void sort_by_key (PODVector<K,AK>& keys, PODVector<V,AV>& values, Comp comp = Co
     Gpu::sort_by_key(keys.data(), keys.data()+keys.size(), values.data(), comp);
 }
 
-//! Sort each segment of keys in place. offsets has one more entry than the number of segments.
+/**
+ * \brief Sort each segment of keys in place.
+ *
+ * \param keys    keys to sort
+ * \param offsets segment offsets, one more entry than the number of
+ *                segments (see Gpu::segmented_sort)
+ * \param comp    strict weak ordering (see Gpu::sort)
+ */
 template <typename T, typename A, typename O, typename AO, typename Comp = std::less<T>>
 void segmented_sort (PODVector<T,A>& keys, PODVector<O,AO> const& offsets, Comp comp = Comp())
 {
@@ -456,7 +496,16 @@ void segmented_sort (PODVector<T,A>& keys, PODVector<O,AO> const& offsets, Comp 
                         int(offsets.size()-1), comp);
 }
 
-//! Sort the keys of each segment in place and reorder values in the same way.
+/**
+ * \brief Sort the keys of each segment in place and reorder values in the
+ * same way.
+ *
+ * \param keys    keys to sort
+ * \param values  values to reorder, at least as many as keys
+ * \param offsets segment offsets, one more entry than the number of
+ *                segments (see Gpu::segmented_sort)
+ * \param comp    strict weak ordering of the keys (see Gpu::sort)
+ */
 template <typename K, typename AK, typename V, typename AV, typename O, typename AO,
           typename Comp = std::less<K>>
 void segmented_sort_by_key (PODVector<K,AK>& keys, PODVector<V,AV>& values,
