@@ -3387,6 +3387,9 @@ FabArrayBase::getParForInfoRedBlack () const
 FabArrayBase::ParForInfo const&
 FabArrayBase::getParForInfo (IndexType typ, const IntVect& nghost) const
 {
+    // Same boxes as the untyped kind; share its cache entry.
+    if (typ == boxArray().ixType()) { return getParForInfo(nghost); }
+
     AMREX_ASSERT(getBDKey() == m_bdkey);
     auto er_it = m_TheParForCache.equal_range(m_bdkey);
     for (auto it = er_it.first; it != er_it.second; ++it) {
