@@ -612,6 +612,10 @@ protected:
         GpuArray<BCTL,2*AMREX_SPACEDIM> const* getBCTLPtr (const MFIter& mfi) const noexcept {
             return bctl[mfi];
         }
+        //! Device array of all local boxes, indexed by local box index * ncomp + component.
+        GpuArray<BCTL,2*AMREX_SPACEDIM> const* getBCTLDevicePtr () const noexcept {
+            return bctl_dv.data();
+        }
     private:
         LayoutData<Vector<BCTuple> >   bcond;
         LayoutData<Vector<RealTuple> > bcloc;
