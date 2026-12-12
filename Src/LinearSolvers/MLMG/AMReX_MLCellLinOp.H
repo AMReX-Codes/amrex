@@ -1821,24 +1821,22 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
             Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
             auto const* is_eb = d_is_eb.data();
             auto const& flgma = flags->const_arrays();
-            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
             {
-                IntVect const iv(AMREX_D_DECL(i,j,k));
-                Box const tbx(iv, iv);
                 if (is_eb[b]) {
-                    mlmg_eb_cc_interp_r<2>(tbx, ffma[b], ccma[b], flgma[b], ncomp);
+                    mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
                 } else {
-                    mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
                 }
             });
         } else
 #endif
         {
-            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
             {
-                IntVect const iv(AMREX_D_DECL(i,j,k));
-                Box const tbx(iv, iv);
-                mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
+                mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
             });
         }
         if (!Gpu::inNoSyncRegion()) {
@@ -1939,33 +1937,31 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
             Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
             auto const* is_eb = d_is_eb.data();
             auto const& flgma = flags->const_arrays();
-            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
             {
-                IntVect const iv(AMREX_D_DECL(i,j,k));
-                Box const tbx(iv, iv);
                 if (is_eb[b]) {
                     if (refratio == 2) {
-                        mlmg_eb_cc_interp_r<2>(tbx, ffma[b], ccma[b], flgma[b], ncomp);
+                        mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
                     } else {
-                        mlmg_eb_cc_interp_r<4>(tbx, ffma[b], ccma[b], flgma[b], ncomp);
+                        mlmg_eb_cc_interp_r<4>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
                     }
                 } else if (refratio == 2) {
-                    mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
                 } else {
-                    mlmg_lin_cc_interp_r4(tbx, ffma[b], ccma[b], ncomp);
+                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
                 }
             });
         } else
 #endif
         {
-            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
             {
-                IntVect const iv(AMREX_D_DECL(i,j,k));
-                Box const tbx(iv, iv);
                 if (refratio == 2) {
-                    mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
                 } else {
-                    mlmg_lin_cc_interp_r4(tbx, ffma[b], ccma[b], ncomp);
+                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
                 }
             });
         }

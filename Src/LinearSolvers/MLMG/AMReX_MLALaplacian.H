@@ -492,20 +492,20 @@ MLALaplacianT<MF>::Fapply_doit (int amrlev, int mglev, MF& out, const MF& in, co
 #if (AMREX_SPACEDIM != 3)
         const bool has_metric_term = this->m_has_metric_term;
 #endif
-        ParallelFor(out, [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
+        ParallelFor(out, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
         {
-            IntVect const iv(AMREX_D_DECL(i,j,k));
-            Box const tbx(iv, iv);
+            auto const& y = yma[box_no];
 #if (AMREX_SPACEDIM != 3)
             if (has_metric_term) {
-                mlalap_adotx_m(tbx, yma[box_no], xma[box_no], ama[box_no], dxinv, ascalar, bscalar,
-                               dx, probxlo, ncomp);
+                mlalap_adotx_m(i, j, k, n, y, xma[box_no], ama[box_no], dxinv, ascalar, bscalar,
+                               dx, probxlo);
             } else
 #endif
             {
-                mlalap_adotx(tbx, yma[box_no], xma[box_no], ama[box_no], dxinv, ascalar, bscalar, ncomp);
+                mlalap_adotx(i, j, k, n, y, xma[box_no], ama[box_no], dxinv, ascalar, bscalar);
             }
-            if (bma) { mllinop_resid(tbx, yma[box_no], bma[box_no], ncomp); }
+            if (bma) { y(i,j,k,n) = bma[box_no](i,j,k,n) - y(i,j,k,n); }
         });
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
