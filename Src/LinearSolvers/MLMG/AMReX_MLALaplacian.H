@@ -494,7 +494,8 @@ MLALaplacianT<MF>::Fapply_doit (int amrlev, int mglev, MF& out, const MF& in, co
 #endif
         ParallelFor(out, [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k) noexcept
         {
-            Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+            IntVect const iv(AMREX_D_DECL(i,j,k));
+            Box const tbx(iv, iv);
 #if (AMREX_SPACEDIM != 3)
             if (has_metric_term) {
                 mlalap_adotx_m(tbx, yma[box_no], xma[box_no], ama[box_no], dxinv, ascalar, bscalar,

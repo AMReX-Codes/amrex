@@ -1823,7 +1823,8 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
             auto const& flgma = flags->const_arrays();
             ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
             {
-                Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                Box const tbx(iv, iv);
                 if (is_eb[b]) {
                     mlmg_eb_cc_interp_r<2>(tbx, ffma[b], ccma[b], flgma[b], ncomp);
                 } else {
@@ -1835,7 +1836,8 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
         {
             ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
             {
-                Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                Box const tbx(iv, iv);
                 mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
             });
         }
@@ -1939,7 +1941,8 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
             auto const& flgma = flags->const_arrays();
             ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
             {
-                Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                Box const tbx(iv, iv);
                 if (is_eb[b]) {
                     if (refratio == 2) {
                         mlmg_eb_cc_interp_r<2>(tbx, ffma[b], ccma[b], flgma[b], ncomp);
@@ -1957,7 +1960,8 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
         {
             ParallelFor(fine, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept
             {
-                Box const tbx(IntVect(AMREX_D_DECL(i,j,k)), IntVect(AMREX_D_DECL(i,j,k)));
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                Box const tbx(iv, iv);
                 if (refratio == 2) {
                     mlmg_lin_cc_interp_r2(tbx, ffma[b], ccma[b], ncomp);
                 } else {
