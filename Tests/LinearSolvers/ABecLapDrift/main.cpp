@@ -26,6 +26,10 @@
 //   or through a Dirichlet face stays stable; use_gmres = 1 solves with
 //   GMRESMLMG. The written-out checks need max_level = 0, maxorder = 3 and
 //   bc_loc = 0.
+// - redefine = 1 first defines and uses the operator with x periodic, then
+//   defines it again through MLABecLaplacian::define, which keeps the drift
+//   coefficients, with the real boundaries (skipped with assertions on, where
+//   a second define of MLCellLinOp aborts).
 
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
@@ -95,6 +99,7 @@ int main (int argc, char* argv[])
         int use_gmres = 0;
         Real bc_loc = 0.0; // Dirichlet faces moved out by bc_loc cells
         int maxorder = 3;
+        int redefine = 0;
         Real const bscalar = 1.0;
         Real cscalar = -20.0;
         int use_gauss_seidel = 1;
@@ -120,6 +125,7 @@ int main (int argc, char* argv[])
             pp.query("use_gmres", use_gmres);
             pp.query("bc_loc", bc_loc);
             pp.query("maxorder", maxorder);
+            pp.query("redefine", redefine);
         }
         AMREX_ALWAYS_ASSERT(max_level == 0 || max_level == 1);
         AMREX_ALWAYS_ASSERT(!conservation || max_level == 1);
@@ -207,7 +213,43 @@ int main (int argc, char* argv[])
         }
 
         LPInfo info;
-        MLABecLapDrift mlabec(geom, grids, dmap, info);
+        MLABecLapDrift mlabec;
+#if defined(AMREX_DEBUG) || defined(AMREX_USE_ASSERTION)
+        if (redefine != 0) {
+            amrex::Print() << "ABecLapDrift: redefine skipped with assertions on\n";
+            redefine = 0;
+        }
+#endif
+        if (redefine != 0) {
+            // Periodic in x, with the same grids, set up and used
+            Vector<Geometry> pgeom(nlevels);
+            for (int lev = 0; lev < nlevels; ++lev) {
+                pgeom[lev].define(geom[lev].Domain(), rb, CoordSys::cartesian,
+                                  {AMREX_D_DECL(1,0,0)});
+            }
+            auto plobc = lobc;
+            auto phibc = hibc;
+            plobc[0] = phibc[0] = LinOpBCType::Periodic;
+            mlabec.define(pgeom, grids, dmap, info);
+            mlabec.setDomainBC(plobc, phibc);
+            mlabec.setScalars(ascalar, bscalar, cscalar);
+            for (int lev = 0; lev < nlevels; ++lev) {
+                mlabec.setLevelBC(lev, &phi_exact[lev]);
+                mlabec.setACoeffs(lev, acoef[lev]);
+                mlabec.setBCoeffs(lev, GetArrOfConstPtrs(bcoef[lev]));
+                mlabec.setDriftCoeffs(lev, GetArrOfConstPtrs(ccoef[lev]));
+            }
+            for (int lev = 0; lev < nlevels; ++lev) {
+                MultiFab::Copy(sol[lev], phi_exact[lev], 0, 0, 1, 1);
+            }
+            MLMG pmlmg(mlabec);
+            pmlmg.apply(GetVecOfPtrs(rhs), GetVecOfPtrs(sol));
+            // Then defined again through MLABecLaplacian's define, which
+            // MLABecLapDrift supports
+            static_cast<MLABecLaplacian&>(mlabec).define(geom, grids, dmap, info);
+        } else {
+            mlabec.define(geom, grids, dmap, info);
+        }
         mlabec.setMaxOrder(maxorder);
         mlabec.setDomainBC(lobc, hibc);
         if (bc_loc != Real(0.0)) {
@@ -272,6 +314,7 @@ int main (int argc, char* argv[])
                     int const idim = ori.coordDir();
                     if (ori.isLow() && vbx.smallEnd(idim) != dom.smallEnd(idim)) { continue; }
                     if (ori.isHigh() && vbx.bigEnd(idim) != dom.bigEnd(idim)) { continue; }
+                    bool const wide = vbx.length(idim) >= 2;
                     bool const dirichlet = (ori.isLow() ? lobc[idim] : hibc[idim])
                         == LinOpBCType::Dirichlet;
                     IntVect const in = ori.isLow() ? IntVect::TheDimensionVector(idim)
@@ -280,7 +323,10 @@ int main (int argc, char* argv[])
                     {
                         amrex::ignore_unused(k);
                         IntVect const gv(AMREX_D_DECL(i,j,k));
-                        p(gv) = dirichlet ? dirichlet_ghost(bd(gv), p(gv+in), p(gv+2*in)) : p(gv+in);
+                        // In a box one cell wide, MLMG lowers the order to linear
+                        p(gv) = !dirichlet ? p(gv+in)
+                            : wide ? dirichlet_ghost(bd(gv), p(gv+in), p(gv+2*in))
+                                   : Real(2.0)*bd(gv) - p(gv+in);
                         q(gv) = dirichlet ? bd(gv) : p(gv+in);
                     });
                 }
