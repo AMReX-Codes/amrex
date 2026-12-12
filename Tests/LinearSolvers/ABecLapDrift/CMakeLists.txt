@@ -19,12 +19,17 @@ foreach(D IN LISTS AMReX_SPACEDIM)
     # - amr_ratio4, amr_maxorder4, bcloc: strong drift into the fine level
     #   through coarse/fine faces at refinement ratio 4, or with maxorder 4,
     #   and through Dirichlet faces moved out of the domain;
+    # - redefine: one box, with the operator used periodic in x, then defined
+    #   again through MLABecLaplacian's define (release builds);
+    # - onecell, smallbox: boxes one cell wide, and two cells wide split into
+    #   tiles one cell wide, so that tiles end inside the boxes in every
+    #   direction (the default tile size never splits a box in x);
     # - conservation: the conservation of the composite apply over two levels;
     # - gmres: drift towards walls, which plain MLMG does not solve, with
     #   GMRESMLMG;
     # - nodrift: without drift (MLABecLaplacian).
     set(_exe_dir ${CMAKE_CURRENT_BINARY_DIR}/${D}d)
-    foreach (_case IN ITEMS amr amr_ratio4 amr_maxorder4 bcloc conservation gmres nodrift)
+    foreach (_case IN ITEMS amr amr_ratio4 amr_maxorder4 bcloc conservation gmres nodrift onecell redefine smallbox)
         set(_name LinearSolvers_ABecLapDrift_${_case}_${D}d)
         if (_case STREQUAL "amr")
             set(_args max_level=1 use_gauss_seidel=0)
@@ -32,6 +37,12 @@ foreach(D IN LISTS AMReX_SPACEDIM)
             set(_args max_level=1 ref_ratio=4 cscalar=-10000)
         elseif (_case STREQUAL "amr_maxorder4")
             set(_args max_level=1 maxorder=4 cscalar=-1000)
+        elseif (_case STREQUAL "onecell")
+            set(_args n_cell=8 max_grid_size=1)
+        elseif (_case STREQUAL "redefine")
+            set(_args max_grid_size=1024 redefine=1)
+        elseif (_case STREQUAL "smallbox")
+            set(_args max_grid_size=2 "fabarray.mfiter_tile_size=1 1 1")
         elseif (_case STREQUAL "bcloc")
             set(_args bc_loc=2 cscalar=-300)
         elseif (_case STREQUAL "conservation")
