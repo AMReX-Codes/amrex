@@ -21,8 +21,9 @@ foreach(D IN LISTS AMReX_SPACEDIM)
     #   and through Dirichlet faces moved out of the domain;
     # - redefine: one box, with the operator used periodic in x, then defined
     #   again through MLABecLaplacian's define (release builds);
-    # - onecell, smallbox: boxes one cell wide, and two cells wide with tiles
-    #   that end inside the boxes in x;
+    # - onecell, smallbox: boxes one cell wide, and two cells wide split into
+    #   tiles one cell wide, so that tiles end inside the boxes in every
+    #   direction (the default tile size never splits a box in x);
     # - conservation: the conservation of the composite apply over two levels;
     # - gmres: drift towards walls, which plain MLMG does not solve, with
     #   GMRESMLMG;
@@ -41,7 +42,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
         elseif (_case STREQUAL "redefine")
             set(_args max_grid_size=1024 redefine=1)
         elseif (_case STREQUAL "smallbox")
-            set(_args max_grid_size=2 "fabarray.mfiter_tile_size=3 2 2")
+            set(_args max_grid_size=2 "fabarray.mfiter_tile_size=1 1 1")
         elseif (_case STREQUAL "bcloc")
             set(_args bc_loc=2 cscalar=-300)
         elseif (_case STREQUAL "conservation")
