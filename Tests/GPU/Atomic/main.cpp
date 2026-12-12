@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <random>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // Tests for Gpu::Atomic and HostDevice::Atomic. Each kernel has many
@@ -287,20 +289,52 @@ void test_min_max_random (std::uint64_t seed)
         emin[b] = random_value<T>(rng);   // random starting contents too
         emax[b] = random_value<T>(rng);
     }
-    Gpu::DeviceVector<T> dv(N), dmin(nbins), dmax(nbins);
+    Gpu::DeviceVector<T> dv(N), dmin(nbins), dmax(nbins), domin(N), domax(N);
     Gpu::copyAsync(Gpu::hostToDevice, hv.begin(), hv.end(), dv.begin());
     Gpu::copyAsync(Gpu::hostToDevice, emin.begin(), emin.end(), dmin.begin());
     Gpu::copyAsync(Gpu::hostToDevice, emax.begin(), emax.end(), dmax.begin());
     T const* pv = dv.data();
     T* pmin = dmin.data();
     T* pmax = dmax.data();
+    T* pomin = domin.data();
+    T* pomax = domax.data();
     amrex::For(N, [=] AMREX_GPU_DEVICE (int i) noexcept
     {
-        Gpu::Atomic::Min(pmin + i%nbins, pv[i]);
-        Gpu::Atomic::Max(pmax + i%nbins, pv[i]);
+        pomin[i] = Gpu::Atomic::Min(pmin + i%nbins, pv[i]);
+        pomax[i] = Gpu::Atomic::Max(pmax + i%nbins, pv[i]);
     });
     auto hmin = to_host(dmin);
     auto hmax = to_host(dmax);
+    auto homin = to_host(domin);
+    auto homax = to_host(domax);
+
+    // Min and Max return the old value. The updates that changed a bin must
+    // chain from its starting contents to its final contents, and every
+    // other update must return one of the values in that chain.
+    for (int b = 0; b < nbins; ++b) {
+        std::vector<std::pair<T,T>> cmin, cmax;   // (old, new)
+        for (int i = b; i < N; i += nbins) {
+            if (hv[i] < homin[i]) { cmin.emplace_back(homin[i], hv[i]); }
+            if (hv[i] > homax[i]) { cmax.emplace_back(homax[i], hv[i]); }
+        }
+        std::sort(cmin.begin(), cmin.end(), std::greater<>());
+        std::sort(cmax.begin(), cmax.end());
+        std::vector<T> smin = {emin[b]}, smax = {emax[b]};
+        for (auto const& [o, n] : cmin) {
+            AMREX_ALWAYS_ASSERT(o == smin.back());
+            smin.push_back(n);
+        }
+        for (auto const& [o, n] : cmax) {
+            AMREX_ALWAYS_ASSERT(o == smax.back());
+            smax.push_back(n);
+        }
+        AMREX_ALWAYS_ASSERT(smin.back() == hmin[b] && smax.back() == hmax[b]);
+        for (int i = b; i < N; i += nbins) {
+            AMREX_ALWAYS_ASSERT(std::find(smin.begin(), smin.end(), homin[i]) != smin.end());
+            AMREX_ALWAYS_ASSERT(std::find(smax.begin(), smax.end(), homax[i]) != smax.end());
+        }
+    }
+
     for (int i = 0; i < N; ++i) {
         emin[i%nbins] = std::min(emin[i%nbins], hv[i]);
         emax[i%nbins] = std::max(emax[i%nbins], hv[i]);
