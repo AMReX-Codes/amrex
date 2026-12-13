@@ -214,12 +214,24 @@ WriteGenericPlotfileHeaderHDF5 (hid_t fid,
     CreateWriteHDF5AttrInt(grp, "SpaceDim", 1, &ndim);
     H5Gclose(grp);
 
-    // The VisIt Chombo reader (avtChomboFileFormat) reads prob_lo from
-    // the root group only, and falls back to an origin of (0,0,0) when it is absent
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        lo[idim] = static_cast<double>(geom[0].ProbLo(idim));
+    // The VisIt Chombo reader (also used by ParaView) reads prob_lo from the
+    // root group. Older versions read it only as a compound with members x, y, z.
+    {
+        for (int i = 0; i < AMREX_SPACEDIM; ++i) {
+            lo[i] = static_cast<double>(geom[0].ProbLo(i));
+        }
+        const char *names[] = {"x", "y", "z"};
+        hid_t dtype = H5Tcreate(H5T_COMPOUND, AMREX_SPACEDIM * sizeof(double));
+        for (int i = 0; i < AMREX_SPACEDIM; ++i) {
+            H5Tinsert(dtype, names[i], i * sizeof(double), H5T_NATIVE_DOUBLE);
+        }
+        hid_t space = H5Screate(H5S_SCALAR);
+        hid_t attr = H5Acreate(fid, "prob_lo", dtype, space, H5P_DEFAULT, H5P_DEFAULT);
+        H5Awrite(attr, dtype, lo);
+        H5Aclose(attr);
+        H5Sclose(space);
+        H5Tclose(dtype);
     }
-    CreateWriteHDF5AttrDouble(fid, "prob_lo", AMREX_SPACEDIM, lo);
 
     hid_t comp_dtype;
 
