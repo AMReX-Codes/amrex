@@ -338,7 +338,7 @@ void sort_impl (K* keys, V* values, Long n, O const* offsets, int nsegs, Comp co
         return;
     }
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if (nsegs > 1)
+#pragma omp parallel if ((nsegs > 1) && !omp_in_parallel())
 #endif
     {
         std::vector<Long> perm;
