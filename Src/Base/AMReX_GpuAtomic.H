@@ -33,6 +33,33 @@ namespace detail {
 
 #ifdef AMREX_USE_SYCL
 
+    // Min (IS_MIN) or Max of float or double with a compare-and-swap loop.
+    // The swap is skipped if it would not change the stored value.
+    template <bool IS_MIN, typename T>
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    T atomic_fp_min_max (T* const m, T const value) noexcept
+    {
+#if defined(__SYCL_DEVICE_ONLY__)
+        using I = std::conditional_t<sizeof(T) == 4, int, unsigned long long>;
+        constexpr auto mo = sycl::memory_order::relaxed;
+        constexpr auto ms = sycl::memory_scope::device;
+        constexpr auto as = sycl::access::address_space::global_space;
+        sycl::atomic_ref<I,mo,ms,as> a{*reinterpret_cast<I*>(m)};
+        I old_I = a.load();
+        I const new_I = sycl::bit_cast<I>(value);
+        T old;
+        do {
+            old = sycl::bit_cast<T>(old_I);
+            if (IS_MIN ? !(value < old) : !(value > old)) { break; }
+        } while (! a.compare_exchange_strong(old_I, new_I));
+        return old;
+#else
+        T const old = *m;
+        if (IS_MIN ? (value < old) : (value > old)) { *m = value; }
+        return old;
+#endif
+    }
+
     template <typename R, typename Int, typename F>
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     R atomic_op (R* const address, R const val, F const f) noexcept
@@ -93,6 +120,7 @@ namespace detail {
     // Min (IS_MIN) or Max of float or double with one integer atomic.
     // Sign bit clear: the values order like signed ints. Sign bit set: the
     // reverse order of unsigned ints. NaNs are ordered by their bit pattern.
+    // The atomic is skipped if it would not change the stored value.
     template <bool IS_MIN, typename T>
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     T atomic_fp_min_max (T* const m, T const value) noexcept
@@ -102,23 +130,26 @@ namespace detail {
         I iv, old;
         if constexpr (sizeof(T) == 4) {
             iv = __float_as_int(value);
+            old = __float_as_int(*m);
         } else {
             iv = __double_as_longlong(value);
+            old = __double_as_longlong(*m);
         }
         if (iv >= 0) {
             auto* im = reinterpret_cast<I*>(m);
             if constexpr (IS_MIN) {
-                old = atomicMin(im, iv);
+                if (iv < old) { old = atomicMin(im, iv); }
             } else {
-                old = atomicMax(im, iv);
+                if (iv > old) { old = atomicMax(im, iv); }
             }
         } else {
             auto* um = reinterpret_cast<U*>(m);
             auto const uv = static_cast<U>(iv);
+            auto const uold = static_cast<U>(old);
             if constexpr (IS_MIN) {
-                old = static_cast<I>(atomicMax(um, uv));
+                if (uv > uold) { old = static_cast<I>(atomicMax(um, uv)); }
             } else {
-                old = static_cast<I>(atomicMin(um, uv));
+                if (uv < uold) { old = static_cast<I>(atomicMin(um, uv)); }
             }
         }
         if constexpr (sizeof(T) == 4) {
@@ -344,9 +375,13 @@ namespace detail {
         constexpr auto ms = sycl::memory_scope::device;
         constexpr auto as = sycl::access::address_space::global_space;
         sycl::atomic_ref<T,mo,ms,as> a{*m};
-        return a.fetch_min(value);
+        T const old = a.load();
+        return (value < old) ? a.fetch_min(value) : old;
 #else
-        AMREX_IF_ON_DEVICE(( return atomicMin(m, value); ))
+        AMREX_IF_ON_DEVICE((
+            T const old = *m;
+            return (value < old) ? atomicMin(m, value) : old;
+        ))
         AMREX_IF_ON_HOST((
             amrex::ignore_unused(m,value);
             return T(); // should never get here, but have to return something
@@ -357,21 +392,13 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     float Min_device (float* const m, float const value) noexcept
     {
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         return detail::atomic_fp_min_max<true>(m, value);
-#else
-        return detail::atomic_op<float,int>(m,value,amrex::Minimum<float>());
-#endif
     }
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     double Min_device (double* const m, double const value) noexcept
     {
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         return detail::atomic_fp_min_max<true>(m, value);
-#else
-        return detail::atomic_op<double,unsigned long long int>(m,value,amrex::Minimum<double>());
-#endif
     }
 
 #if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
@@ -379,6 +406,8 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     Long Min_device (Long* const m, Long const value) noexcept
     {
+        Long const old = *m;
+        if (!(value < old)) { return old; }
 #ifdef AMREX_USE_HIP
         return __hip_atomic_fetch_min(m, value, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
 #else
@@ -421,9 +450,13 @@ namespace detail {
         constexpr auto ms = sycl::memory_scope::device;
         constexpr auto as = sycl::access::address_space::global_space;
         sycl::atomic_ref<T,mo,ms,as> a{*m};
-        return a.fetch_max(value);
+        T const old = a.load();
+        return (value > old) ? a.fetch_max(value) : old;
 #else
-        AMREX_IF_ON_DEVICE(( return atomicMax(m, value); ))
+        AMREX_IF_ON_DEVICE((
+            T const old = *m;
+            return (value > old) ? atomicMax(m, value) : old;
+        ))
         AMREX_IF_ON_HOST((
             amrex::ignore_unused(m,value);
             return T(); // should never get here, but have to return something
@@ -434,21 +467,13 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     float Max_device (float* const m, float const value) noexcept
     {
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         return detail::atomic_fp_min_max<false>(m, value);
-#else
-        return detail::atomic_op<float,int>(m,value,amrex::Maximum<float>());
-#endif
     }
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     double Max_device (double* const m, double const value) noexcept
     {
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         return detail::atomic_fp_min_max<false>(m, value);
-#else
-        return detail::atomic_op<double,unsigned long long int>(m,value,amrex::Maximum<double>());
-#endif
     }
 
 #if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
@@ -456,6 +481,8 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     Long Max_device (Long* const m, Long const value) noexcept
     {
+        Long const old = *m;
+        if (!(value > old)) { return old; }
 #ifdef AMREX_USE_HIP
         return __hip_atomic_fetch_max(m, value, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
 #else
