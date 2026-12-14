@@ -71,7 +71,10 @@ detailed throughout the rest of this chapter:
   of :cpp:`ParallelFor` that can process an entire level worth of :cpp:`Box` objects in
   a single kernel launch when it is safe to do so. :cpp:`ParallelForStrided` and
   :cpp:`ParallelForRedBlack` do the same for a strided subset of points, e.g., one
-  color of a multi-color or red-black Gauss-Seidel sweep.
+  color of a multi-color or red-black Gauss-Seidel sweep. With an
+  :cpp:`IndexType` argument after the :cpp:`MultiFab`, the loop runs over the
+  boxes converted to that index type, e.g., over the nodes of a cell-centered
+  :cpp:`MultiFab`.
 
 - AMReX can utilize GPU managed memory to automatically handle memory
   movement for mesh and particle data.  Simple data structures, such
