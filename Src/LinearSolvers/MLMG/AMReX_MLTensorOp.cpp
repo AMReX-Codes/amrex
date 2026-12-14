@@ -442,6 +442,85 @@ MLTensorOpT<MF>::applyBCTensor (int amrlev, int mglev, MF& vel, // NOLINT(readab
     const auto dlo = amrex::lbound(domain);
     const auto dhi = amrex::ubound(domain);
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        // One launch for the edges (3D) or corners (2D) of all boxes
+        const int nboxes = vel.local_size();
+        if (nboxes == 0) { return; }
+        auto const* bctl = bcondloc.getBCTLDevicePtr();
+        const IntVect ng = vel.nGrowVect();
+        auto const& velma = vel.arrays();
+        Array<MultiArray4<int const>,2*AMREX_SPACEDIM> mma;
+        Array<MultiArray4<RT const>,2*AMREX_SPACEDIM> bvma;
+        for (OrientationIter face; face; ++face) {
+            mma[face()] = maskvals[face()].const_arrays();
+            if (bndry != nullptr) { bvma[face()] = (*bndry)[face()].const_arrays(); }
+        }
+        const bool has_bndry = (bndry != nullptr);
+#if (AMREX_SPACEDIM == 2)
+        ParallelFor(4*nboxes, [=] AMREX_GPU_DEVICE (int i) noexcept
+        {
+            const int ibox = i/4;
+            Array2D<BoundCond,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bct;
+            Array2D<RT,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bcl;
+            Array<Array4<RT const>,2*AMREX_SPACEDIM> bv;
+            for (int ori = 0; ori < 2*AMREX_SPACEDIM; ++ori) {
+                for (int icomp = 0; icomp < AMREX_SPACEDIM; ++icomp) {
+                    bct(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].type;
+                    bcl(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].location;
+                }
+                if (has_bndry) { bv[ori] = bvma[ori][ibox]; }
+            }
+            // ori: xlo 0, ylo 1, xhi 2, yhi 3
+            mltensor_fill_corners(i-4*ibox, amrex::grow(Box(velma[ibox]),-ng), velma[ibox],
+                                  mma[0][ibox], mma[1][ibox], mma[2][ibox], mma[3][ibox],
+                                  bv[0], bv[1], bv[2], bv[3],
+                                  bct, bcl, inhomog, imaxorder,
+                                  dxinv, dlo, dhi);
+        });
+#else
+        amrex::launch<64>(12*nboxes, Gpu::gpuStream(),
+#ifdef AMREX_USE_SYCL
+        [=] AMREX_GPU_DEVICE (sycl::nd_item<1> const& item)
+        {
+            int ibox = item.get_group_linear_id() / 12;
+            int bid = item.get_group_linear_id() - 12*ibox;
+            int tid = item.get_local_linear_id();
+            int bdim = item.get_local_range(0);
+#else
+        [=] AMREX_GPU_DEVICE ()
+        {
+            int ibox = blockIdx.x / 12;
+            int bid = blockIdx.x - 12*ibox;
+            int tid = threadIdx.x;
+            int bdim = blockDim.x;
+#endif
+            Array2D<BoundCond,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bct;
+            Array2D<RT,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bcl;
+            Array<Array4<RT const>,2*AMREX_SPACEDIM> bv;
+            for (int ori = 0; ori < 2*AMREX_SPACEDIM; ++ori) {
+                for (int icomp = 0; icomp < AMREX_SPACEDIM; ++icomp) {
+                    bct(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].type;
+                    bcl(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].location;
+                }
+                if (has_bndry) { bv[ori] = bvma[ori][ibox]; }
+            }
+            // ori: xlo 0, ylo 1, zlo 2, xhi 3, yhi 4, zhi 5
+            mltensor_fill_edges(bid, tid, bdim, amrex::grow(Box(velma[ibox]),-ng), velma[ibox],
+                                mma[0][ibox], mma[1][ibox], mma[2][ibox],
+                                mma[3][ibox], mma[4][ibox], mma[5][ibox],
+                                bv[0], bv[1], bv[2], bv[3], bv[4], bv[5],
+                                bct, bcl, inhomog, imaxorder,
+                                dxinv, dlo, dhi);
+        });
+#endif
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
+
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
 #ifdef AMREX_USE_OMP
@@ -499,37 +578,11 @@ MLTensorOpT<MF>::applyBCTensor (int amrlev, int mglev, MF& vel, // NOLINT(readab
           (*bndry)[Orientation(2,Orientation::high)].array(mfi) : foo;
 
         // only edge vals used in 3D stencil
-#ifdef AMREX_USE_GPU
-        if (Gpu::inLaunchRegion()) {
-            amrex::launch<64>(12, Gpu::gpuStream(),
-#ifdef AMREX_USE_SYCL
-            [=] AMREX_GPU_DEVICE (sycl::nd_item<1> const& item)
-            {
-                int bid = item.get_group_linear_id();
-                int tid = item.get_local_linear_id();
-                int bdim = item.get_local_range(0);
-#else
-            [=] AMREX_GPU_DEVICE ()
-            {
-                int bid = blockIdx.x;
-                int tid = threadIdx.x;
-                int bdim = blockDim.x;
-#endif
-                mltensor_fill_edges(bid, tid, bdim, vbx, velfab,
-                                    mxlo, mylo, mzlo, mxhi, myhi, mzhi,
-                                    bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
-                                    bct, bcl, inhomog, imaxorder,
-                                    dxinv, dlo, dhi);
-            });
-        } else
-#endif
-        {
-            mltensor_fill_edges(vbx, velfab,
-                                mxlo, mylo, mzlo, mxhi, myhi, mzhi,
-                                bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
-                                bct, bcl, inhomog, imaxorder,
-                                dxinv, dlo, dhi);
-        }
+        mltensor_fill_edges(vbx, velfab,
+                            mxlo, mylo, mzlo, mxhi, myhi, mzhi,
+                            bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
+                            bct, bcl, inhomog, imaxorder,
+                            dxinv, dlo, dhi);
 #endif
     }
 
