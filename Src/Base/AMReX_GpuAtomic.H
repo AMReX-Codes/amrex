@@ -9,6 +9,10 @@
 #include <type_traits>
 #include <utility>
 
+#ifdef AMREX_USE_CUDA
+#include <cuda/atomic>
+#endif
+
 #if defined(AMREX_USE_CUDA) && defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 600)
 #error "AMReX requires CUDA compute capability 6.0 or newer"
 #endif
@@ -30,6 +34,27 @@ namespace Gpu::Atomic {
 
 /// \cond DOXYGEN_IGNORE
 namespace detail {
+
+    // Relaxed atomic load with device scope, for memory that other threads
+    // may change in the same kernel. A plain load there may return a stale
+    // cached value.
+    template <typename T>
+    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+    T load_relaxed (T const* const p) noexcept
+    {
+#if defined(__SYCL_DEVICE_ONLY__)
+        sycl::atomic_ref<T, sycl::memory_order::relaxed, sycl::memory_scope::device,
+                         sycl::access::address_space::global_space> a{*const_cast<T*>(p)};
+        return a.load();
+#elif defined(AMREX_USE_HIP)
+        return __hip_atomic_load(p, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
+#elif defined(AMREX_USE_CUDA)
+        cuda::atomic_ref<T, cuda::thread_scope_device> a{*const_cast<T*>(p)};
+        return a.load(cuda::memory_order_relaxed);
+#else
+        return *p;
+#endif
+    }
 
 #ifdef AMREX_USE_SYCL
 
@@ -127,14 +152,13 @@ namespace detail {
     {
         using I = std::conditional_t<sizeof(T) == 4, int, long long>;
         using U = std::make_unsigned_t<I>;
-        I iv, old;
+        I iv;
         if constexpr (sizeof(T) == 4) {
             iv = __float_as_int(value);
-            old = __float_as_int(*m);
         } else {
             iv = __double_as_longlong(value);
-            old = __double_as_longlong(*m);
         }
+        I old = load_relaxed(reinterpret_cast<I const*>(m));
         if (iv >= 0) {
             auto* im = reinterpret_cast<I*>(m);
             if constexpr (IS_MIN) {
@@ -165,7 +189,7 @@ namespace detail {
     {
         static_assert(sizeof(R) == sizeof(Int), "sizeof R != sizeof Int");
         Int* const add_as_I = reinterpret_cast<Int*>(address);
-        Int old_I = *add_as_I, assumed_I;
+        Int old_I = load_relaxed(add_as_I), assumed_I;
         do {
             assumed_I = old_I;
             R const new_R = f(*(reinterpret_cast<R const*>(&assumed_I)), val);
@@ -180,7 +204,7 @@ namespace detail {
     {
         static_assert(sizeof(R) == sizeof(Int), "sizeof R != sizeof Int");
         Int* const add_as_I = reinterpret_cast<Int*>(address);
-        Int old_I = *add_as_I, assumed_I;
+        Int old_I = load_relaxed(add_as_I), assumed_I;
         bool test_success;
         do {
             assumed_I = old_I;
@@ -379,7 +403,7 @@ namespace detail {
         return (value < old) ? a.fetch_min(value) : old;
 #else
         AMREX_IF_ON_DEVICE((
-            T const old = *m;
+            T const old = detail::load_relaxed(m);
             return (value < old) ? atomicMin(m, value) : old;
         ))
         AMREX_IF_ON_HOST((
@@ -406,7 +430,7 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     Long Min_device (Long* const m, Long const value) noexcept
     {
-        Long const old = *m;
+        Long const old = detail::load_relaxed(m);
         if (!(value < old)) { return old; }
 #ifdef AMREX_USE_HIP
         return __hip_atomic_fetch_min(m, value, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
@@ -454,7 +478,7 @@ namespace detail {
         return (value > old) ? a.fetch_max(value) : old;
 #else
         AMREX_IF_ON_DEVICE((
-            T const old = *m;
+            T const old = detail::load_relaxed(m);
             return (value > old) ? atomicMax(m, value) : old;
         ))
         AMREX_IF_ON_HOST((
@@ -481,7 +505,7 @@ namespace detail {
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     Long Max_device (Long* const m, Long const value) noexcept
     {
-        Long const old = *m;
+        Long const old = detail::load_relaxed(m);
         if (!(value > old)) { return old; }
 #ifdef AMREX_USE_HIP
         return __hip_atomic_fetch_max(m, value, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
