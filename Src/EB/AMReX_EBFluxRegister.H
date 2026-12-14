@@ -32,7 +32,11 @@ namespace amrex {
   for the fine level advance, `FineAdd` is called.  There are also two
   version of `FineAdd`, one for regular and the other for fab/tile
   containing cutcells.  The cutcell version also takes `dm` for
-  re-redistribution explained below.  After the fine level finished
+  re-redistribution explained below.  The regular version may only be
+  used if the cells in the fine tile grown by the refinement ratio are
+  all regular, so that the coarse cells next to the tile are regular.
+  Otherwise, use the cutcell version, with or without `dm`, even if
+  the tile itself is regular.  After the fine level finished
   its time steps, `Reflux` is called to update the coarse cells next
   to the coarse/fine boundary.  Note that re-redistribution is also
   performed in `Reflux`.
