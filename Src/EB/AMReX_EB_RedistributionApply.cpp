@@ -109,7 +109,6 @@ ApplyMLRedistribution ( Box const& bx, int ncomp,
 
     } else if (redistribution_type == "StateRedist") {
 
-        Box const& bxg1 = grow(bx,1);
         Box const& bxg3 = grow(bx,3);
         Box const& bxg4 = grow(bx,4);
         Box const& bxg5 = grow(bx,5);
@@ -152,16 +151,16 @@ ApplyMLRedistribution ( Box const& bx, int ncomp,
         Array4<Real const> cent_hat_const = cent_hat_fab.const_array();
 
         Box domain_per_grown = lev_geom.Domain();
-        AMREX_D_TERM(if (lev_geom.isPeriodic(0)) { domain_per_grown.grow(0,1); },
-                     if (lev_geom.isPeriodic(1)) { domain_per_grown.grow(1,1); },
-                     if (lev_geom.isPeriodic(2)) { domain_per_grown.grow(2,1); })
+        AMREX_D_TERM(if (lev_geom.isPeriodic(0)) { domain_per_grown.grow(0,3); },
+                     if (lev_geom.isPeriodic(1)) { domain_per_grown.grow(1,3); },
+                     if (lev_geom.isPeriodic(2)) { domain_per_grown.grow(2,3); })
 
-        // At any external Dirichlet domain boundaries we need to set dUdt_in to 0
-        //    in the cells just outside the domain because those values will be used
+        // At non-periodic domain boundaries we need to set dUdt_in to 0
+        //    in the cells outside the domain because those values will be used
         //    in the slope computation in state redistribution.  We assume here that
-        //    the ext_dir values of U_in itself have already been set.
-        if (!domain_per_grown.contains(bxg1)) {
-            amrex::ParallelFor(bxg1,ncomp,
+        //    the ghost values of U_in itself have already been set.
+        if (!domain_per_grown.contains(bxg3)) {
+            amrex::ParallelFor(bxg3,ncomp,
             [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) noexcept
                 {
                     if (!domain_per_grown.contains(IntVect(AMREX_D_DECL(i,j,k)))) {
