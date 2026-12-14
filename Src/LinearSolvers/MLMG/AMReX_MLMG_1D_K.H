@@ -6,6 +6,24 @@ namespace amrex {
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r2 (int i, int, int, int n, Array4<T> const& ff,
+                            Array4<T const> const& cc) noexcept
+{
+    const int ic = i/2;
+    const int ioff = 2*(i-ic*2)-1;
+    ff(i,0,0,n) = T(0.75)*cc(ic,0,0,n) + T(0.25)*cc(ic+ioff,0,0,n);
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r4 (int i, int, int, int n, Array4<T> const& ff,
+                            Array4<T const> const& cc) noexcept
+{
+    ff(i,0,0,n) = cc(i/4,0,0,n);
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
                             Array4<T const> const& cc, int nc) noexcept
 {

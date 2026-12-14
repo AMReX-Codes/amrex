@@ -1808,6 +1808,48 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
     const FabArray<EBCellFlagFab>* flags = (factory) ? &(factory->getMultiEBCellFlagFab()) : nullptr;
 #endif
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate() && !this->hasHiddenDimension())
+    {
+        // One launch for all boxes; each box uses the kernel the MFIter loop below would.
+        auto const& ffma = fine.arrays();
+        auto const& ccma = cmf->const_arrays();
+#ifdef AMREX_USE_EB
+        if (isEB)
+        {
+            Vector<int> h_is_eb(fine.local_size());
+            for (MFIter mfi(fine, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
+                h_is_eb[mfi.LocalIndex()] =
+                    (*flags)[mfi].getType(amrex::grow(mfi.validbox(),1)) != FabType::regular;
+            }
+            Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
+            auto const* is_eb = d_is_eb.data();
+            auto const& flgma = flags->const_arrays();
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+            {
+                if (is_eb[b]) {
+                    mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
+                } else {
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
+                }
+            });
+        } else
+#endif
+        {
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+            {
+                mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
+
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
 #ifdef AMREX_USE_OMP
@@ -1879,6 +1921,59 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
 #ifdef AMREX_USE_EB
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(famrlev));
     const FabArray<EBCellFlagFab>* flags = (factory) ? &(factory->getMultiEBCellFlagFab()) : nullptr;
+#endif
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate() && !this->hasHiddenDimension()
+        && (refratio == 2 || refratio == 4))
+    {
+        // One launch for all boxes; each box uses the kernel the MFIter loop below would.
+        auto const& ffma = fine.arrays();
+        auto const& ccma = crse.const_arrays();
+#ifdef AMREX_USE_EB
+        if (factory)
+        {
+            Vector<int> h_is_eb(fine.local_size());
+            for (MFIter mfi(fine, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
+                h_is_eb[mfi.LocalIndex()] =
+                    (*flags)[mfi].getType(amrex::grow(mfi.validbox(),1)) != FabType::regular;
+            }
+            Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
+            auto const* is_eb = d_is_eb.data();
+            auto const& flgma = flags->const_arrays();
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+            {
+                if (is_eb[b]) {
+                    if (refratio == 2) {
+                        mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
+                    } else {
+                        mlmg_eb_cc_interp_r<4>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
+                    }
+                } else if (refratio == 2) {
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
+                } else {
+                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+                }
+            });
+        } else
+#endif
+        {
+            ParallelFor(fine, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+            {
+                if (refratio == 2) {
+                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
+                } else {
+                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+                }
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
 #endif
 
     MFItInfo mfi_info;
