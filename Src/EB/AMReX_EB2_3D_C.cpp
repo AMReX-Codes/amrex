@@ -87,8 +87,13 @@ void set_eb_data (const int i, const int j, const int k,
                              (azp > 0.0_rt) && (azp <= 0.5_rt);
     if (two_pockets) {
         // Two corner tetrahedra. The vfrac formula below assumes one cut.
-        const Real vpockets = (std::sqrt(8.0_rt*axm*aym*azm) +
-                               std::sqrt(8.0_rt*axp*ayp*azp)) * (1.0_rt/6.0_rt);
+        // The x-lo face centroid tells which y and z faces belong to the
+        // pocket on the x-lo face.
+        const bool ylo = (fcx(i,j,k,0) < 0.0_rt);
+        const bool zlo = (fcx(i,j,k,1) < 0.0_rt);
+        const Real pa = axm * (ylo ? aym : ayp) * (zlo ? azm : azp);
+        const Real pb = axp * (ylo ? ayp : aym) * (zlo ? azp : azm);
+        const Real vpockets = (std::sqrt(8.0_rt*pa) + std::sqrt(8.0_rt*pb)) * (1.0_rt/6.0_rt);
         if (vpockets < small_volfrac) {
             set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
             is_small_cell = true;
