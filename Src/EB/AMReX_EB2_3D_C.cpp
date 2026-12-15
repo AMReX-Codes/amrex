@@ -77,10 +77,24 @@ void set_eb_data (const int i, const int j, const int k,
         return;
     }
 
+    // Two fluid pockets at the opposite corners. Unless it is a small
+    // cell, it is a multi-cut cell.
+    const bool two_pockets = (axm > 0.0_rt) && (axm <= 0.5_rt) &&
+                             (axp > 0.0_rt) && (axp <= 0.5_rt) &&
+                             (aym > 0.0_rt) && (aym <= 0.5_rt) &&
+                             (ayp > 0.0_rt) && (ayp <= 0.5_rt) &&
+                             (azm > 0.0_rt) && (azm <= 0.5_rt) &&
+                             (azp > 0.0_rt) && (azp <= 0.5_rt);
+
     Real dapx = (axm - axp)*(dx[1]*dx[2]);
     Real dapy = (aym - ayp)*(dx[0]*dx[2]);
     Real dapz = (azm - azp)*(dx[0]*dx[1]);
     const Real apnorm = std::sqrt(dapx*dapx+dapy*dapy+dapz*dapz);
+    if ((apnorm == 0.0_rt) && two_pockets) {
+        set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
+        is_multicut = true;
+        return;
+    }
     if (apnorm == 0.0_rt) {
         bool maybe_multi_cuts = (axm == 0.0_rt && axp == 0.0_rt) ||
                                 (aym == 0.0_rt && ayp == 0.0_rt) ||
@@ -123,6 +137,12 @@ void set_eb_data (const int i, const int j, const int k,
     if (vfrac(i,j,k) < small_volfrac) {
         set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
         is_small_cell = true;
+        return;
+    }
+
+    if (two_pockets) {
+        set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
+        is_multicut = true;
         return;
     }
 
