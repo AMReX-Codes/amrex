@@ -691,15 +691,15 @@ Real layout_diff (Geometry const& geom, BoxArray const& ba, DistributionMapping 
         Real lsdiff = ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, ls, IntVect(0),
             [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) -> GpuTuple<Real>
             {
-                bool near = false;
+                bool is_near = false;
                 for (int kk = 0; kk <= (AMREX_SPACEDIM == 3 ? 1 : 0); ++kk) {
                     for (int jj = 0; jj <= 1; ++jj) {
                         for (int ii = 0; ii <= 1; ++ii) {
-                            near = near || ca[b](i-ii,j-jj,k-kk) == 1.0_rt;
+                            is_near = is_near || ca[b](i-ii,j-jj,k-kk) == 1.0_rt;
                         }
                     }
                 }
-                return {(near && ((l1[b](i,j,k) < 0.0_rt) != (l2[b](i,j,k) < 0.0_rt)))
+                return {(is_near && ((l1[b](i,j,k) < 0.0_rt) != (l2[b](i,j,k) < 0.0_rt)))
                         ? 1.0_rt : 0.0_rt};
             });
         ParallelDescriptor::ReduceRealMax(lsdiff);
@@ -811,8 +811,8 @@ Result check (Case const& c, Geometry const& geom, BoxArray const& ba,
         }
         Real const sdc = shape_sd(shape, planes, cc[0], cc[1], cc[2]);
         Real exact;
-        bool const far = std::abs(sdc) > 0.51_rt*diag;
-        if (far) {
+        bool const is_far = std::abs(sdc) > 0.51_rt*diag;
+        if (is_far) {
             exact = (sdc > 0.0_rt) ? 0.0_rt : 1.0_rt;
         } else {
             constexpr int ns = 8;
@@ -832,7 +832,7 @@ Result check (Case const& c, Geometry const& geom, BoxArray const& ba,
         // With sharp edges, a cell that looks cut twice is covered and its
         // nodes are set to zero.
         bool covered_cut = false;
-        if (sharp && v == 0.0_rt && !far) {
+        if (sharp && v == 0.0_rt && !is_far) {
             for (int kk = 0; kk < AMREX_SPACEDIM-1; ++kk) {
             for (int jj = 0; jj < 2; ++jj) {
             for (int ii = 0; ii < 2; ++ii) {
@@ -845,7 +845,7 @@ Result check (Case const& c, Geometry const& geom, BoxArray const& ba,
         // fractions may be off by roundoff
         constexpr Real ftol = 16.0_rt*std::numeric_limits<Real>::epsilon();
         // away from the surface the cell must be regular or covered
-        bool bad = (far && v != exact) || !amrex::isfinite(v) || v < -ftol || v > 1.0_rt+ftol;
+        bool bad = (is_far && v != exact) || !amrex::isfinite(v) || v < -ftol || v > 1.0_rt+ftol;
         for (int d = 0; d < AMREX_SPACEDIM; ++d) {
             IntVect ivp(AMREX_D_DECL(i,j,k));
             ivp[d] += 1;
