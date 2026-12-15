@@ -2141,6 +2141,13 @@ struct Swap01
     {
         return it;
     }
+
+    // Tile size for cache blocking of the CPU copy loops, tuned for
+    // this mapping.
+    [[nodiscard]] static constexpr Dim3 CopyTileSize () noexcept
+    {
+        return Dim3{.x = 32, .y = 32, .z = 8};
+    }
 };
 
 struct Swap02
@@ -2163,6 +2170,11 @@ struct Swap02
     static constexpr IndexType Inverse (IndexType it)
     {
         return it;
+    }
+
+    [[nodiscard]] static constexpr Dim3 CopyTileSize () noexcept
+    {
+        return Dim3{.x = 16, .y = 8, .z = 64};
     }
 };
 
@@ -2189,6 +2201,11 @@ struct RotateFwd
     {
         return it;
     }
+
+    [[nodiscard]] static constexpr Dim3 CopyTileSize () noexcept
+    {
+        return Dim3{.x = 32, .y = 32, .z = 8};
+    }
 };
 
 struct RotateBwd
@@ -2213,6 +2230,11 @@ struct RotateBwd
     static constexpr IndexType Inverse (IndexType it)
     {
         return it;
+    }
+
+    [[nodiscard]] static constexpr Dim3 CopyTileSize () noexcept
+    {
+        return Dim3{.x = 16, .y = 8, .z = 64};
     }
 };
 
