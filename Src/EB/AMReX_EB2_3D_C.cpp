@@ -77,14 +77,15 @@ void set_eb_data (const int i, const int j, const int k,
         return;
     }
 
-    // Two fluid pockets at the opposite corners. Unless it is a small
-    // cell, it is a multi-cut cell.
+    // Two fluid pockets at the opposite corners. Unless the cell or one
+    // pocket is smaller than small_volfrac, it is a multi-cut cell.
     const bool two_pockets = (axm > 0.0_rt) && (axm <= 0.5_rt) &&
                              (axp > 0.0_rt) && (axp <= 0.5_rt) &&
                              (aym > 0.0_rt) && (aym <= 0.5_rt) &&
                              (ayp > 0.0_rt) && (ayp <= 0.5_rt) &&
                              (azm > 0.0_rt) && (azm <= 0.5_rt) &&
                              (azp > 0.0_rt) && (azp <= 0.5_rt);
+    bool sliver = false;
     if (two_pockets) {
         // Two corner tetrahedra. The vfrac formula below assumes one cut.
         // The x-lo face centroid tells which y and z faces belong to the
@@ -93,12 +94,15 @@ void set_eb_data (const int i, const int j, const int k,
         const bool zlo = (fcx(i,j,k,1) < 0.0_rt);
         const Real pa = axm * (ylo ? aym : ayp) * (zlo ? azm : azp);
         const Real pb = axp * (ylo ? ayp : aym) * (zlo ? azp : azm);
-        const Real vpockets = (std::sqrt(8.0_rt*pa) + std::sqrt(8.0_rt*pb)) * (1.0_rt/6.0_rt);
-        if (vpockets < small_volfrac) {
+        const Real va = std::sqrt(8.0_rt*pa) * (1.0_rt/6.0_rt);
+        const Real vb = std::sqrt(8.0_rt*pb) * (1.0_rt/6.0_rt);
+        if ((va + vb) < small_volfrac) {
             set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
             is_small_cell = true;
             return;
         }
+        // A pocket below small_volfrac is ignored: one cut, as before.
+        sliver = (amrex::min(va, vb) < small_volfrac);
     }
 
     Real dapx = (axm - axp)*(dx[1]*dx[2]);
@@ -155,7 +159,7 @@ void set_eb_data (const int i, const int j, const int k,
         return;
     }
 
-    if (two_pockets) {
+    if (two_pockets && !sliver) {
         set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
         is_multicut = true;
         return;
