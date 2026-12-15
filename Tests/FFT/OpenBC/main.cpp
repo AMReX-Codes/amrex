@@ -79,18 +79,22 @@ Real test_rhs (int i, int j, int k)
 }
 
 // Solve with OpenBCSolver and compare against the direct convolution, also
-// in nghost ghost cells outside the domain. This is the only in-tree coverage
-// of OpenBCSolver in 2D, and of a domain whose smallEnd is not zero.
-void test_convolution (Box const& domain, int max_grid_size, int nghost = 0)
+// in nghost ghost cells outside the domain. phi has phi_extra more ghost
+// cells, which the solver may write but are not checked. This is the only
+// in-tree coverage of OpenBCSolver in 2D, and of a domain whose smallEnd is
+// not zero.
+void test_convolution (Box const& domain, int max_grid_size, int nghost = 0,
+                       int phi_extra = 0)
 {
     amrex::Print() << "\nTesting OpenBCSolver on " << domain << " with "
-                   << nghost << " ghost cells against a direct convolution\n";
+                   << nghost << " ghost cells (phi has " << nghost+phi_extra
+                   << ") against a direct convolution\n";
 
     BoxArray ba(domain);
     ba.maxSize(max_grid_size);
     DistributionMapping dm(ba);
 
-    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,nghost);
+    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,nghost+phi_extra);
     // Cells that the solver does not write fail the check below.
     phi.setVal(std::numeric_limits<Real>::max());
     for (MFIter mfi(rho); mfi.isValid(); ++mfi) {
@@ -414,6 +418,9 @@ int main (int argc, char* argv[])
                              max_grid_size, 1);
             // More than one ghost cell needs a longer FFT.
             test_convolution(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size, 3);
+            // phi has more ghost cells than the solver computes.
+            test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size, 0, 2);
+            test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size, 1, 2);
 #if (AMREX_SPACEDIM == 3)
             // Too short in z for the extra planes in z: no half domain in z.
             test_convolution(Box(IntVect(0), IntVect(n_cell-1,n_cell-1,1)), max_grid_size, 1);

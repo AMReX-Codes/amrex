@@ -427,21 +427,19 @@ void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
         }
     }
 
-    if (m_nghost == IntVect(0)) {
-        m_r2c.backward_doit(phi, phi.nGrowVect());
-    } else {
-        int ndims = AMREX_SPACEDIM;
+    // Ghost cells of phi beyond m_nghost may be written too, with values
+    // that are not exact.
+    int ndims = AMREX_SPACEDIM;
 #if (AMREX_SPACEDIM == 3)
-        if (m_info.twod_mode) { ndims = 2; }
+    if (m_info.twod_mode) { ndims = 2; }
 #endif
-        IntVect period(0);
-        for (int idim = 0; idim < ndims; ++idim) {
-            if (m_nghost[idim] > 0 && shift[idim] == 0) {
-                period[idim] = 2*m_padded_length[idim];
-            }
+    IntVect period(0);
+    for (int idim = 0; idim < ndims; ++idim) {
+        if (m_nghost[idim] > 0 && shift[idim] == 0) {
+            period[idim] = 2*m_padded_length[idim];
         }
-        m_r2c.backward_doit(phi, m_nghost, Periodicity(period), 0, shift);
     }
+    m_r2c.backward_doit(phi, phi.nGrowVect(), Periodicity(period), 0, shift);
 }
 
 }
