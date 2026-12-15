@@ -85,6 +85,16 @@ void set_eb_data (const int i, const int j, const int k,
                              (ayp > 0.0_rt) && (ayp <= 0.5_rt) &&
                              (azm > 0.0_rt) && (azm <= 0.5_rt) &&
                              (azp > 0.0_rt) && (azp <= 0.5_rt);
+    if (two_pockets) {
+        // Two corner tetrahedra. The vfrac formula below assumes one cut.
+        const Real vpockets = (std::sqrt(8.0_rt*axm*aym*azm) +
+                               std::sqrt(8.0_rt*axp*ayp*azp)) * (1.0_rt/6.0_rt);
+        if (vpockets < small_volfrac) {
+            set_covered(i, j, k, cell, vfrac, vcent, barea, bcent, bnorm);
+            is_small_cell = true;
+            return;
+        }
+    }
 
     Real dapx = (axm - axp)*(dx[1]*dx[2]);
     Real dapy = (aym - ayp)*(dx[0]*dx[2]);
