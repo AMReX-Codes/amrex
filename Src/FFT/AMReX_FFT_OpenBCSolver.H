@@ -33,8 +33,13 @@ public:
      *
      * \param domain Physical domain (cell or nodal indexing).
      * \param info   Optional FFT configuration. Batched solves are not supported.
+     * \param nghost Ghost cells of the solution outside \p domain that solve()
+     *               computes, with the values of a solver built on the domain grown
+     *               by \p nghost. Up to one ghost cell, the FFT is not longer than
+     *               without. With FFT::Info::twod_mode, the z component is ignored.
      */
-    explicit OpenBCSolver (Box const& domain, Info const& info = Info{});
+    explicit OpenBCSolver (Box const& domain, Info const& info = Info{},
+                           IntVect const& nghost = IntVect(0));
 
     /**
      * \brief Populate the spectral Green's function used by subsequent solves.
@@ -64,9 +69,9 @@ public:
     /**
      * \brief Solve for \p phi given right-hand side \p rho.
      *
-     * Only cells inside the domain are computed. Values in ghost cells of
-     * \p phi outside the domain are unspecified. To get the solution there,
-     * build the solver on a grown domain, as PoissonOpenBC does.
+     * Cells inside the domain are computed, and so are the ghost cells
+     * outside it up to the \p nghost given to the constructor. Values in
+     * other ghost cells of \p phi outside the domain are unspecified.
      *
      * \param phi Solution MultiFab (overwritten in place).
      * \param rho Right-hand-side MultiFab.
@@ -111,12 +116,15 @@ public:
     [[nodiscard]] cMF const& greensFunctionFFT () const noexcept { return m_G_fft; }
 
 private:
-    static IntVect make_padded_length (Box const& domain, Info const& info);
+    static IntVect make_nghost (IntVect nghost, Info const& info);
+    static IntVect make_padded_length (Box const& domain, Info const& info,
+                                       IntVect const& nghost);
     static Box make_grown_domain (Box const& domain, IntVect const& padded_len,
                                   Info const& info);
 
     Box m_domain;
     Info m_info;
+    IntVect m_nghost;
     IntVect m_padded_length;
     R2C<T> m_r2c;
     cMF m_G_fft;
@@ -124,17 +132,33 @@ private:
 };
 
 template <typename T>
-IntVect OpenBCSolver<T>::make_padded_length (Box const& domain, Info const& info)
+IntVect OpenBCSolver<T>::make_nghost (IntVect nghost, Info const& info)
+{
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(nghost.allGE(0),
+        "FFT::OpenBCSolver: nghost must not be negative");
+#if (AMREX_SPACEDIM == 3)
+    if (info.twod_mode) { nghost[2] = 0; }
+#else
+    amrex::ignore_unused(info);
+#endif
+    return nghost;
+}
+
+template <typename T>
+IntVect OpenBCSolver<T>::make_padded_length (Box const& domain, Info const& info,
+                                             IntVect const& nghost)
 {
     IntVect len = domain.length();
     int ndims = AMREX_SPACEDIM;
 #if (AMREX_SPACEDIM == 3)
     if (info.twod_mode) { ndims = 2; }
-#else
-    amrex::ignore_unused(info);
 #endif
-    if (info.openbc_padding) {
-        for (int idim = 0; idim < ndims; ++idim) {
+    for (int idim = 0; idim < ndims; ++idim) {
+        // The doubled FFT length 2*len gives exact results for source-target
+        // distances up to len, len included because the Green's function is
+        // even. The farthest ghost cell is len-1+nghost away from a source.
+        len[idim] += std::max(nghost[idim]-1, 0);
+        if (info.openbc_padding) {
             len[idim] = FFT::nextFastLen(len[idim], info.openbc_padding_nfactors);
         }
     }
@@ -165,13 +189,18 @@ Box OpenBCSolver<T>::make_grown_domain (Box const& domain, IntVect const& padded
 }
 
 template <typename T>
-OpenBCSolver<T>::OpenBCSolver (Box const& domain, Info const& info)
+OpenBCSolver<T>::OpenBCSolver (Box const& domain, Info const& info, IntVect const& nghost)
     : m_domain(domain),
       m_info(info),
-      m_padded_length(OpenBCSolver<T>::make_padded_length(domain, info)),
+      m_nghost(OpenBCSolver<T>::make_nghost(nghost, info)),
+      m_padded_length(OpenBCSolver<T>::make_padded_length(domain, info, m_nghost)),
+      // In 3D, the R2C keeps the lower half in z only, plus 2*nghost planes
+      // for the ghost cells, see solve().
       m_r2c(OpenBCSolver<T>::make_grown_domain(domain, m_padded_length, info),
             m_info.setDomainStrategy(FFT::DomainStrategy::slab),
-            (AMREX_SPACEDIM == 3) && !info.twod_mode)
+            (AMREX_SPACEDIM == 3) && !info.twod_mode
+                && 2*m_nghost[AMREX_SPACEDIM-1] < m_padded_length[AMREX_SPACEDIM-1],
+            (AMREX_SPACEDIM == 3) && !info.twod_mode ? 2*m_nghost[AMREX_SPACEDIM-1] : 0)
 {
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_info.batch_size == 1,
         "FFT::OpenBCSolver does not support FFT::Info::batch_size > 1");
@@ -216,6 +245,10 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
     // checks below cannot fire on them.
     auto const len3d = m_padded_length.dim3(1);
     GpuArray<int,3> len{len3d.x, len3d.y, len3d.z};
+    // The Green's function on the mirror plane at len only reaches ghost
+    // cells of the solution. Without them, it is set to zero.
+    auto const ng3d = m_nghost.dim3(0);
+    GpuArray<bool,3> zero_mirror{ng3d.x == 0, ng3d.y == 0, ng3d.z == 0};
     if (infab) {
         auto const& a = infab->array();
         auto box = infab->box();
@@ -232,7 +265,9 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
         amrex::ParallelForOMP(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
         {
             T G;
-            if (i == len[0] || j == len[1] || k == len[2]) {
+            if ((i == len[0] && zero_mirror[0]) ||
+                (j == len[1] && zero_mirror[1]) ||
+                (k == len[2] && zero_mirror[2])) {
                 G = 0;
             } else {
                 auto ii = i;
@@ -312,18 +347,24 @@ Box OpenBCSolver<T>::greensFunctionBox () const
     }
     box.shift(-lo);
 
-    // The kernel skips i == len and evaluates i > len at 2*len-i.
+    // The kernel evaluates i > len at 2*len-i. It skips i == len, unless the
+    // solver computes ghost cells in that direction.
     for (int idim = 0; idim < ndims; ++idim) {
         int b = box.smallEnd(idim);
         int e = box.bigEnd(idim);
-        if (b == len[idim]) { ++b; }
-        if (e == len[idim]) { --e; }
+        bool const skip_mirror = (m_nghost[idim] == 0);
+        if (skip_mirror) {
+            if (b == len[idim]) { ++b; }
+            if (e == len[idim]) { --e; }
+        }
         if (b > e) { return empty_box; }
         int const bb = (b > len[idim]) ? 2*len[idim]-b : b;
         int const ee = (e > len[idim]) ? 2*len[idim]-e : e;
         box.setSmall(idim, std::min(bb,ee));
-        // A box with indices on both sides of len reaches len-1.
-        box.setBig(idim, (b < len[idim] && e > len[idim]) ? len[idim]-1 : std::max(bb,ee));
+        // A box with indices on both sides of len reaches len-1, or len if
+        // the kernel evaluates it.
+        int const top = skip_mirror ? len[idim]-1 : len[idim];
+        box.setBig(idim, (b < len[idim] && e > len[idim]) ? top : std::max(bb,ee));
     }
     box.shift(lo);
     return box;
@@ -334,9 +375,23 @@ void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
 {
     BL_PROFILE("OpenBCSolver::solve");
 
+    // In 3D, the R2C keeps the lower half in z plus 2*nghost planes. The
+    // right-hand side goes in shifted up by nghost, so that the solution
+    // from nghost below the domain to nghost above it lies on those planes.
+    // Ghost cells below the domain in the other directions are periodic
+    // images.
+    IntVect shift(0);
+#if (AMREX_SPACEDIM == 3)
+    if (m_r2c.m_openbc_half) { shift[2] = m_nghost[2]; }
+#endif
+
     auto& inmf = m_r2c.m_rx;
     inmf.setVal(T(0));
-    inmf.ParallelCopy(rho, 0, 0, 1);
+    if (shift == IntVect(0)) {
+        inmf.ParallelCopy(rho, 0, 0, 1);
+    } else {
+        m_r2c.make_m_rx_alias(inmf.ixType(), shift).ParallelCopy(rho, 0, 0, 1);
+    }
 
     m_r2c.forward(inmf);
 
@@ -372,7 +427,21 @@ void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
         }
     }
 
-    m_r2c.backward_doit(phi, phi.nGrowVect());
+    if (m_nghost == IntVect(0)) {
+        m_r2c.backward_doit(phi, phi.nGrowVect());
+    } else {
+        int ndims = AMREX_SPACEDIM;
+#if (AMREX_SPACEDIM == 3)
+        if (m_info.twod_mode) { ndims = 2; }
+#endif
+        IntVect period(0);
+        for (int idim = 0; idim < ndims; ++idim) {
+            if (m_nghost[idim] > 0 && shift[idim] == 0) {
+                period[idim] = 2*m_padded_length[idim];
+            }
+        }
+        m_r2c.backward_doit(phi, m_nghost, Periodicity(period), 0, shift);
+    }
 }
 
 }
