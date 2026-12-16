@@ -395,6 +395,7 @@ private:
     bool m_prepared = false;
     int m_num_setups = 0;
     bool m_smoothers_stale = false;
+    Long m_mat_version = 0; // SpMatrix::valueVersion of the last prepare
     bool m_throw_exception = false;
     int m_verbose = 0;
     int m_maxiter = 200;
@@ -499,8 +500,20 @@ private:
     //! Runs the setup if needed, or rebuilds only the smoothers.
     void prepare ()
     {
-        if (!m_prepared) { setup(); }
-        else if (m_smoothers_stale) { build_smoothers(); }
+        if (!m_prepared) {
+            setup();
+        } else {
+            // SpMatrix::updateValues changed the finest matrix: a direct
+            // bottom solve on it is refactored, as in updateMatrix.
+            if ((m_mat_version != m_mat->valueVersion()) && (numLevels() == 1) &&
+                (m_bottom_n > 0)) {
+                m_bottom_n = -1;
+                m_bottom_lu.clear();
+                m_bottom_piv.clear();
+            }
+            if (m_smoothers_stale) { build_smoothers(); }
+        }
+        m_mat_version = m_mat->valueVersion();
     }
     //! Solve A x = b on level 0 with one V-cycle and zero initial guess.
     void vcycle (AlgVector<T>& x, AlgVector<T> const& b);
