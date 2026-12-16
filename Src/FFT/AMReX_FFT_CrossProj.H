@@ -94,6 +94,8 @@ template <typename MF>
 void CrossProj<MF>::solve (MF& a_soln, MF const& a_rhs)
 {
     BL_PROFILE("FFT::CrossProj::solve");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     AMREX_ALWAYS_ASSERT(a_soln.is_cell_centered() && a_rhs.is_cell_centered() &&
                         a_soln.nComp() >= AMREX_SPACEDIM &&

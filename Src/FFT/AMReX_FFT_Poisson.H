@@ -306,6 +306,8 @@ template <typename MF>
 void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
 {
     BL_PROFILE("FFT::Poisson::solve");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     MF* soln = &a_soln;
     MF const* rhs = &a_rhs;
@@ -626,7 +628,7 @@ void PoissonHybrid<MF>::solve (MF& soln, MF const& rhs, Vector<T> const& dz)
         "FFT::PoissonHybrid: dz.size() must equal domain length in z");
 
 #ifdef AMREX_USE_GPU
-    Gpu::DeviceVector<T> d_dz(dz.size());
+    Gpu::AsyncVector<T> d_dz(dz.size());
     Gpu::htod_memcpy_async(d_dz.data(), dz.data(), dz.size()*sizeof(T));
     auto const* pdz = d_dz.data();
 #else
@@ -649,6 +651,8 @@ void PoissonHybrid<MF>::solve (MF& a_soln, MF const& a_rhs, TRIA const& tria,
                                TRIC const& tric)
 {
     BL_PROFILE("FFT::PoissonHybrid::solve");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     AMREX_ASSERT(a_soln.is_cell_centered() && a_rhs.is_cell_centered());
 

@@ -87,7 +87,7 @@ public:
      *
      * This function is not available when this class template is
      * instantiated for backward-only transform. For GPUs, this function is
-     * synchronous on the host.
+     * synchronous on the host, unless it is called in a Gpu::NoSyncRegion.
      *
      * \param indata input data
      * \param outdata output data
@@ -106,7 +106,7 @@ public:
      *
      * This function is not available when this class template is
      * instantiated for forward-only transform. For GPUs, this function is
-     * synchronous on the host.
+     * synchronous on the host, unless it is called in a Gpu::NoSyncRegion.
      *
      * \param indata input data
      * \param outdata output data

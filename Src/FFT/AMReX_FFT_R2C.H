@@ -216,6 +216,8 @@ public:
             !m_info.twod_mode,
             "FFT::R2C::forwardThenBackward(post_forward) currently supports only !twod_mode");
         BL_PROFILE("FFT::R2C::forwardbackward");
+        [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+        [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
         this->forward(inmf, incomp);
         this->post_forward_doit_0(post_forward);
         this->backward(outmf, outcomp);
@@ -964,6 +966,8 @@ requires ((DIR == Direction::forward) || (DIR == Direction::both))
 void R2C<T,D,C>::forward (MF const& inmf, int incomp)
 {
     BL_PROFILE("FFT::R2C::forward(in)");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     auto const ncomp = m_info.batch_size;
 
@@ -971,7 +975,8 @@ void R2C<T,D,C>::forward (MF const& inmf, int incomp)
         if (m_sub_helper.ghost_safe(inmf.nGrowVect())) {
             m_r2c_sub->forward(m_sub_helper.make_alias_mf(inmf), incomp);
         } else {
-            MF tmp(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0);
+            MF tmp(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0,
+                   MFInfo().SetArena(The_Async_Arena()));
             tmp.LocalCopy(inmf, incomp, 0, ncomp, IntVect(0));
             m_r2c_sub->forward(m_sub_helper.make_alias_mf(tmp),0);
         }
@@ -1073,7 +1078,7 @@ R2C<T,D,C>::install_raw_ptr (FA& fa, RT const* p)
             pp = (T_FAB*)p;
         } else {
             sz = sizeof(T_FAB) * box.numPts() * ncomp;
-            pp = (T_FAB*) The_Arena()->alloc(sz);
+            pp = (T_FAB*) The_Async_Arena()->alloc(sz);
         }
         fa.setFab(K, FAB(box,ncomp,pp));
     }
@@ -1082,7 +1087,7 @@ R2C<T,D,C>::install_raw_ptr (FA& fa, RT const* p)
         return std::make_pair(std::unique_ptr<char,DataDeleter>{},std::size_t(0));
     } else {
         return std::make_pair(std::unique_ptr<char,DataDeleter>
-                              {(char*)pp,DataDeleter{The_Arena()}}, sz);
+                              {(char*)pp,DataDeleter{The_Async_Arena()}}, sz);
     }
 }
 
@@ -1094,6 +1099,9 @@ requires ((DIR == Direction::forward) || (DIR == Direction::both))
           || ((sizeof(RT) == sizeof(CT)) && CP))
 void R2C<T,D,C>::forward (RT const* in, CT* out)
 {
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
+
     auto [rdata, rsz] = install_raw_ptr(m_raw_mf, in);
     auto [cdata, csz] = install_raw_ptr(m_raw_cmf, out);
 
@@ -1143,6 +1151,8 @@ void R2C<T,D,C>::backward_doit (MF& outmf, IntVect const& ngout,
                               IntVect const& rx_shift)
 {
     BL_PROFILE("FFT::R2C::backward(out)");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     auto const ncomp = m_info.batch_size;
 
@@ -1155,7 +1165,8 @@ void R2C<T,D,C>::backward_doit (MF& outmf, IntVect const& ngout,
             m_r2c_sub->backward_doit(submf, subngout, subperiod, outcomp);
         } else {
             MF tmp(outmf.boxArray(), outmf.DistributionMap(), ncomp,
-                   m_sub_helper.make_safe_ghost(outmf.nGrowVect()));
+                   m_sub_helper.make_safe_ghost(outmf.nGrowVect()),
+                   MFInfo().SetArena(The_Async_Arena()));
             this->backward_doit(tmp, ngout, period, 0);
             outmf.LocalCopy(tmp, 0, outcomp, ncomp, tmp.nGrowVect());
         }
@@ -1202,6 +1213,9 @@ requires ((DIR == Direction::backward) || (DIR == Direction::both))
           || ((sizeof(RT) == sizeof(CT)) && CP))
 void R2C<T,D,C>::backward (CT const* in, RT* out)
 {
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
+
     auto [rdata, rsz] = install_raw_ptr(m_raw_mf, out);
     auto [cdata, csz] = install_raw_ptr(m_raw_cmf, in);
 
@@ -1435,6 +1449,8 @@ requires ((DIR == Direction::forward) || (DIR == Direction::both))
 void R2C<T,D,C>::forward (MF const& inmf, cMF& outmf, int incomp, int outcomp)
 {
     BL_PROFILE("FFT::R2C::forward(inout)");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     auto const ncomp = m_info.batch_size;
 
@@ -1447,7 +1463,8 @@ void R2C<T,D,C>::forward (MF const& inmf, cMF& outmf, int incomp, int outcomp)
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
             incomp_sub = incomp;
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, incomp, 0, ncomp, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
             incomp_sub = 0;
@@ -1460,7 +1477,8 @@ void R2C<T,D,C>::forward (MF const& inmf, cMF& outmf, int incomp, int outcomp)
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
             outcomp_sub = outcomp;
         } else {
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), ncomp, 0);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), ncomp, 0,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
             outcomp_sub = 0;
         }
@@ -1502,6 +1520,8 @@ void R2C<T,D,C>::backward_doit (cMF const& inmf, MF& outmf, IntVect const& ngout
                               Periodicity const& period, int incomp, int outcomp)
 {
     BL_PROFILE("FFT::R2C::backward(inout)");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     auto const ncomp = m_info.batch_size;
 
@@ -1514,7 +1534,8 @@ void R2C<T,D,C>::backward_doit (cMF const& inmf, MF& outmf, IntVect const& ngout
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
             incomp_sub = incomp;
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), ncomp, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, incomp, 0, ncomp, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
             incomp_sub = 0;
@@ -1528,7 +1549,8 @@ void R2C<T,D,C>::backward_doit (cMF const& inmf, MF& outmf, IntVect const& ngout
             outcomp_sub = outcomp;
         } else {
             IntVect const& ngtmp = m_sub_helper.make_safe_ghost(outmf.nGrowVect());
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), ncomp, ngtmp);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), ncomp, ngtmp,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
             outcomp_sub = 0;
         }

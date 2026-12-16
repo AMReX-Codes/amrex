@@ -1053,8 +1053,13 @@ struct Plan
                 AMREX_CUFFT_SAFE_CALL(cufftExecZ2D(plan, pi, po));
             }
         }
-        Gpu::streamSynchronize();
-        The_Arena()->free(work_area);
+        if (Gpu::inNoSyncRegion()) {
+            // Held until the caller synchronizes the stream.
+            Gpu::freeAsync(The_Arena(), work_area);
+        } else {
+            Gpu::streamSynchronize();
+            The_Arena()->free(work_area);
+        }
 #elif defined(AMREX_USE_HIP)
         detail::hip_execute(plan, (void**)&pi, (void**)&po);
 #elif defined(AMREX_USE_SYCL)
@@ -1091,8 +1096,13 @@ struct Plan
         } else {
             AMREX_CUFFT_SAFE_CALL(cufftExecZ2Z(plan, p, p, dir));
         }
-        Gpu::streamSynchronize();
-        The_Arena()->free(work_area);
+        if (Gpu::inNoSyncRegion()) {
+            // Held until the caller synchronizes the stream.
+            Gpu::freeAsync(The_Arena(), work_area);
+        } else {
+            Gpu::streamSynchronize();
+            The_Arena()->free(work_area);
+        }
 #elif defined(AMREX_USE_HIP)
         detail::hip_execute(plan, (void**)&p, (void**)&p);
 #elif defined(AMREX_USE_SYCL)
@@ -1429,11 +1439,19 @@ struct Plan
 
         unpack_r2r_buffer((T*)((D == Direction::forward) ? pb : pf), pscratch);
 
-        Gpu::streamSynchronize();
-        free_scratch_space(pscratch);
+        if (Gpu::inNoSyncRegion()) {
+            // Held until the caller synchronizes the stream.
+            Gpu::freeAsync(The_Arena(), pscratch);
 #if defined(AMREX_USE_CUDA)
-        The_Arena()->free(work_area);
+            Gpu::freeAsync(The_Arena(), work_area);
 #endif
+        } else {
+            Gpu::streamSynchronize();
+            free_scratch_space(pscratch);
+#if defined(AMREX_USE_CUDA)
+            The_Arena()->free(work_area);
+#endif
+        }
 
 #else /* FFTW */
 
