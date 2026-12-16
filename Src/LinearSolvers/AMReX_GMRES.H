@@ -419,14 +419,15 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
     if constexpr (!batched_dots) {
         // Reject any member named dotProducts, including overloaded,
         // template, private and inherited ones. &D::dotProducts is
-        // ambiguous iff M has one.
+        // ambiguous iff M has one. D's protected destructor avoids
+        // -Wnon-virtual-dtor when M is polymorphic.
         if constexpr (std::is_final_v<M>) {
             static_assert(!requires { &M::dotProducts; },
                           "GMRES: M::dotProducts must accept "
                           "(V const&, Vector<V const*> const&, Vector<RT>&)");
         } else {
             struct Probe { int dotProducts; };
-            struct D : M, Probe {};
+            struct D : M, Probe { protected: ~D () = default; };
             static_assert(requires { &D::dotProducts; },
                           "GMRES: M::dotProducts must accept "
                           "(V const&, Vector<V const*> const&, Vector<RT>&)");
