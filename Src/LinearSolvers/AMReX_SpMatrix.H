@@ -969,6 +969,7 @@ void SpMatrix<T,Allocator>::define (AlgPartition partition, csr_type csr,
     m_nnz = csr.nnz;
     m_csr = std::move(csr);
     m_diagonal = AlgVector<T,AllocT>{};
+    m_filtered = false;
     if (! is_sorted) { m_csr.sort(); }
 }
 
@@ -978,6 +979,7 @@ SpMatrix<T,Allocator>::define_doit (int nnz_per_row)
 {
     AMREX_ALWAYS_ASSERT(m_split == false);
 
+    m_filtered = false;
     nnz_per_row = std::max(nnz_per_row, 0);
     Long nlocalrows = this->numLocalRows();
     m_nnz = nlocalrows*nnz_per_row;
@@ -1006,6 +1008,7 @@ SpMatrix<T,Allocator>::define (AlgPartition partition, T const* mat,
     m_row_begin = m_partition[ParallelContext::MyProcSub()];
     m_row_end = m_partition[ParallelContext::MyProcSub()+1];
     m_diagonal = AlgVector<T,AllocT>{};
+    m_filtered = !is_valid;
 
     bool synced = false;
 
@@ -1022,7 +1025,6 @@ SpMatrix<T,Allocator>::define (AlgPartition partition, T const* mat,
         Gpu::copyAsync(Gpu::deviceToDevice, row_offset, row_offset+nlocalrows+1,
                        m_csr.row_offset.begin());
     } else {
-        m_filtered = true;
         if (nentries < Long(std::numeric_limits<int>::max())) {
             define_and_filter_doit<int>(mat, col_index, nentries, row_offset);
         } else {
