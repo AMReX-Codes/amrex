@@ -48,11 +48,11 @@ namespace amrex {
  *             - `RT dotProduct(V const& v1, V const& v2)`\n
  *               returns v1 * v2. For example, `MultiFab::Dot(v1,0,v2,0,1,0)`.
  *
- *             - `void dotProducts(V const& v,
- *                                Vector<V const*> const& basis,
- *                                Vector<RT>& result)` (optional)
- *               returns the dot products with one collective reduction.
- *               GMRES uses it for orthogonalization when available.
+ *             - `void dotProducts(V const& v, Vector<V const*> const& basis, Vector<RT>& result)`\n
+ *               (optional) result[j] = v * (*basis[j]), computed with one
+ *               collective reduction. GMRES uses it for orthogonalization when
+ *               available. If M has a member named dotProducts, it must have
+ *               this signature.
  *
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
@@ -415,6 +415,9 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
         M& op, V const& v, Vector<V const*> const& b, Vector<RT>& dots) {
         op.dotProducts(v, b, dots);
     };
+    static_assert(batched_dots || !requires { &M::dotProducts; },
+                  "GMRES: M::dotProducts must accept "
+                  "(V const&, Vector<V const*> const&, Vector<RT>&)");
     Vector<V const*> basis;
     if constexpr (batched_dots) {
         basis.resize(it+1);
