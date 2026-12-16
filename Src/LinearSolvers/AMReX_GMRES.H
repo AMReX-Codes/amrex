@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 namespace amrex {
 
@@ -52,9 +53,7 @@ namespace amrex {
  *               (optional) result[j] = v * (*basis[j]), computed with one
  *               collective reduction. GMRES uses it for orthogonalization when
  *               available. If M has a member named dotProducts, it must have
- *               this signature. A mismatch is a compile error, except when
- *               dotProducts is overloaded, a template or private; then GMRES
- *               silently uses dotProduct instead.
+ *               this signature; otherwise compilation fails.
  *
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
@@ -417,9 +416,22 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
         M& op, V const& v, Vector<V const*> const& b, Vector<RT>& dots) {
         op.dotProducts(v, b, dots);
     };
-    static_assert(batched_dots || !requires { &M::dotProducts; },
-                  "GMRES: M::dotProducts must accept "
-                  "(V const&, Vector<V const*> const&, Vector<RT>&)");
+    if constexpr (!batched_dots) {
+        // Reject any member named dotProducts, including overloaded,
+        // template, private and inherited ones. &D::dotProducts is
+        // ambiguous iff M has one.
+        if constexpr (std::is_final_v<M>) {
+            static_assert(!requires { &M::dotProducts; },
+                          "GMRES: M::dotProducts must accept "
+                          "(V const&, Vector<V const*> const&, Vector<RT>&)");
+        } else {
+            struct Probe { int dotProducts; };
+            struct D : M, Probe {};
+            static_assert(requires { &D::dotProducts; },
+                          "GMRES: M::dotProducts must accept "
+                          "(V const&, Vector<V const*> const&, Vector<RT>&)");
+        }
+    }
     Vector<V const*> basis;
     if constexpr (batched_dots) {
         basis.resize(it+1);
