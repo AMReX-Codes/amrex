@@ -53,7 +53,7 @@ namespace amrex {
  *               (optional) result[j] = v * (*basis[j]), computed with one
  *               collective reduction. GMRES uses it for orthogonalization when
  *               available. If M has a member named dotProducts, it must have
- *               this signature; otherwise compilation fails.
+ *               this signature.
  *
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
@@ -419,15 +419,15 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
     if constexpr (!batched_dots) {
         // Reject any member named dotProducts, including overloaded,
         // template, private and inherited ones. &D::dotProducts is
-        // ambiguous iff M has one. D's protected destructor avoids
-        // -Wnon-virtual-dtor when M is polymorphic.
-        if constexpr (std::is_final_v<M>) {
+        // ambiguous iff M has one. D needs M to be derivable with a
+        // public destructor.
+        if constexpr (std::is_final_v<M> || !std::is_destructible_v<M>) {
             static_assert(!requires { &M::dotProducts; },
                           "GMRES: M::dotProducts must accept "
                           "(V const&, Vector<V const*> const&, Vector<RT>&)");
         } else {
             struct Probe { int dotProducts; };
-            struct D : M, Probe { protected: ~D () = default; };
+            struct D : M, Probe {};
             static_assert(requires { &D::dotProducts; },
                           "GMRES: M::dotProducts must accept "
                           "(V const&, Vector<V const*> const&, Vector<RT>&)");
