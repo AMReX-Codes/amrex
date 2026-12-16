@@ -2148,6 +2148,9 @@ struct Swap01
     {
         return Dim3{.x = 32, .y = 32, .z = 8};
     }
+
+    // The GPU copy kernels transpose through shared memory.
+    [[nodiscard]] static constexpr bool GpuCopyTranspose () noexcept { return true; }
 };
 
 struct Swap02
@@ -2176,6 +2179,8 @@ struct Swap02
     {
         return Dim3{.x = 16, .y = 8, .z = 64};
     }
+
+    [[nodiscard]] static constexpr bool GpuCopyTranspose () noexcept { return true; }
 };
 
 struct RotateFwd
@@ -2206,6 +2211,8 @@ struct RotateFwd
     {
         return Dim3{.x = 32, .y = 32, .z = 8};
     }
+
+    [[nodiscard]] static constexpr bool GpuCopyTranspose () noexcept { return true; }
 };
 
 struct RotateBwd
@@ -2236,6 +2243,8 @@ struct RotateBwd
     {
         return Dim3{.x = 16, .y = 8, .z = 64};
     }
+
+    [[nodiscard]] static constexpr bool GpuCopyTranspose () noexcept { return true; }
 };
 
 /// \endcond
