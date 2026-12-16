@@ -380,7 +380,7 @@ void gpu_transpose_copy (Vector<Array4Array4Box<T> > const& tags, int dcomp, int
     amrex::launch<nthreads>(static_cast<int>(nblocks), Gpu::gpuStream(),
     [=] AMREX_GPU_DEVICE () noexcept
     {
-        __shared__ alignas(T) char sm_buf[sizeof(T)*tile*(tile+1)];
+        alignas(T) __shared__ char sm_buf[sizeof(T)*tile*(tile+1)];
         T* sm = reinterpret_cast<T*>(sm_buf);
 
         int const ib = blockIdx.x;
