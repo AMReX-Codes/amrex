@@ -6,6 +6,50 @@ namespace amrex {
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r2 (int i, int j, int k, int n, Array4<T> const& ff,
+                            Array4<T const> const& cc) noexcept
+{
+    const int ic = i/2;
+    const int jc = j/2;
+    const int kc = k/2;
+    const int ioff = 2*(i-ic*2)-1;
+    const int joff = 2*(j-jc*2)-1;
+    const int koff = 2*(k-kc*2)-1;
+    ff(i,j,k,n) = T(0.421875)*cc(ic     ,jc     ,kc     ,n)
+        +         T(0.140625)*cc(ic+ioff,jc     ,kc     ,n)
+        +         T(0.140625)*cc(ic     ,jc+joff,kc     ,n)
+        +         T(0.140625)*cc(ic     ,jc     ,kc+koff,n)
+        +         T(0.046875)*cc(ic     ,jc+joff,kc+koff,n)
+        +         T(0.046875)*cc(ic+ioff,jc     ,kc+koff,n)
+        +         T(0.046875)*cc(ic+ioff,jc+joff,kc     ,n)
+        +         T(0.015625)*cc(ic+ioff,jc+joff,kc+koff,n);
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_lin_cc_interp_r4 (int i, int j, int k, int n, Array4<T> const& ff,
+                            Array4<T const> const& cc) noexcept
+{
+    ff(i,j,k,n) = cc(i/4,j/4,k/4,n);
+}
+
+#ifdef AMREX_USE_EB
+template <int R, typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlmg_eb_cc_interp_r (int i, int j, int k, int n, Array4<T> const& ff,
+                          Array4<T const> const& cc,
+                          Array4<EBCellFlag const> const& flag) noexcept
+{
+    if (flag(i,j,k).isCovered()) {
+        ff(i,j,k,n) = T(0.0);
+    } else {
+        ff(i,j,k,n) = cc(i/R,j/R,k/R,n);
+    }
+}
+#endif
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlmg_lin_cc_interp_r2 (Box const& bx, Array4<T> const& ff,
                             Array4<T const> const& cc, int nc) noexcept
 {

@@ -5,6 +5,7 @@
 #include <AMReX_Gpu.H>
 #include <AMReX_OpenMP.H>
 
+#include <cstdint>
 #include <iterator>
 #include <limits>
 
@@ -80,11 +81,20 @@ void ResizeRandomSeed (amrex::ULong gpu_seed)
 
     gpu_rand_state =  static_cast<randState_t*>(The_Arena()->alloc(N*sizeof(randState_t)));
     randState_t* gpu_rand_state_local = gpu_rand_state;
+
+    // XORWOW adds a counter to each random number, which starts at the same
+    // value in every subsequence. Give each thread a different offset, or the
+    // counters stay in sync and correlate the random numbers of all threads.
+    // This stride spaces the counters evenly (2^32 / golden ratio).
+    constexpr std::uint32_t offset_stride = 3370833253U;
+    static_assert(offset_stride * 362437U == 0x9E3779B9U); // 362437: increment per draw
+
     amrex::ParallelFor(N, [=] AMREX_GPU_DEVICE (int idx) noexcept
     {
-        ULong seqstart = static_cast<ULong>(idx) + 10 * static_cast<ULong>(idx);
-        AMREX_HIP_OR_CUDA( hiprand_init(gpu_seed, seqstart, 0, &gpu_rand_state_local[idx]);,
-                            curand_init(gpu_seed, seqstart, 0, &gpu_rand_state_local[idx]); )
+        ULong const seqstart = static_cast<ULong>(idx) + 10 * static_cast<ULong>(idx);
+        ULong const offset = static_cast<std::uint32_t>(idx) * offset_stride;
+        AMREX_HIP_OR_CUDA( hiprand_init(gpu_seed, seqstart, offset, &gpu_rand_state_local[idx]);,
+                            curand_init(gpu_seed, seqstart, offset, &gpu_rand_state_local[idx]); )
     });
 
 #if defined(AMREX_USE_CUDA)

@@ -121,7 +121,17 @@ CNS::compute_dSdt (const MultiFab& S, MultiFab& dSdt, Real dt,
                     }
 
                     if (fr_as_fine) {
-                        fr_as_fine->FineAdd(mfi,{flux.data(),&(flux[1]),&(flux[2])},dx,dt,RunOn::Cpu);
+                        // The regular FineAdd needs regular coarse cells next to the tile.
+                        if (flag.getType(amrex::grow(bx,crse_ratio)) == FabType::regular) {
+                            fr_as_fine->FineAdd(mfi,{flux.data(),&(flux[1]),&(flux[2])},dx,dt,RunOn::Cpu);
+                        } else {
+                            fr_as_fine->FineAdd(mfi, {flux.data(),&(flux[1]),&(flux[2])}, dx,dt,
+                                                (*volfrac)[mfi],
+                                                {&((*areafrac[0])[mfi]),
+                                                 &((*areafrac[1])[mfi]),
+                                                 &((*areafrac[2])[mfi])},
+                                                0, 0, ncomp, RunOn::Cpu);
+                        }
                     }
                 }
                 else

@@ -506,6 +506,72 @@ ParallelForStrided (MF const& mf, IntVect const& stride, IntVect const& offset, 
 }
 
 /**
+ * \brief ParallelFor for MultiFab/FabArray with a given index type.
+ *
+ * This version launches a kernel to work on the valid region converted to
+ * the index type \p typ, as if \p mf had that index type.  For example, with
+ * the nodal type and a cell-centered MultiFab, the nodes of every box are
+ * visited, and a node shared by several boxes is visited once for each of
+ * them.  If built for CPU, tiling will be enabled.  For GPU builds, all
+ * boxes are covered by a single kernel launch, and this function is
+ * NON-BLOCKING on the host.
+ *
+ * \tparam MF the MultiFab/FabArray type
+ * \tparam F a callable type like lambda
+ *
+ * \param mf the MultiFab/FabArray object used to specify the iteration space
+ * \param typ the index type of the iteration space
+ * \param f a callable object void(int,int,int,int), where the first argument
+ *           is the local box index, and the following three are spatial indices
+ *           for x, y, and z-directions.
+ */
+template <FabArrayType MF, typename F>
+void
+ParallelFor (MF const& mf, IndexType typ, F&& f)
+{
+    detail::ParallelForIndexType_doit(mf, typ, IntVect(0), std::forward<F>(f));
+}
+
+/**
+ * \brief ParallelFor for MultiFab/FabArray with a given index type.
+ *
+ * Same as above, but the converted valid region is grown by \p ng.
+ *
+ * \param mf the MultiFab/FabArray object used to specify the iteration space
+ * \param typ the index type of the iteration space
+ * \param ng the number of ghost cells around the converted valid region
+ * \param f a callable object void(int,int,int,int), where the first argument
+ *           is the local box index, and the following three are spatial indices
+ *           for x, y, and z-directions.
+ */
+template <FabArrayType MF, typename F>
+void
+ParallelFor (MF const& mf, IndexType typ, IntVect const& ng, F&& f)
+{
+    detail::ParallelForIndexType_doit(mf, typ, ng, std::forward<F>(f));
+}
+
+/**
+ * \brief ParallelFor for MultiFab/FabArray with a given index type.
+ *
+ * Same as above, but f is called for each of the \p ncomp components.
+ *
+ * \param mf the MultiFab/FabArray object used to specify the iteration space
+ * \param typ the index type of the iteration space
+ * \param ng the number of ghost cells around the converted valid region
+ * \param ncomp the number of components
+ * \param f a callable object void(int,int,int,int,int), where the first argument
+ *           is the local box index, the following three are spatial indices
+ *           for x, y, and z-directions, and the last is for component.
+ */
+template <FabArrayType MF, typename F>
+void
+ParallelFor (MF const& mf, IndexType typ, IntVect const& ng, int ncomp, F&& f)
+{
+    detail::ParallelForIndexType_doit(mf, typ, ng, ncomp, std::forward<F>(f));
+}
+
+/**
  * \brief ParallelFor over the red or black points of the valid region of a MultiFab/FabArray.
  *
  * Only points (i,j,k) with i+j+k+redblack even are visited, e.g., one half

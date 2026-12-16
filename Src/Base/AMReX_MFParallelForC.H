@@ -57,6 +57,52 @@ void ParallelFor_doit (MF const& mf, IntVect const& nghost, int ncomp, IntVect c
 }
 
 template <FabArrayType MF, typename F>
+void ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, F const& f)
+{
+#ifdef AMREX_USE_OMP
+#pragma omp parallel
+#endif
+    for (MFIter mfi(mf,MFItInfo().EnableTiling(FabArrayBase::mfiter_tile_size)); mfi.isValid(); ++mfi) {
+        Box const& bx = mfi.tilebox(typ.ixType(), nghost);
+        int const lidx = mfi.LocalIndex();
+        const auto lo = amrex::lbound(bx);
+        const auto hi = amrex::ubound(bx);
+        for (        int k = lo.z; k <= hi.z; ++k) {
+            for (    int j = lo.y; j <= hi.y; ++j) {
+                AMREX_PRAGMA_SIMD
+                for (int i = lo.x; i <= hi.x; ++i) {
+                    f(lidx,i,j,k);
+                }
+            }
+        }
+    }
+}
+
+template <FabArrayType MF, typename F>
+void ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, int ncomp, F const& f)
+{
+#ifdef AMREX_USE_OMP
+#pragma omp parallel
+#endif
+    for (MFIter mfi(mf,MFItInfo().EnableTiling(FabArrayBase::mfiter_tile_size)); mfi.isValid(); ++mfi) {
+        Box const& bx = mfi.tilebox(typ.ixType(), nghost);
+        int const lidx = mfi.LocalIndex();
+        const auto lo = amrex::lbound(bx);
+        const auto hi = amrex::ubound(bx);
+        for (int n = 0; n < ncomp; ++n) {
+            for (        int k = lo.z; k <= hi.z; ++k) {
+                for (    int j = lo.y; j <= hi.y; ++j) {
+                    AMREX_PRAGMA_SIMD
+                    for (int i = lo.x; i <= hi.x; ++i) {
+                        f(lidx,i,j,k,n);
+                    }
+                }
+            }
+        }
+    }
+}
+
+template <FabArrayType MF, typename F>
 void ParallelForStrided_doit (MF const& mf, IntVect const& stride, IntVect const& offset, F const& f)
 {
     const Dim3 s = stride.dim3(1);

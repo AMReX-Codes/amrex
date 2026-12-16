@@ -150,6 +150,80 @@ ParallelFor_doit (MF const& mf, IntVect const& nghost, IntVect const& ts, bool d
     ParallelFor_doit<MT>(mf, nghost, 1, ts, dynamic, std::forward<F>(f));
 }
 
+// One launch over all boxes converted to index type typ and grown by nghost.
+template <int MT, FabArrayType MF, typename F>
+void
+ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, int ncomp, F const& f)
+{
+    const auto& index_array = mf.IndexArray();
+    const int nboxes = index_array.size();
+
+    if (nboxes == 0) {
+        return;
+    } else if (nboxes == 1) {
+        Box const& b = amrex::grow(amrex::convert(mf.box(index_array[0]), typ), nghost);
+        amrex::ParallelFor(b, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            parfor_mf_detail::call_f(f, 0, i, j, k, ncomp);
+        });
+    } else {
+        auto const& parforinfo = mf.getParForInfo(typ, nghost);
+        auto nblocks_per_box = parforinfo.getNBlocksPerBox(MT);
+        AMREX_ASSERT(Long(nblocks_per_box)*Long(nboxes) < Long(std::numeric_limits<int>::max()));
+        const int nblocks = nblocks_per_box * nboxes;
+        const BoxIndexer* dp_boxes = parforinfo.getBoxes();
+        const Math::FastDivmodU32 fdm_box(nblocks_per_box);
+
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+
+        amrex::launch_global<MT>
+            <<<nblocks, MT, 0, Gpu::gpuStream()>>>
+            ([=] AMREX_GPU_DEVICE () noexcept
+             {
+                 std::uint32_t ibox, iblock;
+                 fdm_box(ibox, iblock, blockIdx.x);
+                 auto icell = BoxIndexer::UInt(iblock)*MT + threadIdx.x;
+
+#elif defined(AMREX_USE_SYCL)
+
+        amrex::launch<MT>(nblocks, Gpu::gpuStream(),
+             [=] AMREX_GPU_DEVICE (sycl::nd_item<1> const& item) noexcept
+             {
+                 auto blockIdxx = std::uint32_t(item.get_group_linear_id());
+                 int threadIdxx = item.get_local_linear_id();
+                 std::uint32_t ibox, iblock;
+                 fdm_box(ibox, iblock, blockIdxx);
+                 auto icell = BoxIndexer::UInt(iblock)*MT + threadIdxx;
+#endif
+                 BoxIndexer const& indexer = dp_boxes[ibox];
+                 if (icell < indexer.numPts()) {
+                     auto [i, j, k] = indexer(icell);
+                     parfor_mf_detail::call_f(f, int(ibox), i, j, k, ncomp);
+                 }
+             });
+    }
+    AMREX_GPU_ERROR_CHECK();
+}
+
+template <FabArrayType MF, typename F>
+void
+ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, int ncomp, F const& f)
+{
+#ifdef AMREX_USE_CUDA
+    constexpr int MT = 128;
+#else
+    constexpr int MT = AMREX_GPU_MAX_THREADS;
+#endif
+    ParallelForIndexType_doit<MT>(mf, typ, nghost, ncomp, f);
+}
+
+template <FabArrayType MF, typename F>
+void
+ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, F const& f)
+{
+    ParallelForIndexType_doit(mf, typ, nghost, 1, f);
+}
+
 // One launch over the valid points of all boxes whose index equals offset
 // modulo stride.
 template <int MT, FabArrayType MF, typename F>

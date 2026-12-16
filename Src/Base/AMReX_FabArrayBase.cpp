@@ -3297,6 +3297,28 @@ FabArrayBase::ParForInfo::ParForInfo (const FabArrayBase& fa, RedBlack)
     }
 }
 
+FabArrayBase::ParForInfo::ParForInfo (const FabArrayBase& fa, IndexType typ,
+                                      const IntVect& nghost)
+    : m_bat(fa.boxArray().transformer()),
+      m_kind(Kind::typed),
+      m_ng(nghost),
+      m_typ(typ)
+{
+    Vector<Box> boxes;
+    m_ncellsmax = 0;
+    for (int K : fa.indexArray) {
+        Long N = 0;
+        Box b = fa.box(K);
+        if (b.ok()) {
+            b.convert(typ).grow(nghost);
+            N = b.numPts();
+        }
+        boxes.push_back(b);
+        m_ncellsmax = std::max(m_ncellsmax, N);
+    }
+    detail::build_par_for_boxes(m_hp, m_boxes, boxes);
+}
+
 FabArrayBase::ParForInfo::~ParForInfo ()
 {
     detail::destroy_par_for_boxes(m_hp, (char*)m_boxes);
@@ -3357,6 +3379,30 @@ FabArrayBase::getParForInfoRedBlack () const
     }
 
     ParForInfo* new_pfi = new ParForInfo(*this, ParForInfo::RedBlack{});
+    m_TheParForCache.insert(er_it.second,
+                            std::multimap<BDKey,ParForInfo*>::value_type(m_bdkey,new_pfi));
+    return *new_pfi;
+}
+
+FabArrayBase::ParForInfo const&
+FabArrayBase::getParForInfo (IndexType typ, const IntVect& nghost) const
+{
+    // Same boxes as the untyped kind; share its cache entry.
+    if (typ == boxArray().ixType()) { return getParForInfo(nghost); }
+
+    AMREX_ASSERT(getBDKey() == m_bdkey);
+    auto er_it = m_TheParForCache.equal_range(m_bdkey);
+    for (auto it = er_it.first; it != er_it.second; ++it) {
+        if (it->second->m_bat        == boxArray().transformer() &&
+            it->second->m_kind       == ParForInfo::Kind::typed &&
+            it->second->m_typ        == typ &&
+            it->second->m_ng         == nghost)
+        {
+            return *(it->second);
+        }
+    }
+
+    ParForInfo* new_pfi = new ParForInfo(*this, typ, nghost);
     m_TheParForCache.insert(er_it.second,
                             std::multimap<BDKey,ParForInfo*>::value_type(m_bdkey,new_pfi));
     return *new_pfi;
