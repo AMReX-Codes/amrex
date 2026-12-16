@@ -1064,14 +1064,18 @@ SpMatrix<T,Allocator>::updateValues (T const* mat)
         // Every column is local: the order is the unsplit CSR's.
         ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i) { pmat_l[i] = mat[i]; });
     } else {
+#ifdef AMREX_USE_MPI
         T* AMREX_RESTRICT pmat_r = m_csr_remote.mat.data();
+#else
+        T* AMREX_RESTRICT pmat_r = nullptr; // no remote block without MPI
+#endif
         auto const* AMREX_RESTRICT pslot = m_value_slot.data();
         ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i)
         {
             Long const s = pslot[i];
             if (s >= 0) {
                 pmat_l[s] = mat[i];
-            } else {
+            } else if (pmat_r) {
                 pmat_r[-1-s] = mat[i];
             }
         });
