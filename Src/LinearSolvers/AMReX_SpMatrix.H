@@ -2017,7 +2017,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
                 } else {
                     pcol_r[nrem] = c;
                     pmat_r[nrem] = pmat[idx];
-                    pslot[idx] = -1 - int(nrem);
+                    if (pslot) { pslot[idx] = -1 - int(nrem); }
                     ++nrem;
                 }
             }
@@ -2103,7 +2103,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
             } else if (pmat_r) {
                 pmat_r[i-ps] = pmat[i];
                 pcol_r[i-ps] = pcol[i];
-                pslot[i] = -1 - int(i-ps);
+                if (pslot) { pslot[i] = -1 - int(i-ps); }
             }
         });
         auto const noffset = Long(m_csr.row_offset.size());
