@@ -177,7 +177,7 @@ void KrylovMV<S,T>::dotProducts (VEC const& vec,
                                 Vector<T>& result)
 {
     result.resize(basis.size());
-    for (std::size_t j = 0; j < basis.size(); ++j) {
+    for (int j = 0; j < basis.size(); ++j) {
         result[j] = amrex::Dot(vec, *basis[j], true);
     }
     if (!result.empty()) {
