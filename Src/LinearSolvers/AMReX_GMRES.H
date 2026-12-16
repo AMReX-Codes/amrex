@@ -52,7 +52,9 @@ namespace amrex {
  *               (optional) result[j] = v * (*basis[j]), computed with one
  *               collective reduction. GMRES uses it for orthogonalization when
  *               available. If M has a member named dotProducts, it must have
- *               this signature.
+ *               this signature. A mismatch is a compile error, except when
+ *               dotProducts is overloaded, a template or private; then GMRES
+ *               silently uses dotProduct instead.
  *
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
