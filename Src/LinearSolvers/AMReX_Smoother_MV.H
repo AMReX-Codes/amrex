@@ -105,6 +105,7 @@ private:
     // l1 row norms, built on first use. Shared so that the smoother stays
     // copyable (it is used as a std::function preconditioner).
     std::shared_ptr<AlgVector<T>> m_scaling;
+    Long m_scaling_version = 0; // matrix values m_scaling was built from
     std::shared_ptr<AlgVector<T>> m_work;
 
     AlgVector<T>& workspace (AlgPartition const& partition)
@@ -120,10 +121,11 @@ public: // NOLINT  Private, but public for CUDA
     AlgVector<T> const& scaling ()
     {
         if (!m_l1) { return m_A->diagonalVector(); }
-        if (!m_scaling) {
+        if (!m_scaling || m_scaling_version != m_A->valueVersion()) {
             // The matrix might not have been split yet (e.g., no SpMV so far).
             const_cast<SpMatrix<T>*>(m_A)->setColumnPartition(m_A->partition());
             m_scaling = std::make_shared<AlgVector<T>>(m_A->partition());
+            m_scaling_version = m_A->valueVersion();
             auto* AMREX_RESTRICT p = m_scaling->data();
             auto const& a = m_A->const_parcsr();
             auto const& d = m_A->diagonalVector();
@@ -180,12 +182,16 @@ public:
     //! Number of polynomial applications per call (1 by default).
     int setNumIters (int a_niters) { return std::exchange(m_niters, a_niters); }
     //! Set the largest eigenvalue of the scaled operator instead of the bound.
-    void setLambdaMax (T l) { m_lambda_max = l; }
+    //! It is kept when the matrix values change.
+    void setLambdaMax (T l) { m_lambda_max = l; m_lambda_set = (l > T(0)); }
     //! Upper bound of the eigenvalues of the scaled operator, computed on
-    //! first use. The first call is collective.
+    //! first use and after SpMatrix::updateValues. Those calls are collective.
     T lambdaMax ()
     {
-        if (m_lambda_max <= T(0)) { bound(); }
+        if (m_lambda_max <= T(0) ||
+            (!m_lambda_set && m_lambda_version != m_A->valueVersion())) {
+            bound();
+        }
         return m_lambda_max;
     }
 
@@ -270,12 +276,15 @@ private:
     T m_ratio = T(20);
     int m_niters = 1;
     T m_lambda_max = T(-1);
+    bool m_lambda_set = false; // set by setLambdaMax, not computed
+    Long m_lambda_version = 0; // matrix values m_lambda_max was computed from
     std::shared_ptr<Array<AlgVector<T>,3>> m_work; // r, d, A d
 
 public: // NOLINT  Private, but public for CUDA
     //! Gershgorin bound of the eigenvalues of D^{-1} A.
     void bound ()
     {
+        m_lambda_version = m_A->valueVersion();
         if (m_l1) { m_lambda_max = T(1); return; }
         // The matrix might not have been split yet (e.g., no SpMV so far).
         const_cast<SpMatrix<T>*>(m_A)->setColumnPartition(m_A->partition());
@@ -426,6 +435,7 @@ private:
     int m_nblocks = -1;
     int m_has_remote = -1; // any rank couples to another rank; -1: not yet known
     std::shared_ptr<AlgVector<T>> m_dl1; // a_ii + l1 term for the current row blocks
+    Long m_dl1_version = 0; // matrix values m_dl1 was built from
     std::shared_ptr<Array<AlgVector<T>,2>> m_work; // previous iterate, remote part
 
     //! Whether the matrix has off-process couplings on any rank. The
@@ -461,10 +471,11 @@ private:
     AlgVector<T> const& l1_diagonal ()
     {
         int const nb = OpenMP::get_max_threads();
-        if (!m_dl1 || nb != m_nblocks) {
+        if (!m_dl1 || nb != m_nblocks || m_dl1_version != m_A->valueVersion()) {
             m_nblocks = nb;
             m_work.reset(); // its vectors depend on the number of blocks
             m_dl1 = std::make_shared<AlgVector<T>>(m_A->partition());
+            m_dl1_version = m_A->valueVersion();
             T* AMREX_RESTRICT p = m_dl1->data();
             auto const& a = m_A->const_parcsr();
             Long const nrows = m_dl1->numLocalRows();

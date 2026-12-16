@@ -293,8 +293,14 @@ public:
      *
      * Not for a matrix defined with `CsrValid{false}`: that define may
      * drop entries, so the entry order is not known to the caller.
+     *
+     * Call it on all processes.  References and pointers obtained from
+     * diagonalVector() before the call are no longer valid.
      */
     void updateValues (T const* mat);
+
+    //! Changes each time updateValues replaces the values.
+    [[nodiscard]] Long valueVersion () const { return m_value_version; }
 
     //! Return diagonal elements in a square matrix.
     [[nodiscard]] AlgVector<T,AllocT> const& diagonalVector () const;
@@ -420,6 +426,7 @@ private:
     container_type<int> m_value_slot;
     bool m_value_map = false; // set by split_csr only
     bool m_filtered = false; // defined with CsrValid{false}: entries may have been dropped
+    Long m_value_version = 0;
 
 #ifdef AMREX_USE_MPI
     local_csr_type m_csr_remote;
@@ -1059,6 +1066,7 @@ SpMatrix<T,Allocator>::updateValues (T const* mat)
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_filtered,
         "SpMatrix::updateValues: not for a matrix defined with CsrValid{false}");
     m_diagonal = AlgVector<T,AllocT>{};
+    ++m_value_version;
     Long const n = m_unsplit_nnz;
     T* AMREX_RESTRICT pmat_l = m_csr_local.mat.data();
     if (m_value_slot.empty()) {
