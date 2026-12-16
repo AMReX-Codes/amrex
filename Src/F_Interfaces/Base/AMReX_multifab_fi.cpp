@@ -249,6 +249,28 @@ extern "C" {
         }
     }
 
+    void amrex_fi_imultifab_copy (iMultiFab* dstmf, const iMultiFab* srcmf,
+                                 int srccomp, int dstcomp, int nc, const int* ng)
+    {
+        iMultiFab::Copy(*dstmf, *srcmf, srccomp, dstcomp, nc, IntVect(ng));
+    }
+
+    void amrex_fi_imultifab_parallelcopy (iMultiFab* dstmf, const iMultiFab* srcmf,
+                                         int srccomp, int dstcomp, int nc,
+                                         int srcng, int dstng, const Geometry* geom)
+    {
+        dstmf->ParallelCopy(*srcmf,srccomp,dstcomp,nc,srcng,dstng,geom->periodicity());
+    }
+
+    void amrex_fi_imultifab_parallelcopy_gv (iMultiFab* dstmf, const iMultiFab* srcmf,
+                                            int srccomp, int dstcomp, int nc,
+                                            const int* srcng, const int* dstng, const Geometry* geom)
+    {
+        IntVect sg(AMREX_D_DECL(srcng[0],srcng[1],srcng[2]));
+        IntVect dg(AMREX_D_DECL(dstng[0],dstng[1],dstng[2]));
+        dstmf->ParallelCopy(*srcmf,srccomp,dstcomp,nc,sg,dg,geom->periodicity());
+    }
+
     void amrex_fi_imultifab_setval (iMultiFab* imf, int val, int ic, int nc, const int* ng)
     {
         imf->setVal(val, ic, nc, IntVect(ng));

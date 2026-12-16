@@ -6,6 +6,23 @@ namespace amrex {
 
 template <typename RT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlalap_adotx (int i, int j, int k, int n, Array4<RT> const& y,
+                   Array4<RT const> const& x,
+                   Array4<RT const> const& a,
+                   GpuArray<RT,AMREX_SPACEDIM> const& dxinv,
+                   RT alpha, RT beta) noexcept
+{
+    const RT dhx = beta*dxinv[0]*dxinv[0];
+    const RT dhy = beta*dxinv[1]*dxinv[1];
+    const RT dhz = beta*dxinv[2]*dxinv[2];
+    y(i,j,k,n) = alpha*a(i,j,k,n)*x(i,j,k,n)
+        - dhx * (x(i-1,j,k,n) - RT(2.0)*x(i,j,k,n) + x(i+1,j,k,n))
+        - dhy * (x(i,j-1,k,n) - RT(2.0)*x(i,j,k,n) + x(i,j+1,k,n))
+        - dhz * (x(i,j,k-1,n) - RT(2.0)*x(i,j,k,n) + x(i,j,k+1,n));
+}
+
+template <typename RT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlalap_adotx (Box const& box, Array4<RT> const& y,
                    Array4<RT const> const& x,
                    Array4<RT const> const& a,

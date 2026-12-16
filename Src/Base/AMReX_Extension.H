@@ -140,11 +140,11 @@
 #define AMREX_NO_INLINE
 #endif
 
-// flatten
-#if defined(_MSC_VER)
-#define AMREX_FLATTEN [[msvc::flatten]]
-#elif defined(__clang__) || defined(__GNUC__)
+// flatten (clang-cl defines _MSC_VER too, but does not know msvc::flatten)
+#if defined(__clang__) || defined(__GNUC__)
 #define AMREX_FLATTEN __attribute__((flatten))
+#elif defined(_MSC_VER)
+#define AMREX_FLATTEN [[msvc::flatten]]
 #else
 #define AMREX_FLATTEN
 #endif

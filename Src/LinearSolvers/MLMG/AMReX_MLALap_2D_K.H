@@ -6,6 +6,40 @@ namespace amrex::TwoD {
 
 template <typename RT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlalap_adotx (int i, int j, int, int n, Array4<RT> const& y,
+                   Array4<RT const> const& x,
+                   Array4<RT const> const& a,
+                   GpuArray<RT,2> const& dxinv,
+                   RT alpha, RT beta) noexcept
+{
+    const RT dhx = beta*dxinv[0]*dxinv[0];
+    const RT dhy = beta*dxinv[1]*dxinv[1];
+    y(i,j,0,n) = alpha*a(i,j,0,n)*x(i,j,0,n)
+        - dhx * (x(i-1,j,0,n) - RT(2.)*x(i,j,0,n) + x(i+1,j,0,n))
+        - dhy * (x(i,j-1,0,n) - RT(2.)*x(i,j,0,n) + x(i,j+1,0,n));
+}
+
+template <typename RT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlalap_adotx_m (int i, int j, int, int n, Array4<RT> const& y,
+                     Array4<RT const> const& x,
+                     Array4<RT const> const& a,
+                     GpuArray<RT,2> const& dxinv,
+                     RT alpha, RT beta, RT dx, RT probxlo) noexcept
+{
+    const RT dhx = beta*dxinv[0]*dxinv[0];
+    const RT dhy = beta*dxinv[1]*dxinv[1];
+    RT rel = probxlo + RT(i)*dx;
+    RT rer = probxlo + RT(i+1)*dx;
+    RT rc = probxlo + (RT(i)+RT(0.5))*dx;
+    y(i,j,0,n) = alpha*a(i,j,0,n)*x(i,j,0,n)*rc
+        - dhx * (rer*(x(i+1,j,0,n) - x(i  ,j,0,n))
+               - rel*(x(i  ,j,0,n) - x(i-1,j,0,n)))
+        - dhy * rc * (x(i,j-1,0,n) - RT(2.)*x(i,j,0,n) + x(i,j+1,0,n));
+}
+
+template <typename RT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlalap_adotx (Box const& box, Array4<RT> const& y,
                    Array4<RT const> const& x,
                    Array4<RT const> const& a,

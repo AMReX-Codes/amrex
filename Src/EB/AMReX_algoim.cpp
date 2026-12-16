@@ -5,6 +5,40 @@
 
 namespace amrex::algoim {
 
+#if (AMREX_SPACEDIM == 3)
+namespace {
+
+// Cell size, with sizes equal to roundoff made equal.
+GpuArray<Real,3> cell_size_for_plane (Geometry const& geom)
+{
+    auto dx = geom.CellSizeArray();
+    if (amrex::almostEqual(dx[1],dx[0],10)) { dx[1] = dx[0]; }
+    if (amrex::almostEqual(dx[2],dx[0],10)) {
+        dx[2] = dx[0];
+    } else if (amrex::almostEqual(dx[2],dx[1],10)) {
+        dx[2] = dx[1];
+    }
+    return dx;
+}
+
+// bndrynorm is in physical space; the plane is in unit-cell coordinates, with
+// normal bn_d*dx_d. Scaled relative to the dx of the largest component, so the
+// normal is unchanged if its nonzero components have the same dx.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+EBPlane unit_cell_plane (int i, int j, int k, Array4<Real const> const& bc,
+                         Array4<Real const> const& bn, GpuArray<Real,3> const& dx) noexcept
+{
+    const Real ax = std::abs(bn(i,j,k,0));
+    const Real ay = std::abs(bn(i,j,k,1));
+    const Real az = std::abs(bn(i,j,k,2));
+    const Real dm = ((ax >= ay) && (ax >= az)) ? dx[0] : ((ay >= az) ? dx[1] : dx[2]);
+    return EBPlane(bc(i,j,k,0), bc(i,j,k,1), bc(i,j,k,2),
+                   bn(i,j,k,0)*(dx[0]/dm), bn(i,j,k,1)*(dx[1]/dm), bn(i,j,k,2)*(dx[2]/dm));
+}
+
+}
+#endif
+
 void
 compute_integrals (MultiFab& intg, int nghost)
 {
@@ -28,6 +62,8 @@ compute_integrals (MultiFab& intgmf, IntVect nghost)
     const MultiCutFab& bcent = my_factory.getBndryCent();
     const MultiCutFab& bnorm = my_factory.getBndryNormal();
     const auto&        flags = my_factory.getMultiEBCellFlagFab();
+
+    const auto dx = cell_size_for_plane(my_factory.Geom());
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
@@ -83,8 +119,7 @@ compute_integrals (MultiFab& intgmf, IntVect nghost)
                     } else if (ebflag.isCovered()) {
                         for (int n = 0; n < numIntgs; ++n) { intg(i,j,k,n) = 0.0; }
                     } else {
-                        EBPlane phi(bc(i,j,k,0),bc(i,j,k,1),bc(i,j,k,2),
-                                    bn(i,j,k,0),bn(i,j,k,1),bn(i,j,k,2));
+                        EBPlane phi = unit_cell_plane(i,j,k,bc,bn,dx);
 
                         const QuadratureRule q = quadGen(phi);
 
@@ -143,8 +178,7 @@ compute_integrals (MultiFab& intgmf, IntVect nghost)
                     } else if (ebflag.isCovered()) {
                         for (int n = 0; n < numIntgs; ++n) { intg(i,j,k,n) = 0.0; }
                     } else {
-                        EBPlane phi(bc(i,j,k,0),bc(i,j,k,1),bc(i,j,k,2),
-                                    bn(i,j,k,0),bn(i,j,k,1),bn(i,j,k,2));
+                        EBPlane phi = unit_cell_plane(i,j,k,bc,bn,dx);
 
                         const QuadratureRule q = quadGen(phi);
 
@@ -219,6 +253,9 @@ compute_surface_integrals (MultiFab& sintgmf, IntVect nghost)
     const auto&        flags = my_factory.getMultiEBCellFlagFab();
     const auto&        area  = my_factory.getAreaFrac();
     const auto&        barea = my_factory.getBndryArea();
+
+    const auto dx = cell_size_for_plane(my_factory.Geom());
+    const bool aniso = (dx[1] != dx[0]) || (dx[2] != dx[0]);
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
@@ -306,8 +343,7 @@ compute_surface_integrals (MultiFab& sintgmf, IntVect nghost)
                                  amrex::Abort("amrex::algoim::compute_surface_integrals: we are in trouble");
                             }
                         } else {
-                            EBPlane phi(bc(i,j,k,0),bc(i,j,k,1),bc(i,j,k,2),
-                                        bn(i,j,k,0),bn(i,j,k,1),bn(i,j,k,2));
+                            EBPlane phi = unit_cell_plane(i,j,k,bc,bn,dx);
 
                             const QuadratureRule q = quadGenSurf(phi);
 
@@ -325,6 +361,25 @@ compute_surface_integrals (MultiFab& sintgmf, IntVect nghost)
                                                        { return y*z; });
                             sintg(i,j,k,i_B_xyz) = q([] AMREX_GPU_DEVICE (Real x, Real y, Real z) noexcept
                                                        { return x*y*z; });
+                            // The quadrature measures unit-cell area; rescale to the
+                            // bndryarea measure, f = |n|^2/(|D n| |D^-1 n|).  f is
+                            // exactly 1 if the nonzero n_d have the same dx.
+                            if (aniso) {
+                                const Real ax = std::abs(bn(i,j,k,0));
+                                const Real ay = std::abs(bn(i,j,k,1));
+                                const Real az = std::abs(bn(i,j,k,2));
+                                const Real dm = ((ax >= ay) && (ax >= az)) ? dx[0] : ((ay >= az) ? dx[1] : dx[2]);
+                                Real nn = 0, a = 0, b = 0;
+                                for (int d = 0; d < 3; ++d) {
+                                    const Real n = bn(i,j,k,d);
+                                    const Real r = dx[d]/dm;
+                                    nn += n*n;
+                                    a += (n*r)*(n*r);
+                                    b += (n/r)*(n/r);
+                                }
+                                const Real f = nn/std::sqrt(a*b);
+                                for (int n = 0; n < numSurfIntgs; ++n) { sintg(i,j,k,n) *= f; }
+                            }
                         }
                     }
                 });
@@ -371,8 +426,7 @@ compute_surface_integrals (MultiFab& sintgmf, IntVect nghost)
                                  amrex::Abort("amrex::algoim::compute_surface_integrals: we are in trouble");
                             }
                         } else {
-                            EBPlane phi(bc(i,j,k,0),bc(i,j,k,1),bc(i,j,k,2),
-                                        bn(i,j,k,0),bn(i,j,k,1),bn(i,j,k,2));
+                            EBPlane phi = unit_cell_plane(i,j,k,bc,bn,dx);
 
                             const QuadratureRule q = quadGenSurf(phi);
 
@@ -390,6 +444,25 @@ compute_surface_integrals (MultiFab& sintgmf, IntVect nghost)
                                                        { return y*z; });
                             sintg(i,j,k,i_B_xyz) = q.eval([](Real x, Real y, Real z) noexcept
                                                        { return x*y*z; });
+                            // The quadrature measures unit-cell area; rescale to the
+                            // bndryarea measure, f = |n|^2/(|D n| |D^-1 n|).  f is
+                            // exactly 1 if the nonzero n_d have the same dx.
+                            if (aniso) {
+                                const Real ax = std::abs(bn(i,j,k,0));
+                                const Real ay = std::abs(bn(i,j,k,1));
+                                const Real az = std::abs(bn(i,j,k,2));
+                                const Real dm = ((ax >= ay) && (ax >= az)) ? dx[0] : ((ay >= az) ? dx[1] : dx[2]);
+                                Real nn = 0, a = 0, b = 0;
+                                for (int d = 0; d < 3; ++d) {
+                                    const Real n = bn(i,j,k,d);
+                                    const Real r = dx[d]/dm;
+                                    nn += n*n;
+                                    a += (n*r)*(n*r);
+                                    b += (n/r)*(n/r);
+                                }
+                                const Real f = nn/std::sqrt(a*b);
+                                for (int n = 0; n < numSurfIntgs; ++n) { sintg(i,j,k,n) *= f; }
+                            }
                         }
                     }
                 }}}

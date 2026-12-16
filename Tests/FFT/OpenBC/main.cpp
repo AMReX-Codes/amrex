@@ -6,6 +6,7 @@
 #include <AMReX_MultiFabUtil.H>
 #include <AMReX_ParmParse.H>
 #include <AMReX_Reduce.H>
+#include <limits>
 #include <string>
 
 using namespace amrex;
@@ -77,19 +78,25 @@ Real test_rhs (int i, int j, int k)
     return h / Real(1013) - Real(0.5);
 }
 
-// Solve with OpenBCSolver and compare against the direct convolution. This is
-// the only in-tree coverage of OpenBCSolver in 2D, and of a domain whose
-// smallEnd is not zero.
-void test_convolution (Box const& domain, int max_grid_size)
+// Solve with OpenBCSolver and compare against the direct convolution, also
+// in nghost ghost cells outside the domain. phi has phi_extra more ghost
+// cells, which the solver may write but are not checked. This is the only
+// in-tree coverage of OpenBCSolver in 2D, and of a domain whose smallEnd is
+// not zero.
+void test_convolution (Box const& domain, int max_grid_size, int nghost = 0,
+                       int phi_extra = 0)
 {
-    amrex::Print() << "\nTesting OpenBCSolver on " << domain
-                   << " against a direct convolution\n";
+    amrex::Print() << "\nTesting OpenBCSolver on " << domain << " with "
+                   << nghost << " ghost cells (phi has " << nghost+phi_extra
+                   << ") against a direct convolution\n";
 
     BoxArray ba(domain);
     ba.maxSize(max_grid_size);
     DistributionMapping dm(ba);
 
-    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,0);
+    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,nghost+phi_extra);
+    // Cells that the solver does not write fail the check below.
+    phi.setVal(std::numeric_limits<Real>::max());
     for (MFIter mfi(rho); mfi.isValid(); ++mfi) {
         auto const& a = rho.array(mfi);
         amrex::ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
@@ -99,13 +106,14 @@ void test_convolution (Box const& domain, int max_grid_size)
     }
 
     auto const lo = amrex::lbound(domain);
-    FFT::OpenBCSolver<Real> solver(domain);
+    FFT::OpenBCSolver<Real> solver(domain, FFT::Info{}, IntVect(nghost));
     // Tabulate the Green's function where this process evaluates it. It is
-    // called with absolute indices.
+    // called with absolute indices, up to the mirror plane at the padded
+    // length if the solver computes ghost cells.
     Box const gbox = solver.greensFunctionBox();
+    IntVect const gmax = domain.smallEnd() + solver.PaddedLength() - (nghost > 0 ? 0 : 1);
     AMREX_ALWAYS_ASSERT(gbox.isEmpty() ||
-                        Box(domain.smallEnd(), domain.smallEnd()+solver.PaddedLength()-1,
-                            domain.ixType()).contains(gbox));
+                        Box(domain.smallEnd(), gmax, domain.ixType()).contains(gbox));
     FArrayBox gfab;
     if (gbox.ok()) {
         gfab.resize(gbox, 1, The_Async_Arena());
@@ -124,13 +132,14 @@ void test_convolution (Box const& domain, int max_grid_size)
 
     // The reference is analytic, so each rank can check its own cells in place.
     auto const hi = amrex::ubound(domain);
+    Box const grown_domain = amrex::grow(domain, nghost);
     ReduceOps<ReduceOpMax, ReduceOpMax, ReduceOpSum> reduce_op;
     ReduceData<Real, Real, Long> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
     for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
         auto const& a = phi.const_array(mfi);
-        reduce_op.eval(mfi.validbox(), reduce_data,
+        reduce_op.eval(mfi.fabbox() & grown_domain, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
         {
             Real exact = 0;
@@ -173,17 +182,19 @@ void test_convolution (Box const& domain, int max_grid_size)
 
 // In twod_mode each z plane is an independent 2D convolution, so the Green's
 // function must not depend on k. A domain whose z range does not start at zero
-// is the interesting case here.
-void test_twod_mode (Box const& domain, int max_grid_size)
+// is the interesting case here. Ghost cells are computed in x and y only.
+void test_twod_mode (Box const& domain, int max_grid_size, int nghost = 0)
 {
-    amrex::Print() << "\nTesting OpenBCSolver twod_mode on " << domain
-                   << " against a direct convolution\n";
+    amrex::Print() << "\nTesting OpenBCSolver twod_mode on " << domain << " with "
+                   << nghost << " ghost cells against a direct convolution\n";
 
     BoxArray ba(domain);
     ba.maxSize(max_grid_size);
     DistributionMapping dm(ba);
 
-    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,0);
+    IntVect const ng(nghost, nghost, 0);
+    MultiFab rho(ba,dm,1,0), phi(ba,dm,1,ng);
+    phi.setVal(std::numeric_limits<Real>::max());
     for (MFIter mfi(rho); mfi.isValid(); ++mfi) {
         auto const& a = rho.array(mfi);
         amrex::ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
@@ -195,7 +206,7 @@ void test_twod_mode (Box const& domain, int max_grid_size)
     auto const lo = amrex::lbound(domain);
     FFT::Info info = test_info();
     info.setTwoDMode(true);
-    FFT::OpenBCSolver<Real> solver(domain, info);
+    FFT::OpenBCSolver<Real> solver(domain, info, IntVect(nghost));
     solver.setGreensFunction([=] AMREX_GPU_DEVICE (int i, int j, int) -> Real
     {
         return test_greens_function(i-lo.x, j-lo.y, 0);
@@ -203,13 +214,14 @@ void test_twod_mode (Box const& domain, int max_grid_size)
     solver.solve(phi, rho);
 
     auto const hi = amrex::ubound(domain);
+    Box const grown_domain = amrex::grow(domain, ng);
     ReduceOps<ReduceOpMax, ReduceOpMax, ReduceOpSum> reduce_op;
     ReduceData<Real, Real, Long> reduce_data(reduce_op);
     using ReduceTuple = typename decltype(reduce_data)::Type;
 
     for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
         auto const& a = phi.const_array(mfi);
-        reduce_op.eval(mfi.validbox(), reduce_data,
+        reduce_op.eval(mfi.fabbox() & grown_domain, reduce_data,
         [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
         {
             Real exact = 0;
@@ -393,14 +405,36 @@ int main (int argc, char* argv[])
             pp.query("conv_n_cell", n_cell);
             pp.query("conv_max_grid_size", max_grid_size);
 
-            test_convolution(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size);
-            // A domain that does not start at zero.
-            test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size);
+            for (int nghost : {0, 1}) {
+                test_convolution(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size, nghost);
+                // A domain that does not start at zero.
+                test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size, nghost);
+                // A non-cubic domain with odd lengths.
+                test_convolution(Box(IntVect(AMREX_D_DECL(-2,1,3)),
+                                     IntVect(AMREX_D_DECL(14,13,9))), max_grid_size, nghost);
+            }
+            // A nodal domain, as for the potential of a particle-in-cell code.
+            test_convolution(amrex::surroundingNodes(Box(IntVect(0), IntVect(n_cell-1))),
+                             max_grid_size, 1);
+            // More than one ghost cell needs a longer FFT.
+            test_convolution(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size, 3);
+            // phi has more ghost cells than the solver computes.
+            test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size, 0, 2);
+            test_convolution(Box(IntVect(-3), IntVect(n_cell-4)), max_grid_size, 1, 2);
+#if (AMREX_SPACEDIM == 3)
+            // Too short in z for the extra planes in z: no half domain in z.
+            test_convolution(Box(IntVect(0), IntVect(n_cell-1,n_cell-1,1)), max_grid_size, 1);
+#endif
 
 #if (AMREX_SPACEDIM == 3)
-            test_twod_mode(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size);
+            for (int nghost : {0, 1}) {
+                test_twod_mode(Box(IntVect(0), IntVect(n_cell-1)), max_grid_size, nghost);
+            }
             // A domain whose z range is entirely negative.
             test_twod_mode(Box(IntVect(0,0,-n_cell), IntVect(n_cell-1,n_cell-1,-1)),
+                           max_grid_size);
+            // Nodal with two z points: fewer z boxes than z points.
+            test_twod_mode(amrex::surroundingNodes(Box(IntVect(0), IntVect(n_cell-1,n_cell-1,0))),
                            max_grid_size);
 #endif
         }

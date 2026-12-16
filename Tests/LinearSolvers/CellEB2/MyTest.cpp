@@ -389,12 +389,12 @@ MyTest::compareWithMLHypre (MLEBABecLap& mleb, MLMG& mlmg, Vector<MultiFab> cons
                 amrex::ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
                     IntVect const iv(AMREX_D_DECL(i,j,k));
-                    bool near = m(iv);
+                    bool is_near = m(iv);
                     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                         IntVect const ed = IntVect::TheDimensionVector(d);
-                        near = near || m(iv-ed) || m(iv+ed);
+                        is_near = is_near || m(iv-ed) || m(iv+ed);
                     }
-                    if (near) { r(i,j,k) = 0.0; }
+                    if (is_near) { r(i,j,k) = 0.0; }
                 });
             }
         };

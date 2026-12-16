@@ -71,8 +71,9 @@ struct CSR {
     /**
      * \brief Resize the storage to accommodate \p num_rows and \p num_non_zeros entries.
      *
-     * Existing data are discarded; value/column arrays are resized to the
-     * specified nonzero count and row offsets to `num_rows+1`.
+     * Value/column arrays are resized to the specified nonzero count and row
+     * offsets to `num_rows+1`. Like `std::vector::resize`, existing entries
+     * up to the new size are kept; new entries are uninitialized.
      *
      * \param num_rows       Row count.
      * \param num_non_zeros  Number of nonzeros.

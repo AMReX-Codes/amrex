@@ -824,7 +824,7 @@ public:
     //! For ParallelFor(FabArray)
     struct ParForInfo
     {
-        enum class Kind { full, strided, redblack };
+        enum class Kind { full, strided, redblack, typed };
         struct RedBlack {};
 
         //! One BoxIndexer per box, grown by nghost.
@@ -833,6 +833,8 @@ public:
         ParForInfo (const FabArrayBase& fa, const IntVect& stride, const IntVect& offset);
         //! One BoxIndexer per box over the box coarsened by 2 in x, plus the box's x bounds.
         ParForInfo (const FabArrayBase& fa, RedBlack);
+        //! One BoxIndexer per box, converted to typ and grown by nghost.
+        ParForInfo (const FabArrayBase& fa, IndexType typ, const IntVect& nghost);
         ~ParForInfo ();
 
         int getNBlocksPerBox (int nthreads) const {
@@ -853,6 +855,7 @@ public:
         IntVect m_ng;
         IntVect m_stride{1};
         IntVect m_offset{0};
+        IndexType m_typ;
         Long m_ncellsmax = 0;
         BoxIndexer* m_boxes = nullptr;
         int const* m_xbounds = nullptr;
@@ -882,6 +885,12 @@ public:
      * points ic stand for the pairs i = 2*ic and 2*ic+1, and its x bounds.
      */
     ParForInfo const& getParForInfoRedBlack () const;
+
+    /**
+     * \brief Obtain metadata for launching device ParallelFor over the boxes
+     * converted to index type \p typ and grown by \p nghost.
+     */
+    ParForInfo const& getParForInfo (IndexType typ, const IntVect& nghost) const;
 
     static std::multimap<BDKey,ParForInfo*> m_TheParForCache;
 

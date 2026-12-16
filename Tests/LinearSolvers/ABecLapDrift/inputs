@@ -1,0 +1,10 @@
+# MLABecLapDrift, MLABecLaplacian with the upwind drift term of setDriftCoeffs (see main.cpp).
+# The other cases of CMakeLists.txt change some of these parameters, and those of main.cpp.
+n_cell = 32
+max_grid_size = 16
+max_level = 0
+cscalar = -20.0
+
+amrex.fpe_trap_invalid = 1
+amrex.fpe_trap_overflow = 1
+amrex.fpe_trap_zero = 1
