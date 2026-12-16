@@ -377,12 +377,13 @@ public:
 private:
 
     // For OpenBCSolver. If openbc_half is true, the real data live on the
-    // lower half of the domain in z only.
-    R2C (Box const& domain, Info const& info, bool openbc_half);
+    // lower half of the domain in z only, plus openbc_extra planes above it.
+    R2C (Box const& domain, Info const& info, bool openbc_half, int openbc_extra = 0);
 
+    // rx_shift: m_rx holds the result shifted by +rx_shift from outmf's indices.
     void backward_doit (MF& outmf, IntVect const& ngout = IntVect(0),
                         Periodicity const& period = Periodicity::NonPeriodic(),
-                        int outcomp = 0);
+                        int outcomp = 0, IntVect const& rx_shift = IntVect(0));
 
     void backward_doit (cMF const& inmf, MF& outmf,
                         IntVect const& ngout = IntVect(0),
@@ -391,7 +392,12 @@ private:
 
     std::pair<Plan<T>,Plan<T>> make_c2c_plans (cMF& inout, int ndims) const;
 
-    [[nodiscard]] MF& make_m_rx_alias (IndexType const& ix_type);
+    // Alias of m_rx with index type ix_type, its boxes shifted by -shift.
+    [[nodiscard]] MF& make_m_rx_alias (IndexType const& ix_type,
+                                       IntVect const& shift = IntVect(0));
+
+    void copy_from_m_rx (MF& outmf, IntVect const& ngout, Periodicity const& period,
+                         int outcomp, IntVect const& rx_shift);
 
     [[nodiscard]] Periodicity make_m_rx_alias_periodicity (IndexType const& ix_type,
                                                            Periodicity const& period) const;
@@ -480,7 +486,7 @@ private:
     mutable MF m_raw_mf;
     mutable cMF m_raw_cmf;
 
-    std::map<IntVect,MF> m_rx_aliases;
+    std::map<std::pair<IntVect,IntVect>,MF> m_rx_aliases; // key: index type, shift
 
     std::unique_ptr<char,DataDeleter> m_data_1;
     std::unique_ptr<char,DataDeleter> m_data_2;
@@ -504,6 +510,7 @@ private:
     bool m_do_alld_fft = false;
     bool m_slab_decomp = false;
     bool m_openbc_half = false;   // real data on the lower half in z only
+    int m_openbc_extra = 0;       // and on this many planes above it
     bool m_openbc_mirror = false; // upper half is the mirror image, not zero
 };
 
@@ -513,7 +520,7 @@ R2C<T,D,C>::R2C (Box const& domain, Info const& info)
 {}
 
 template <typename T, Direction D, bool C>
-R2C<T,D,C>::R2C (Box const& domain, Info const& info, bool openbc_half)
+R2C<T,D,C>::R2C (Box const& domain, Info const& info, bool openbc_half, int openbc_extra)
     : m_real_domain(domain),
       m_spectral_domain_x(make_domain_x(domain)),
 #if (AMREX_SPACEDIM >= 2)
@@ -524,7 +531,8 @@ R2C<T,D,C>::R2C (Box const& domain, Info const& info, bool openbc_half)
 #endif
       m_sub_helper(domain),
       m_info(info),
-      m_openbc_half(openbc_half)
+      m_openbc_half(openbc_half),
+      m_openbc_extra(openbc_half ? openbc_extra : 0)
 {
     BL_PROFILE("FFT::R2C");
 
@@ -582,7 +590,9 @@ R2C<T,D,C>::R2C (Box const& domain, Info const& info, bool openbc_half)
 #if (AMREX_SPACEDIM == 3)
     if (m_openbc_half) {
         AMREX_ALWAYS_ASSERT(!C && m_slab_decomp && !m_info.twod_mode);
-        rdomain.growHi(2, -m_real_domain.length(2)/2);
+        AMREX_ALWAYS_ASSERT(m_openbc_extra >= 0 &&
+                            m_openbc_extra < m_real_domain.length(2)/2);
+        rdomain.growHi(2, -m_real_domain.length(2)/2 + m_openbc_extra);
     }
 #else
     AMREX_ALWAYS_ASSERT(!m_openbc_half);
@@ -695,8 +705,8 @@ R2C<T,D,C>::R2C (Box const& domain, Info const& info, bool openbc_half)
                 Box xbox = m_spectral_domain_x;
                 if (m_openbc_half) {
                     // z is the unit-stride direction of zbox.
-                    zbox.growHi(0, -m_spectral_domain_z.length(0)/2);
-                    xbox.growHi(2, -m_spectral_domain_x.length(2)/2);
+                    zbox.growHi(0, -m_spectral_domain_z.length(0)/2 + m_openbc_extra);
+                    xbox.growHi(2, -m_spectral_domain_x.length(2)/2 + m_openbc_extra);
                 }
                 m_cmd_x2z = detail::make_transpose
                     (m_nprocs_active, m_cz, zbox, m_cx, IntVect(0), m_dtos_x2z);
@@ -906,9 +916,9 @@ R2C<T,D,C>::getLocalSpectralDomain () const
 
 template <typename T, Direction D, bool C>
 typename R2C<T,D,C>::MF&
-R2C<T,D,C>::make_m_rx_alias (IndexType const& ix_type)
+R2C<T,D,C>::make_m_rx_alias (IndexType const& ix_type, IntVect const& shift)
 {
-    auto const key = ix_type.ixType();
+    auto const key = std::make_pair(ix_type.ixType(), shift);
     auto it = m_rx_aliases.find(key);
     if (it != m_rx_aliases.end()) {
         return it->second;
@@ -917,6 +927,7 @@ R2C<T,D,C>::make_m_rx_alias (IndexType const& ix_type)
     BoxList bl(ix_type);
     for (auto b : m_rx.boxArray().boxList()) {
         b.setType(ix_type);
+        b.shift(-shift);
         bl.push_back(b);
     }
 
@@ -1003,17 +1014,19 @@ void R2C<T,D,C>::forward (MF const& inmf, int incomp)
     else if (                     m_cmd_x2z) {
         detail::transpose(m_cz, m_cx, *m_cmd_x2z, ncomp, m_dtos_x2z, m_info.comm_strategy, m_comm_active);
         if (m_openbc_half) {
-            // Only the lower half is received. Note that z-direction's
-            // index is 0 because z is the unit-stride direction here.
+            // Only the lower half and the extra planes are received. Note
+            // that z-direction's index is 0 because z is the unit-stride
+            // direction here.
             int const nz = m_spectral_domain_z.length(0);
             int const nh = nz/2;
+            int const nkeep = nh + m_openbc_extra;
             if (m_openbc_mirror) {
-                // The upper half is the mirror image of the lower half,
-                // and the middle plane is zero.
+                // The planes above are the mirror image of those below the
+                // middle plane. Without extra planes, the middle plane is zero.
                 auto* fab = detail::get_fab(m_cz);
                 if (fab) {
                     Box upper_half = fab->box();
-                    upper_half.setSmall(0, nh);
+                    upper_half.setSmall(0, nkeep);
                     auto const& a = fab->array();
                     amrex::ParallelForOMP(upper_half, ncomp,
                     [=] AMREX_GPU_DEVICE (int i, int j, int k, int n)
@@ -1027,7 +1040,7 @@ void R2C<T,D,C>::forward (MF const& inmf, int incomp)
                 }
             } else {
                 Box upper_half = m_spectral_domain_z;
-                upper_half.growLo(0, -nh);
+                upper_half.growLo(0, -nkeep);
                 m_cz.setVal(0, upper_half, 0, ncomp);
             }
         }
@@ -1106,14 +1119,35 @@ void R2C<T,D,C>::backward (MF& outmf, int outcomp)
 }
 
 template <typename T, Direction D, bool C>
+void R2C<T,D,C>::copy_from_m_rx (MF& outmf, IntVect const& ngout, Periodicity const& period,
+                                 int outcomp, IntVect const& rx_shift)
+{
+    auto const ncomp = m_info.batch_size;
+    auto const dst_nghost = amrex::elemwiseMin(ngout,outmf.nGrowVect());
+    bool const same_type = (m_rx.boxArray().ixType() == outmf.boxArray().ixType());
+    if (same_type && rx_shift == IntVect(0)) {
+        outmf.ParallelCopy(m_rx, 0, outcomp, ncomp, IntVect(0),
+                           dst_nghost, period);
+    } else {
+        MF& rx_alias = make_m_rx_alias(outmf.boxArray().ixType(), rx_shift);
+        auto const copy_period = same_type ? period
+            : make_m_rx_alias_periodicity(outmf.boxArray().ixType(), period);
+        outmf.ParallelCopy(rx_alias, 0, outcomp, ncomp, IntVect(0),
+                           dst_nghost, copy_period);
+    }
+}
+
+template <typename T, Direction D, bool C>
 void R2C<T,D,C>::backward_doit (MF& outmf, IntVect const& ngout,
-                              Periodicity const& period, int outcomp)
+                              Periodicity const& period, int outcomp,
+                              IntVect const& rx_shift)
 {
     BL_PROFILE("FFT::R2C::backward(out)");
 
     auto const ncomp = m_info.batch_size;
 
     if (m_r2c_sub) {
+        AMREX_ALWAYS_ASSERT(rx_shift == IntVect(0));
         if (m_sub_helper.ghost_safe(outmf.nGrowVect())) {
             MF submf = m_sub_helper.make_alias_mf(outmf);
             IntVect const& subngout = m_sub_helper.make_iv(ngout);
@@ -1134,16 +1168,7 @@ void R2C<T,D,C>::backward_doit (MF& outmf, IntVect const& ngout,
         } else {
             m_fft_bwd_x.template compute_r2c<Direction::backward>();
         }
-        auto const dst_nghost = amrex::elemwiseMin(ngout,outmf.nGrowVect());
-        if (m_rx.boxArray().ixType() == outmf.boxArray().ixType()) {
-            outmf.ParallelCopy(m_rx, 0, outcomp, ncomp, IntVect(0),
-                               dst_nghost, period);
-        } else {
-            MF& rx_alias = make_m_rx_alias(outmf.boxArray().ixType());
-            auto const copy_period = make_m_rx_alias_periodicity(outmf.boxArray().ixType(), period);
-            outmf.ParallelCopy(rx_alias, 0, outcomp, ncomp, IntVect(0),
-                               dst_nghost, copy_period);
-        }
+        copy_from_m_rx(outmf, ngout, period, outcomp, rx_shift);
         return;
     }
 
@@ -1167,16 +1192,7 @@ void R2C<T,D,C>::backward_doit (MF& outmf, IntVect const& ngout,
     } else {
         m_fft_bwd_x.template compute_r2c<Direction::backward>();
     }
-    auto const dst_nghost = amrex::elemwiseMin(ngout,outmf.nGrowVect());
-    if (m_rx.boxArray().ixType() == outmf.boxArray().ixType()) {
-        outmf.ParallelCopy(m_rx, 0, outcomp, ncomp, IntVect(0),
-                           dst_nghost, period);
-    } else {
-        MF& rx_alias = make_m_rx_alias(outmf.boxArray().ixType());
-        auto const copy_period = make_m_rx_alias_periodicity(outmf.boxArray().ixType(), period);
-        outmf.ParallelCopy(rx_alias, 0, outcomp, ncomp, IntVect(0),
-                           dst_nghost, copy_period);
-    }
+    copy_from_m_rx(outmf, ngout, period, outcomp, rx_shift);
 }
 
 template <typename T, Direction D, bool C>
