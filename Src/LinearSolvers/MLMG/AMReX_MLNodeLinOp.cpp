@@ -612,6 +612,7 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
             {
                 mlndlap_bc_doit(i, j, k, ma[tag.local_index], nd_domain, gdomain, bflo, bfhi);
             });
+            if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
             return;
         }
 #endif
