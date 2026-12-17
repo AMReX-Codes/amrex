@@ -100,7 +100,9 @@ MakeStateRedistUtils ( Box const& bx,
                 int const t = k+kmap[itracker(i,j,k,i_nbor)];
                 vol_of_nbors += vfrac(r,s,t);
             }
-            alpha(i,j,k,1) = (target_vol - vfrac(i,j,k)) / vol_of_nbors;
+            // A neighborhood short of target_vol at a non-periodic wall
+            // would get a weight > 1; cap it at 1.
+            alpha(i,j,k,1) = amrex::min((target_vol - vfrac(i,j,k)) / vol_of_nbors, Real(1));
         }
     });
 

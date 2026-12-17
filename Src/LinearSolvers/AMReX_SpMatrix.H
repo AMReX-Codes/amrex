@@ -273,9 +273,34 @@ public:
      * remote blocks with 32-bit column indices.
      *
      * Done on first use by SpMV, SpGEMM and transpose. A matrix keeps its
-     * column partition afterwards, and its values can no longer be changed.
+     * column partition afterwards; its values then change only through
+     * updateValues.
      */
     void setColumnPartition (AlgPartition const& col_partition);
+
+    /**
+     * \brief Replace the values of a split matrix.
+     *
+     * \p mat holds one value per entry of the matrix's local CSR, row by
+     * row, and within each row sorted by column. This is the order of the
+     * CSR the matrix was defined from if that was sorted (`CsrSorted{true}`).
+     * For GPU builds, \p mat is expected
+     * to be in GPU memory.  It can be freed after this function call.
+     * The split and the communication plan of SpMV
+     * are kept, so a matrix whose values change but whose pattern does not
+     * (e.g. a Jacobian reassembled every Newton iteration) is split and
+     * planned only once.
+     *
+     * Not for a matrix defined with `CsrValid{false}`: that define may
+     * drop entries, so the entry order is not known to the caller.
+     *
+     * Call it on all processes.  References and pointers obtained from
+     * diagonalVector() before the call are no longer valid.
+     */
+    void updateValues (T const* mat);
+
+    //! Changes each time updateValues replaces the values.
+    [[nodiscard]] Long valueVersion () const { return m_value_version; }
 
     //! Return diagonal elements in a square matrix.
     [[nodiscard]] AlgVector<T,AllocT> const& diagonalVector () const;
@@ -393,6 +418,13 @@ private:
     mutable AlgVector<T,AllocT> m_diagonal;
 
     bool m_split = false; // Has the matrix been split into diagonal and off-diagonal parts?
+    // For updateValues: for each entry of the unsplit CSR, its slot in the
+    // local block (>= 0) or -1 minus its slot in the remote block.  Built
+    // by the first updateValues call if there are remote entries.
+    container_type<int> m_value_slot;
+    bool m_value_map = false; // set by split_csr only
+    bool m_filtered = false; // defined with CsrValid{false}: entries may have been dropped
+    Long m_value_version = 0;
 
 #ifdef AMREX_USE_MPI
     local_csr_type m_csr_remote;
@@ -935,6 +967,7 @@ void SpMatrix<T,Allocator>::define (AlgPartition partition, csr_type csr,
     m_nnz = csr.nnz;
     m_csr = std::move(csr);
     m_diagonal = AlgVector<T,AllocT>{};
+    m_filtered = false;
     if (! is_sorted) { m_csr.sort(); }
 }
 
@@ -944,6 +977,7 @@ SpMatrix<T,Allocator>::define_doit (int nnz_per_row)
 {
     AMREX_ALWAYS_ASSERT(m_split == false);
 
+    m_filtered = false;
     nnz_per_row = std::max(nnz_per_row, 0);
     Long nlocalrows = this->numLocalRows();
     m_nnz = nlocalrows*nnz_per_row;
@@ -972,6 +1006,7 @@ SpMatrix<T,Allocator>::define (AlgPartition partition, T const* mat,
     m_row_begin = m_partition[ParallelContext::MyProcSub()];
     m_row_end = m_partition[ParallelContext::MyProcSub()+1];
     m_diagonal = AlgVector<T,AllocT>{};
+    m_filtered = !is_valid;
 
     bool synced = false;
 
@@ -1019,6 +1054,65 @@ void
 SpMatrix<T,Allocator>::setColumnPartition (AlgPartition const& col_partition)
 {
     split_csr(col_partition);
+}
+
+template <typename T, template<typename> class Allocator>
+void
+SpMatrix<T,Allocator>::updateValues (T const* mat)
+{
+    BL_PROFILE("SpMatrix::updateValues");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_split && m_value_map,
+        "SpMatrix::updateValues: the matrix has not been split yet (use it in SpMV first)");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!m_filtered,
+        "SpMatrix::updateValues: not for a matrix defined with CsrValid{false}");
+    m_diagonal = AlgVector<T,AllocT>{};
+    ++m_value_version;
+    Long const n = m_nnz; // unchanged by the split
+    T* AMREX_RESTRICT pmat_l = m_csr_local.mat.data();
+#ifdef AMREX_USE_MPI
+    if (m_csr_remote.nnz > 0) {
+        if (m_value_slot.empty()) {
+            // A row of the unsplit CSR is sorted by column: the remote
+            // columns below the local range, the local ones, then the
+            // remote columns above. The remote column indices keep the
+            // order of the global ones.
+            auto const nbelow = int(std::lower_bound(m_remote_cols_v.begin(),
+                                                     m_remote_cols_v.end(), m_col_begin)
+                                    - m_remote_cols_v.begin());
+            auto const rv = remote_full_const_view();
+            auto const* AMREX_RESTRICT pro_l = m_csr_local.row_offset.data();
+            auto const* AMREX_RESTRICT pro_r = rv.row_offset;
+            auto const* AMREX_RESTRICT pcol_r = rv.col_index;
+            m_value_slot.resize(n);
+            int* AMREX_RESTRICT ps = m_value_slot.data();
+            ParallelForOMP(this->numLocalRows(), [=] AMREX_GPU_DEVICE (Long i)
+            {
+                Long u = Long(pro_l[i]) + Long(pro_r[i]);
+                int r = pro_r[i];
+                int const rend = pro_r[i+1];
+                for (; (r < rend) && (pcol_r[r] < nbelow); ++r) { ps[u++] = -1 - r; }
+                for (int l = pro_l[i]; l < pro_l[i+1]; ++l) { ps[u++] = l; }
+                for (; r < rend; ++r) { ps[u++] = -1 - r; }
+            });
+        }
+        T* AMREX_RESTRICT pmat_r = m_csr_remote.mat.data();
+        auto const* AMREX_RESTRICT pslot = m_value_slot.data();
+        ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i)
+        {
+            int const s = pslot[i];
+            if (s >= 0) {
+                pmat_l[s] = mat[i];
+            } else {
+                pmat_r[-1-s] = mat[i];
+            }
+        });
+    } else
+#endif
+    {
+        // No remote entries: the order is the unsplit CSR's.
+        ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i) { pmat_l[i] = mat[i]; });
+    }
+    Gpu::streamSynchronize(); // the caller may free mat
 }
 
 template <typename T, template<typename> class Allocator>
@@ -1900,6 +1994,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         m_csr_local.mat = std::move(m_csr.mat);
         m_csr_local.nnz = m_nnz;
         m_csr = csr_type{};
+        m_value_map = true;
 #ifdef AMREX_USE_MPI
         update_remote_col_index(container_type<Long>{}, m_csr_remote.col_index, true);
 #endif
@@ -1933,6 +2028,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         auto* AMREX_RESTRICT pcol_r = remote_gcols.data();
         auto* AMREX_RESTRICT pro_r = remote_row_offset.data();
         auto* AMREX_RESTRICT pmat_r = remote_mat.data();
+        m_value_map = true;
         Long nloc = 0, nrem = 0;
         for (Long i = 0; i < nlocalrows; ++i) {
             pro_l[i] = int(nloc);
@@ -2017,6 +2113,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         auto* pcol_l = m_csr_local.col_index.data();
         auto* pmat_r = remote_mat.data();
         auto* pcol_r = remote_gcols.data();
+        m_value_map = true;
         ParallelForOMP(m_nnz, [=] AMREX_GPU_DEVICE (Long i)
         {
             auto ps = p_pfsum[i];

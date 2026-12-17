@@ -179,9 +179,35 @@ to the device and pass a device pointer function object `DevicePtrIF` into the `
 |
 |
 
+.. _faq:gpu_aware_mpi_errors:
+
 **Q.** I'm getting errors when running with GPU-aware MPI
 
-**A.** While other problems may exist, one thing to check, if the machine is using Slurm, is the `cgroup.conf` file. If it contains `ConstrainDevices=yes`, then IPC can be impacted, which means bindings such as `--gpu-bind=closest` should not be used. Instead, try `--gpu-bind=none`. See :ref:`sec:gpu:device_selection` for how to assign GPUs to MPI ranks in that case.
+**A.** While other problems may exist, here are some things to check.
+
+* If the machine is using Slurm, check the `cgroup.conf` file. If it contains `ConstrainDevices=yes`, then IPC can be impacted, which means bindings such as `--gpu-bind=closest` should not be used. Instead, try `--gpu-bind=none`. See :ref:`sec:gpu:device_selection` for how to assign GPUs to MPI ranks in that case.
+
+* With Open MPI and UCX on AMD GPUs, a run may abort at its first MPI
+  communication between two GPUs on the same node, with an error like
+
+  .. code-block:: console
+
+     rocm_ipc_ep.c:153  UCX  ERROR copy error
+
+  followed by ``MPI_ERR_INTERN``. This has been seen on some systems when
+  the MPI buffers are in AMReX's main GPU memory arena, which by default
+  starts as one large block of GPU memory. Any of the following runtime
+  parameters avoids it:
+
+  - Keep the MPI buffers in a separate arena:
+    ``amrex.use_separate_comms_arena=1 particles.use_comms_arena=1``.
+    Consider also setting :py:data:`amrex.the_comms_arena_init_size` to a
+    relatively large value (e.g., ``1e9``).
+
+  - Start the main arena small, so that it grows as needed, e.g.,
+    ``amrex.the_arena_init_size=1073741824`` (1 GiB).
+
+  - Turn off GPU-aware MPI with ``amrex.use_gpu_aware_mpi=0``.
 
 .. _`This Slurm issue provides more information`: https://support.schedmd.com/show_bug.cgi?id=17875
 

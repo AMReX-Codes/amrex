@@ -71,7 +71,10 @@ detailed throughout the rest of this chapter:
   of :cpp:`ParallelFor` that can process an entire level worth of :cpp:`Box` objects in
   a single kernel launch when it is safe to do so. :cpp:`ParallelForStrided` and
   :cpp:`ParallelForRedBlack` do the same for a strided subset of points, e.g., one
-  color of a multi-color or red-black Gauss-Seidel sweep.
+  color of a multi-color or red-black Gauss-Seidel sweep. With an
+  :cpp:`IndexType` argument after the :cpp:`MultiFab`, the loop runs over the
+  boxes converted to that index type, e.g., over the nodes of a cell-centered
+  :cpp:`MultiFab`.
 
 - AMReX can utilize GPU managed memory to automatically handle memory
   movement for mesh and particle data.  Simple data structures, such
@@ -858,6 +861,43 @@ Also note: :cpp:`Gpu::ManagedVector` is not async-safe.  It cannot be safely
 constructed inside of an MFIter loop with GPU kernels and great care should
 be used when accessing :cpp:`Gpu::ManagedVector` data on GPUs to avoid race
 conditions.
+
+.. _sec:gpu:sort:
+
+Sorting
+-------
+
+``AMReX_Sort.H`` provides sorting functions that run on the GPU when AMReX
+is built with GPU support and on the CPU otherwise.
+:cpp:`Gpu::sort` sorts an array in place, and :cpp:`Gpu::sort_by_key` sorts
+an array of keys and reorders an array of values in the same way.
+:cpp:`Gpu::segmented_sort` and :cpp:`Gpu::segmented_sort_by_key` do the
+same for each segment of an array independently, where segment ``s`` is
+``[offsets[s], offsets[s+1])``. Each function takes either a pair of
+pointers or a :cpp:`PODVector` such as :cpp:`Gpu::DeviceVector`, and an
+optional comparison function such as :cpp:`std::greater<T>` or a lambda
+marked ``AMREX_GPU_HOST_DEVICE``. The default is ascending order. For
+example, the following sorts the particle indices of each cell by
+decreasing weight.
+
+.. highlight:: c++
+
+::
+
+    #include <AMReX_Sort.H>
+
+    // w and idx hold np entries grouped by cell; cell_offsets has ncells+1
+    // entries, with cell_offsets[0] = 0 and cell_offsets[ncells] = np.
+    Gpu::DeviceVector<ParticleReal> w;
+    Gpu::DeviceVector<int> idx;
+    Gpu::DeviceVector<int> cell_offsets;
+    // ...
+    Gpu::segmented_sort_by_key(w, idx, cell_offsets, std::greater<ParticleReal>{});
+
+The data must be in memory accessible on the device. The functions return
+after the sort is complete. The sorts are stable: elements with equal keys
+keep their relative order. With GPU support, at most ``INT_MAX`` items can be sorted in one
+call.
 
 .. _sec:gpu:buffer_managed_tracked:
 

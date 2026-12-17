@@ -563,7 +563,9 @@ YAFluxRegisterT<MF>::FineAdd (const MFIter& mfi,
             const Box& b = amrex::surroundingNodes(fbx,idim);
             ftmp[idim].resize(b,numcomp);
             ftmp[idim].template setVal<RunOn::Host>(T(0.0));
-            ftmp[idim].template copy<RunOn::Host>(*a_flux[idim], srccomp, 0, numcomp);
+            // Only the tile's faces; a_flux may be larger than the tile.
+            ftmp[idim].template copy<RunOn::Host>(*a_flux[idim], amrex::surroundingNodes(tbx,idim),
+                                                  SrcComp{srccomp}, DestComp{0}, NumComps{numcomp});
             flux[idim] = &ftmp[idim];
             fluxcomp = 0;
         }

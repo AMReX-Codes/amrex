@@ -278,7 +278,7 @@ void main_main()
                 auto* mapper = (interpolater == 0)
                                 ? (Interpolater*)(&cell_cons_interp)
                                 : (Interpolater*)(&pc_interp);
-                IntVect ratio(pf.refRatio(ilev-1));
+                IntVect ratio = pf.refRatioVect(ilev-1);
                 for (int idim = ndims; idim < AMREX_SPACEDIM; ++idim) {
                     ratio[idim] = 1;
                 }
@@ -319,7 +319,7 @@ void main_main()
     for (int ilev = 0; ilev < nlevs; ++ilev) {
         level_steps.push_back(pf.levelStep(ilev));
         if (ilev < pf.finestLevel()) {
-            ref_ratio.push_back(IntVect(pf.refRatio(ilev)));
+            ref_ratio.push_back(pf.refRatioVect(ilev));
             for (int idim = ndims; idim < AMREX_SPACEDIM; ++idim) {
                 ref_ratio[ilev][idim] = 1;
             }

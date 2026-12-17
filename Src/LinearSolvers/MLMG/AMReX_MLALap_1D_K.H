@@ -6,6 +6,36 @@ namespace amrex {
 
 template <typename RT>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlalap_adotx (int i, int, int, int n, Array4<RT> const& y,
+                   Array4<RT const> const& x,
+                   Array4<RT const> const& a,
+                   GpuArray<RT,AMREX_SPACEDIM> const& dxinv,
+                   RT alpha, RT beta) noexcept
+{
+    const RT dhx = beta*dxinv[0]*dxinv[0];
+    y(i,0,0,n) = alpha*a(i,0,0,n)*x(i,0,0,n)
+        - dhx * (x(i+1,0,0,n) - RT(2.)*x(i,0,0,n) + x(i-1,0,0,n));
+}
+
+template <typename RT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlalap_adotx_m (int i, int, int, int n, Array4<RT> const& y,
+                     Array4<RT const> const& x,
+                     Array4<RT const> const& a,
+                     GpuArray<RT,AMREX_SPACEDIM> const& dxinv,
+                     RT alpha, RT beta, RT dx, RT probxlo) noexcept
+{
+    const RT dhx = beta*dxinv[0]*dxinv[0];
+    RT rel = (probxlo + RT(i)  *dx) * (probxlo + RT(i)  *dx);
+    RT rer = (probxlo + RT(i+1)*dx) * (probxlo + RT(i+1)*dx);
+    RT rc  = (probxlo + (RT(i)+RT(.5))*dx) * (probxlo + (RT(i)+RT(.5))*dx);
+    y(i,0,0,n) = alpha*a(i,0,0,n)*x(i,0,0,n)*rc
+        - dhx * (rer*(x(i+1,0,0,n) - x(i  ,0,0,n))
+               - rel*(x(i  ,0,0,n) - x(i-1,0,0,n)));
+}
+
+template <typename RT>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlalap_adotx (Box const& box, Array4<RT> const& y,
                    Array4<RT const> const& x,
                    Array4<RT const> const& a,

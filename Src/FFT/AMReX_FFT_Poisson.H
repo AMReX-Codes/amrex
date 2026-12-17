@@ -106,6 +106,7 @@ private:
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
     std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
 };
 
 #if (AMREX_SPACEDIM == 3)
@@ -298,6 +299,7 @@ private:
     MF m_spmf_r;
     using cMF = FabArray<BaseFab<GpuComplex<T>>>;
     cMF m_spmf_c;
+    Array<Gpu::DeviceVector<T>,2> m_cosm1;
 };
 
 template <typename MF>
@@ -318,14 +320,18 @@ void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
 
     using T = typename MF::value_type;
 
-    GpuArray<T,AMREX_SPACEDIM> fac
-        {AMREX_D_DECL(Math::pi<T>()/T(m_geom.Domain().length(0)),
-                      Math::pi<T>()/T(m_geom.Domain().length(1)),
-                      Math::pi<T>()/T(m_geom.Domain().length(2)))};
+    // Mode i has the half angle hfac*(i+offset). Periodic modes i and
+    // nwrap-i are the same.
+    GpuArray<int,AMREX_SPACEDIM> nwrap
+        {AMREX_D_DECL(2*m_geom.Domain().length(0),
+                      2*m_geom.Domain().length(1),
+                      2*m_geom.Domain().length(2))};
+    GpuArray<T,AMREX_SPACEDIM> hfac;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         if (m_bc[idim].first == Boundary::periodic) {
-            fac[idim] *= T(2);
+            nwrap[idim] /= 2;
         }
+        hfac[idim] = Math::pi<T>()/T(nwrap[idim]);
     }
     GpuArray<T,AMREX_SPACEDIM> dxfac
         {AMREX_D_DECL(T(2)/T(m_geom.CellSize(0)*m_geom.CellSize(0)),
@@ -354,15 +360,52 @@ void Poisson<MF>::solve (MF& a_soln, MF const& a_rhs)
         }
     }
 
+    // Tables of cos(theta)-1 per direction, built once on the device of the
+    // kernel. They are computed as -2*sin^2(theta/2), which is accurate for
+    // small theta.
+    if (m_cosm1[0].empty()) {
+        auto const n = m_geom.Domain().length();
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            m_cosm1[idim].resize(n[idim]);
+        }
+#ifdef AMREX_USE_GPU
+        // One launch for all directions.
+        GpuArray<T*,AMREX_SPACEDIM> p{AMREX_D_DECL(m_cosm1[0].data(), m_cosm1[1].data(),
+                                                   m_cosm1[2].data())};
+        ParallelFor(n.max(), [=] AMREX_GPU_DEVICE (int i)
+        {
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                if (i < n[idim]) {
+                    int ii = (2*i > nwrap[idim]) ? nwrap[idim]-i : i;
+                    T s = std::sin(hfac[idim]*(T(ii)+offset[idim]));
+                    p[idim][i] = T(-2)*s*s;
+                }
+            }
+        });
+#else
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            auto* p = m_cosm1[idim].data();
+            int const nw = nwrap[idim];
+            T const hf = hfac[idim];
+            T const off = offset[idim];
+            ParallelFor(n[idim], [=] (int i)
+            {
+                int ii = (2*i > nw) ? nw-i : i;
+                T s = std::sin(hf*(T(ii)+off));
+                p[i] = T(-2)*s*s;
+            });
+        }
+#endif
+    }
+    GpuArray<T const*,AMREX_SPACEDIM> cm1{AMREX_D_DECL(m_cosm1[0].data(), m_cosm1[1].data(),
+                                                       m_cosm1[2].data())};
+
     auto f = [=] AMREX_GPU_DEVICE (int i, int j, int k, auto& spectral_data)
     {
         amrex::ignore_unused(j,k);
-        AMREX_D_TERM(T a = fac[0]*(T(i)+offset[0]);,
-                     T b = fac[1]*(T(j)+offset[1]);,
-                     T c = fac[2]*(T(k)+offset[2]));
-        T k2 = AMREX_D_TERM(dxfac[0]*(std::cos(a)-T(1)),
-                           +dxfac[1]*(std::cos(b)-T(1)),
-                           +dxfac[2]*(std::cos(c)-T(1)));
+        T k2 = AMREX_D_TERM(dxfac[0]*cm1[0][i],
+                           +dxfac[1]*cm1[1][j],
+                           +dxfac[2]*cm1[2][k]);
         // Select the denominator instead of guarding the division. An
         // optimizing compiler may speculate a guarded division, and 0/0
         // for the zero mode then trips amrex.fpe_trap_invalid.
@@ -656,10 +699,14 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
 #if (AMREX_SPACEDIM < 3)
     amrex::ignore_unused(spmf, tria, tric);
 #else
-    auto facx = Math::pi<T>()/T(m_geom.Domain().length(0));
-    auto facy = Math::pi<T>()/T(m_geom.Domain().length(1));
-    if (m_bc[0].first == Boundary::periodic) { facx *= T(2); }
-    if (m_bc[1].first == Boundary::periodic) { facy *= T(2); }
+    // Mode i has the half angle hfac*(i+offset). Periodic modes i and
+    // nwrap-i are the same.
+    int nwrapx = 2*m_geom.Domain().length(0);
+    int nwrapy = 2*m_geom.Domain().length(1);
+    if (m_bc[0].first == Boundary::periodic) { nwrapx /= 2; }
+    if (m_bc[1].first == Boundary::periodic) { nwrapy /= 2; }
+    auto hfacx = Math::pi<T>()/T(nwrapx);
+    auto hfacy = Math::pi<T>()/T(nwrapy);
     auto dxfac = T(2)/T(m_geom.CellSize(0)*m_geom.CellSize(0));
     auto dyfac = T(2)/T(m_geom.CellSize(1)*m_geom.CellSize(1));
     auto scale = (m_r2x) ? m_r2x->scalingFactor() : m_r2c->scalingFactor();
@@ -692,6 +739,48 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
         (std::is_same_v<TRIA,fft_poisson_detail::Tri_Zero<T>> &&
          std::is_same_v<TRIC,fft_poisson_detail::Tri_Zero<T>>) {
         amrex::ignore_unused(tria,tric);
+        // Tables of cos(theta)-1 in x and y, built once on the device of the
+        // kernel. They are computed as -2*sin^2(theta/2), which is accurate
+        // for small theta.
+        if (m_cosm1[0].empty()) {
+            int const nx = m_geom.Domain().length(0);
+            int const ny = m_geom.Domain().length(1);
+            m_cosm1[0].resize(nx);
+            m_cosm1[1].resize(ny);
+#ifdef AMREX_USE_GPU
+            // One launch for both directions.
+            T* px = m_cosm1[0].data();
+            T* py = m_cosm1[1].data();
+            ParallelFor(std::max(nx,ny), [=] AMREX_GPU_DEVICE (int i)
+            {
+                if (i < nx) {
+                    int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                    T s = std::sin(hfacx*(T(ii)+offset[0]));
+                    px[i] = T(-2)*s*s;
+                }
+                if (i < ny) {
+                    int ii = (2*i > nwrapy) ? nwrapy-i : i;
+                    T s = std::sin(hfacy*(T(ii)+offset[1]));
+                    py[i] = T(-2)*s*s;
+                }
+            });
+#else
+            for (int idim = 0; idim < 2; ++idim) {
+                auto* p = m_cosm1[idim].data();
+                int const nw = (idim == 0) ? nwrapx : nwrapy;
+                T const hf = (idim == 0) ? hfacx : hfacy;
+                T const off = offset[idim];
+                ParallelFor((idim == 0) ? nx : ny, [=] (int i)
+                {
+                    int ii = (2*i > nw) ? nw-i : i;
+                    T s = std::sin(hf*(T(ii)+off));
+                    p[i] = T(-2)*s*s;
+                });
+            }
+#endif
+        }
+        T const* cm1x = m_cosm1[0].data();
+        T const* cm1y = m_cosm1[1].data();
 #if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
 #pragma omp parallel
 #endif
@@ -701,10 +790,8 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
             auto const& box = mfi.tilebox();
             amrex::ParallelFor(box, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                T a = facx*(T(i)+offset[0]);
-                T b = facy*(T(j)+offset[1]);
-                T k2 = dxfac * (std::cos(a)-T(1))
-                    +  dyfac * (std::cos(b)-T(1));
+                T k2 = dxfac * cm1x[i]
+                    +  dyfac * cm1y[j];
                 // Select the denominator instead of guarding the division
                 // (see Poisson::solve): avoids a speculated 0/0.
                 T const k2d = (k2 != T(0)) ? k2 : T(1);
@@ -720,145 +807,150 @@ void PoissonHybrid<MF>::solve_z (FA& spmf, TRIA const& tria, TRIC const& tric)
 
         auto nz = m_geom.Domain().length(2);
 
-#if defined(AMREX_USE_OMP) && !defined(AMREX_USE_GPU)
-#pragma omp parallel
-#endif
+#ifdef AMREX_USE_GPU
         for (MFIter mfi(spmf); mfi.isValid(); ++mfi)
         {
             auto const& spectral = spmf.array(mfi);
             auto const& box = mfi.validbox();
             auto const& xybox = amrex::makeSlab(box, 2, 0);
 
-#ifdef AMREX_USE_GPU
-            // xxxxx TODO: We need to explore how to optimize this
-            // function. Maybe we can use cusparse. Maybe we should make
-            // z-direction to be the unit stride direction.
-
-            FArrayBox tridiag_workspace(box,4);
-            auto const& ald = tridiag_workspace.array(0);
-            auto const& bd = tridiag_workspace.array(1);
-            auto const& cud = tridiag_workspace.array(2);
-            auto const& scratch = tridiag_workspace.array(3);
+            // Thomas algorithm down each z-column. The matrix coefficients
+            // are recomputed; only the modified upper diagonal is stored.
+            BaseFab<T> scratch_fab(box, 1, The_Async_Arena());
+            auto const& scratch = scratch_fab.array();
 
             amrex::ParallelFor(xybox, [=] AMREX_GPU_DEVICE (int i, int j, int)
             {
-                T a = facx*(T(i)+offset[0]);
-                T b = facy*(T(j)+offset[1]);
-                T k2 = dxfac * (std::cos(a)-T(1))
-                    +  dyfac * (std::cos(b)-T(1));
+                // cos(theta)-1 = -2*sin^2(theta/2)
+                int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                int jj = (2*j > nwrapy) ? nwrapy-j : j;
+                T sa = std::sin(hfacx*(T(ii)+offset[0]));
+                T sb = std::sin(hfacy*(T(jj)+offset[1]));
+                T k2 = T(-2) * (dxfac*sa*sa + dyfac*sb*sb);
 
-                // Tridiagonal solve
-                for(int k=0; k < nz; k++) {
-                    if(k==0) {
-                        ald(i,j,k) = T(0.);
-                        cud(i,j,k) = tric(i,j,k);
-                        if (zlo_neumann) {
-                            bd(i,j,k) = k2 - cud(i,j,k);
-                        } else {
-                            bd(i,j,k) = k2 - cud(i,j,k) - T(2.0)*tria(i,j,k);
-                        }
-                    } else if (k == nz-1) {
-                        ald(i,j,k) = tria(i,j,k);
-                        cud(i,j,k) = T(0.);
-                        if (zhi_neumann) {
-                            bd(i,j,k) = k2 - ald(i,j,k);
-                            if (i == 0 && j == 0 && is_singular) {
-                                bd(i,j,k) *= T(2.0);
-                            }
-                        } else {
-                            bd(i,j,k) = k2 - ald(i,j,k) - T(2.0)*tric(i,j,k);
-                        }
-                    } else {
-                        ald(i,j,k) = tria(i,j,k);
-                        cud(i,j,k) = tric(i,j,k);
-                        bd(i,j,k) = k2 -ald(i,j,k)-cud(i,j,k);
-                    }
+                T cud = tric(i,j,0);
+                T bd = k2 - cud;
+                if (!zlo_neumann) {
+                    bd -= T(2.0)*tria(i,j,0);
                 }
-
-                scratch(i,j,0) = cud(i,j,0)/bd(i,j,0);
-                spectral(i,j,0) = spectral(i,j,0)/bd(i,j,0);
+                scratch(i,j,0) = cud/bd;
+                spectral(i,j,0) = spectral(i,j,0)/bd;
 
                 for (int k = 1; k < nz; k++) {
+                    T ald = tria(i,j,k);
                     if (k < nz-1) {
-                        scratch(i,j,k) = cud(i,j,k) / (bd(i,j,k) - ald(i,j,k) * scratch(i,j,k-1));
+                        cud = tric(i,j,k);
+                        bd = k2 - ald - cud;
+                    } else {
+                        bd = k2 - ald;
+                        if (!zhi_neumann) {
+                            bd -= T(2.0)*tric(i,j,k);
+                        } else if (i == 0 && j == 0 && is_singular) {
+                            bd *= T(2.0);
+                        }
                     }
-                    spectral(i,j,k) = (spectral(i,j,k) - ald(i,j,k) * spectral(i,j,k - 1))
-                        / (bd(i,j,k) - ald(i,j,k) * scratch(i,j,k-1));
+                    T den = bd - ald * scratch(i,j,k-1);
+                    if (k < nz-1) {
+                        scratch(i,j,k) = cud / den;
+                    }
+                    spectral(i,j,k) = (spectral(i,j,k) - ald * spectral(i,j,k-1)) / den;
                 }
 
                 for (int k = nz - 2; k >= 0; k--) {
                     spectral(i,j,k) -= scratch(i,j,k) * spectral(i,j,k + 1);
+                    spectral(i,j,k+1) *= scale;
                 }
-
-                for (int k = 0; k < nz; ++k) {
-                    spectral(i,j,k) *= scale;
-                }
+                spectral(i,j,0) *= scale;
             });
-            Gpu::streamSynchronize();
-
+        }
 #else
-
-            Gpu::DeviceVector<T> ald(nz);
-            Gpu::DeviceVector<T> bd(nz);
-            Gpu::DeviceVector<T> cud(nz);
-            Gpu::DeviceVector<T> scratch(nz);
-
-            amrex::LoopOnCpu(xybox, [&] (int i, int j, int)
+        // Tiles are single x-rows spanning all of z. The Thomas algorithm
+        // runs down all columns of a row at once, i innermost.
+#if defined(AMREX_USE_OMP)
+#pragma omp parallel
+#endif
+        {
+            Vector<T> k2v, scratch;
+            for (MFIter mfi(spmf, MFItInfo().EnableTiling(IntVect(1024000,1,nz)));
+                 mfi.isValid(); ++mfi)
             {
-                T a = facx*(T(i)+offset[0]);
-                T b = facy*(T(j)+offset[1]);
-                T k2 = dxfac * (std::cos(a)-T(1))
-                    +  dyfac * (std::cos(b)-T(1));
+                auto const& spectral = spmf.array(mfi);
+                auto const& box = mfi.tilebox();
+                int const ilo = box.smallEnd(0);
+                int const ihi = box.bigEnd(0);
+                int const j = box.smallEnd(1);
+                int const nx = box.length(0);
+                k2v.resize(nx);
+                scratch.resize(std::size_t(nx)*nz);
+                T* AMREX_RESTRICT pk2 = k2v.data();
+                T* AMREX_RESTRICT ps = scratch.data();
 
-                // Tridiagonal solve
-                for(int k=0; k < nz; k++) {
-                    if(k==0) {
-                        ald[k] = T(0.);
-                        cud[k] = tric(i,j,k);
-                        if (zlo_neumann) {
-                            bd[k] = k2 - cud[k];
-                        } else {
-                            bd[k] = k2 - cud[k] - T(2.0)*tria(i,j,k);
-                        }
-                    } else if (k == nz-1) {
-                        ald[k] = tria(i,j,k);
-                        cud[k] = T(0.);
-                        if (zhi_neumann) {
-                            bd[k] = k2 - ald[k];
-                            if (i == 0 && j == 0 && is_singular) {
-                                bd[k] *= T(2.0);
-                            }
-                        } else {
-                            bd[k] = k2 - ald[k] - T(2.0)*tric(i,j,k);
-                        }
-                    } else {
-                        ald[k] = tria(i,j,k);
-                        cud[k] = tric(i,j,k);
-                        bd[k] = k2 -ald[k]-cud[k];
+                // cos(theta)-1 = -2*sin^2(theta/2)
+                int const jj = (2*j > nwrapy) ? nwrapy-j : j;
+                T const sb = std::sin(hfacy*(T(jj)+offset[1]));
+                AMREX_PRAGMA_SIMD
+                for (int i = ilo; i <= ihi; ++i) {
+                    int ii = (2*i > nwrapx) ? nwrapx-i : i;
+                    T sa = std::sin(hfacx*(T(ii)+offset[0]));
+                    pk2[i-ilo] = T(-2) * (dxfac*sa*sa + dyfac*sb*sb);
+                }
+
+                AMREX_PRAGMA_SIMD
+                for (int i = ilo; i <= ihi; ++i) {
+                    T cud = tric(i,j,0);
+                    T bd = pk2[i-ilo] - cud;
+                    if (!zlo_neumann) {
+                        bd -= T(2.0)*tria(i,j,0);
+                    }
+                    ps[i-ilo] = cud/bd;
+                    spectral(i,j,0) = spectral(i,j,0)/bd;
+                }
+
+                for (int k = 1; k < nz-1; k++) {
+                    T* AMREX_RESTRICT psk = ps + std::size_t(k)*nx;
+                    AMREX_PRAGMA_SIMD
+                    for (int i = ilo; i <= ihi; ++i) {
+                        T ald = tria(i,j,k);
+                        T cud = tric(i,j,k);
+                        T bd = pk2[i-ilo] - ald - cud;
+                        T den = bd - ald * psk[i-ilo-nx];
+                        psk[i-ilo] = cud / den;
+                        spectral(i,j,k) = (spectral(i,j,k) - ald * spectral(i,j,k-1)) / den;
                     }
                 }
 
-                scratch[0] = cud[0]/bd[0];
-                spectral(i,j,0) = spectral(i,j,0)/bd[0];
-
-                for (int k = 1; k < nz; k++) {
-                    if (k < nz-1) {
-                        scratch[k] = cud[k] / (bd[k] - ald[k] * scratch[k-1]);
+                {
+                    int const k = nz-1;
+                    T* AMREX_RESTRICT psk = ps + std::size_t(k)*nx;
+                    AMREX_PRAGMA_SIMD
+                    for (int i = ilo; i <= ihi; ++i) {
+                        T ald = tria(i,j,k);
+                        T bd = pk2[i-ilo] - ald;
+                        if (!zhi_neumann) {
+                            bd -= T(2.0)*tric(i,j,k);
+                        } else if (i == 0 && j == 0 && is_singular) {
+                            bd *= T(2.0);
+                        }
+                        T den = bd - ald * psk[i-ilo-nx];
+                        spectral(i,j,k) = (spectral(i,j,k) - ald * spectral(i,j,k-1)) / den;
                     }
-                    spectral(i,j,k) = (spectral(i,j,k) - ald[k] * spectral(i,j,k - 1))
-                        / (bd[k] - ald[k] * scratch[k-1]);
                 }
 
                 for (int k = nz - 2; k >= 0; k--) {
-                    spectral(i,j,k) -= scratch[k] * spectral(i,j,k + 1);
+                    T* AMREX_RESTRICT psk = ps + std::size_t(k)*nx;
+                    AMREX_PRAGMA_SIMD
+                    for (int i = ilo; i <= ihi; ++i) {
+                        spectral(i,j,k) -= psk[i-ilo] * spectral(i,j,k+1);
+                        spectral(i,j,k+1) *= scale;
+                    }
                 }
-
-                for (int k = 0; k < nz; ++k) {
-                    spectral(i,j,k) *= scale;
+                AMREX_PRAGMA_SIMD
+                for (int i = ilo; i <= ihi; ++i) {
+                    spectral(i,j,0) *= scale;
                 }
-            });
-#endif
+            }
         }
+#endif
     }
 #endif
 }

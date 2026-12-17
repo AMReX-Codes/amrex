@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 namespace amrex {
 
@@ -47,6 +48,12 @@ namespace amrex {
  *
  *             - `RT dotProduct(V const& v1, V const& v2)`\n
  *               returns v1 * v2. For example, `MultiFab::Dot(v1,0,v2,0,1,0)`.
+ *
+ *             - `void dotProducts(V const& v, Vector<V const*> const& basis, Vector<RT>& result)`\n
+ *               (optional) result[j] = v * (*basis[j]), computed with one
+ *               collective reduction. GMRES uses it for orthogonalization when
+ *               available. If M has a member named dotProducts, it must have
+ *               this signature.
  *
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
@@ -405,6 +412,34 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
     auto& vv_1 = m_vv[it+1];
 
     Vector<RT> lhh(it+1);
+    constexpr bool batched_dots = requires (
+        M& op, V const& v, Vector<V const*> const& b, Vector<RT>& dots) {
+        op.dotProducts(v, b, dots);
+    };
+    if constexpr (!batched_dots) {
+        // Reject any member named dotProducts, including overloaded,
+        // template, private and inherited ones. &D::dotProducts is
+        // ambiguous iff M has one. D needs M to be derivable with a
+        // public destructor.
+        if constexpr (std::is_final_v<M> || !std::is_destructible_v<M>) {
+            static_assert(!requires { &M::dotProducts; },
+                          "GMRES: M::dotProducts must accept "
+                          "(V const&, Vector<V const*> const&, Vector<RT>&)");
+        } else {
+            struct Probe { int dotProducts; };
+            struct D : M, Probe {};
+            static_assert(requires { &D::dotProducts; },
+                          "GMRES: M::dotProducts must accept "
+                          "(V const&, Vector<V const*> const&, Vector<RT>&)");
+        }
+    }
+    Vector<V const*> basis;
+    if constexpr (batched_dots) {
+        basis.resize(it+1);
+        for (int j = 0; j <= it; ++j) {
+            basis[j] = &m_vv[j];
+        }
+    }
 
     for (int j = 0; j <= it; ++j) {
         m_hh (j,it) = RT(0.0);
@@ -413,8 +448,13 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
 
     for (int ncnt = 0; ncnt < 2 ; ++ncnt)
     {
-        for (int j = 0; j <= it; ++j) {
-            lhh[j] = m_linop->dotProduct(vv_1, m_vv[j]);
+        if constexpr (batched_dots) {
+            BL_PROFILE("GMRES::GramSchmidt::batched_dots");
+            m_linop->dotProducts(vv_1, basis, lhh);
+        } else {
+            for (int j = 0; j <= it; ++j) {
+                lhh[j] = m_linop->dotProduct(vv_1, m_vv[j]);
+            }
         }
 
         for (int j = 0; j <= it; ++j) {

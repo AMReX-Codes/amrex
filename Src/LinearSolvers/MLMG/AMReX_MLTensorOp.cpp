@@ -227,14 +227,50 @@ void
 MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                    StateMode s_mode, const MLMGBndryT<MF>* bndry) const
 {
-#if (AMREX_SPACEDIM == 1)
-    amrex::ignore_unused(amrlev,mglev,out,in,bc_mode,s_mode,bndry);
-#else
     BL_PROFILE("MLTensorOp::apply()");
+    apply_doit(amrlev, mglev, out, in, nullptr, bc_mode, s_mode, bndry);
+}
+
+template <typename MF>
+void
+MLTensorOpT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                                BCMode bc_mode, StateMode s_mode,
+                                const MLMGBndryT<MF>* bndry) const
+{
+#if (AMREX_SPACEDIM == 1)
+    MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+#else
+    // MG levels without cross terms use the default, which the parent
+    // forwards to.
+    if (mglev >= m_kappa[amrlev].size()) {
+        MLABecLaplacianT<MF>::applyResidual(amrlev, mglev, resid, in, b, bc_mode, s_mode, bndry);
+        return;
+    }
+
+    BL_PROFILE("MLTensorOp::applyResidual()");
+
+    apply_doit(amrlev, mglev, resid, in, &b, bc_mode, s_mode, bndry);
+#endif
+}
+
+template <typename MF>
+void
+MLTensorOpT<MF>::apply_doit (int amrlev, int mglev, MF& out, MF& in, const MF* b, BCMode bc_mode,
+                             StateMode s_mode, const MLMGBndryT<MF>* bndry) const
+{
+#if (AMREX_SPACEDIM == 1)
+    amrex::ignore_unused(amrlev,mglev,out,in,b,bc_mode,s_mode,bndry);
+#else
+    if (mglev >= m_kappa[amrlev].size()) {
+        // No cross terms: the scalar stencil only needs the face ghost cells.
+        AMREX_ASSERT(b == nullptr);
+        in.FillBoundary(0, AMREX_SPACEDIM, this->m_geom[amrlev][mglev].periodicity(), true);
+        this->applyBC(amrlev, mglev, in, bc_mode, s_mode, bndry, true);
+        this->Fapply(amrlev, mglev, out, in);
+        return;
+    }
 
     MLABecLaplacianT<MF>::apply(amrlev, mglev, out, in, bc_mode, s_mode, bndry);
-
-    if (mglev >= m_kappa[amrlev].size()) { return; }
 
     applyBCTensor(amrlev, mglev, in, bc_mode, s_mode, bndry);
 
@@ -263,6 +299,8 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
             const Box& bx = mfi.tilebox();
             Array4<RT> const axfab = out.array(mfi);
             Array4<RT const> const vfab = in.const_array(mfi);
+            // Null without b.
+            Array4<RT const> const bfab = b ? b->const_array(mfi) : foo;
             AMREX_D_TERM(Array4<RT const> const etaxfab = etamf[0].const_array(mfi);,
                          Array4<RT const> const etayfab = etamf[1].const_array(mfi);,
                          Array4<RT const> const etazfab = etamf[2].const_array(mfi););
@@ -349,17 +387,37 @@ MLTensorOpT<MF>::apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                 {
                     mltensor_cross_terms_os(tbx, axfab, AMREX_D_DECL(fxfab,fyfab,fzfab),
                                             osm, dxinv, bscalar);
+                    if (bfab) { mllinop_resid(tbx, axfab, bfab, AMREX_SPACEDIM); }
                 });
             } else {
                 AMREX_LAUNCH_HOST_DEVICE_LAMBDA ( bx, tbx,
                 {
                     mltensor_cross_terms(tbx, axfab, AMREX_D_DECL(fxfab,fyfab,fzfab),
                                          dxinv, bscalar);
+                    if (bfab) { mllinop_resid(tbx, axfab, bfab, AMREX_SPACEDIM); }
                 });
             }
         }
     }
 #endif
+}
+
+template <typename MF>
+void
+MLTensorOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
+                         bool skip_fillboundary, int niter) const
+{
+    BL_PROFILE("MLTensorOp::smooth()");
+    for (int i = 0; i < niter; ++i) {
+        for (int redblack = 0; redblack < 2; ++redblack) {
+            if (!skip_fillboundary) {
+                sol.FillBoundary(0, AMREX_SPACEDIM, this->m_geom[amrlev][mglev].periodicity(), true);
+            }
+            this->applyBC(amrlev, mglev, sol, BCMode::Homogeneous, StateMode::Solution, nullptr, true);
+            this->Fsmooth(amrlev, mglev, sol, rhs, redblack);
+            skip_fillboundary = false;
+        }
+    }
 }
 
 template <typename MF>
@@ -383,6 +441,85 @@ MLTensorOpT<MF>::applyBCTensor (int amrlev, int mglev, MF& vel, // NOLINT(readab
     const Box& domain = this->m_geom[amrlev][mglev].growPeriodicDomain(1);
     const auto dlo = amrex::lbound(domain);
     const auto dhi = amrex::ubound(domain);
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        // One launch for the edges (3D) or corners (2D) of all boxes
+        const int nboxes = vel.local_size();
+        if (nboxes == 0) { return; }
+        auto const* bctl = bcondloc.getBCTLDevicePtr();
+        const IntVect ng = vel.nGrowVect();
+        auto const& velma = vel.arrays();
+        Array<MultiArray4<int const>,2*AMREX_SPACEDIM> mma;
+        Array<MultiArray4<RT const>,2*AMREX_SPACEDIM> bvma;
+        for (OrientationIter face; face; ++face) {
+            mma[face()] = maskvals[face()].const_arrays();
+            if (bndry != nullptr) { bvma[face()] = (*bndry)[face()].const_arrays(); }
+        }
+        const bool has_bndry = (bndry != nullptr);
+#if (AMREX_SPACEDIM == 2)
+        ParallelFor(4*nboxes, [=] AMREX_GPU_DEVICE (int i) noexcept
+        {
+            const int ibox = i/4;
+            Array2D<BoundCond,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bct;
+            Array2D<RT,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bcl;
+            Array<Array4<RT const>,2*AMREX_SPACEDIM> bv;
+            for (int ori = 0; ori < 2*AMREX_SPACEDIM; ++ori) {
+                for (int icomp = 0; icomp < AMREX_SPACEDIM; ++icomp) {
+                    bct(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].type;
+                    bcl(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].location;
+                }
+                if (has_bndry) { bv[ori] = bvma[ori][ibox]; }
+            }
+            // ori: xlo 0, ylo 1, xhi 2, yhi 3
+            mltensor_fill_corners(i-4*ibox, amrex::grow(Box(velma[ibox]),-ng), velma[ibox],
+                                  mma[0][ibox], mma[1][ibox], mma[2][ibox], mma[3][ibox],
+                                  bv[0], bv[1], bv[2], bv[3],
+                                  bct, bcl, inhomog, imaxorder,
+                                  dxinv, dlo, dhi);
+        });
+#else
+        amrex::launch<64>(12*nboxes, Gpu::gpuStream(),
+#ifdef AMREX_USE_SYCL
+        [=] AMREX_GPU_DEVICE (sycl::nd_item<1> const& item)
+        {
+            int ibox = item.get_group_linear_id() / 12;
+            int bid = item.get_group_linear_id() - 12*ibox;
+            int tid = item.get_local_linear_id();
+            int bdim = item.get_local_range(0);
+#else
+        [=] AMREX_GPU_DEVICE ()
+        {
+            int ibox = blockIdx.x / 12;
+            int bid = blockIdx.x - 12*ibox;
+            int tid = threadIdx.x;
+            int bdim = blockDim.x;
+#endif
+            Array2D<BoundCond,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bct;
+            Array2D<RT,0,2*AMREX_SPACEDIM,0,AMREX_SPACEDIM> bcl;
+            Array<Array4<RT const>,2*AMREX_SPACEDIM> bv;
+            for (int ori = 0; ori < 2*AMREX_SPACEDIM; ++ori) {
+                for (int icomp = 0; icomp < AMREX_SPACEDIM; ++icomp) {
+                    bct(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].type;
+                    bcl(ori,icomp) = bctl[ibox*AMREX_SPACEDIM+icomp][ori].location;
+                }
+                if (has_bndry) { bv[ori] = bvma[ori][ibox]; }
+            }
+            // ori: xlo 0, ylo 1, zlo 2, xhi 3, yhi 4, zhi 5
+            mltensor_fill_edges(bid, tid, bdim, amrex::grow(Box(velma[ibox]),-ng), velma[ibox],
+                                mma[0][ibox], mma[1][ibox], mma[2][ibox],
+                                mma[3][ibox], mma[4][ibox], mma[5][ibox],
+                                bv[0], bv[1], bv[2], bv[3], bv[4], bv[5],
+                                bct, bcl, inhomog, imaxorder,
+                                dxinv, dlo, dhi);
+        });
+#endif
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
@@ -441,37 +578,11 @@ MLTensorOpT<MF>::applyBCTensor (int amrlev, int mglev, MF& vel, // NOLINT(readab
           (*bndry)[Orientation(2,Orientation::high)].array(mfi) : foo;
 
         // only edge vals used in 3D stencil
-#ifdef AMREX_USE_GPU
-        if (Gpu::inLaunchRegion()) {
-            amrex::launch<64>(12, Gpu::gpuStream(),
-#ifdef AMREX_USE_SYCL
-            [=] AMREX_GPU_DEVICE (sycl::nd_item<1> const& item)
-            {
-                int bid = item.get_group_linear_id();
-                int tid = item.get_local_linear_id();
-                int bdim = item.get_local_range(0);
-#else
-            [=] AMREX_GPU_DEVICE ()
-            {
-                int bid = blockIdx.x;
-                int tid = threadIdx.x;
-                int bdim = blockDim.x;
-#endif
-                mltensor_fill_edges(bid, tid, bdim, vbx, velfab,
-                                    mxlo, mylo, mzlo, mxhi, myhi, mzhi,
-                                    bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
-                                    bct, bcl, inhomog, imaxorder,
-                                    dxinv, dlo, dhi);
-            });
-        } else
-#endif
-        {
-            mltensor_fill_edges(vbx, velfab,
-                                mxlo, mylo, mzlo, mxhi, myhi, mzhi,
-                                bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
-                                bct, bcl, inhomog, imaxorder,
-                                dxinv, dlo, dhi);
-        }
+        mltensor_fill_edges(vbx, velfab,
+                            mxlo, mylo, mzlo, mxhi, myhi, mzhi,
+                            bvxlo, bvylo, bvzlo, bvxhi, bvyhi, bvzhi,
+                            bct, bcl, inhomog, imaxorder,
+                            dxinv, dlo, dhi);
 #endif
     }
 

@@ -81,10 +81,12 @@ MyTest::compute_norms () const
 
         auto mask = error.OwnerMask(geom[ilev].periodicity());
 
-        amrex::Print() << "    max-norm: " << error.norm0(*mask, 0, 0) << "\n";
+        Real const max_norm = error.norm0(*mask, 0, 0);
+        amrex::Print() << "    max-norm: " << max_norm << "\n";
         const Real* dx = geom[ilev].CellSize();
         Real dvol = AMREX_D_TERM(dx[0], *dx[1], *dx[2]);
         amrex::Print() << "    1-norm  : " << error.norm1(0, geom[ilev].periodicity())*dvol << "\n";
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(max_norm < Real(1.e-2), "NodeTensorLap: error too large");
     }
 }
 
@@ -134,7 +136,7 @@ MyTest::initData ()
     rhs.resize(nlevels);
     exact_solution.resize(nlevels);
 
-    RealBox rb({AMREX_D_DECL(0.,0.,0.)}, {AMREX_D_DECL(1.,1.,1.)});
+    RealBox rb(AMREX_D_DECL(0.,0.,0.), AMREX_D_DECL(1.,1.,1.));
     Array<int,AMREX_SPACEDIM> is_periodic{AMREX_D_DECL(0,0,0)};
     Geometry::Setup(&rb, 0, is_periodic.data());
     Box domain0(IntVect{AMREX_D_DECL(0,0,0)}, IntVect{AMREX_D_DECL(n_cell-1,n_cell-1,n_cell-1)});
@@ -183,8 +185,12 @@ MyTest::initData ()
                 constexpr Real fac = Real(4.)*pi*pi;
 
                 Real x = Real(i)*dx[0];
+#if (AMREX_SPACEDIM == 1)
+                Real y = 0;
+#else
                 Real y = Real(j)*dx[1];
-#if (AMREX_SPACEDIM == 2)
+#endif
+#if (AMREX_SPACEDIM < 3)
                 Real z = 0;
 #else
                 Real z = Real(k)*dx[2];
@@ -195,6 +201,9 @@ MyTest::initData ()
 
                 Real d2phidx2 = -fac * (std::cos(tpi*x) * std::cos(tpi*y) * std::cos(tpi*z)
                                       + std::cos(fpi*x) * std::cos(fpi*y) * std::cos(fpi*z));
+#if (AMREX_SPACEDIM == 1)
+                rh(i,j,k) = (Real(1.0)-lbeta[0]*lbeta[0]) * d2phidx2;
+#else
                 Real d2phidy2 = d2phidx2;
                 Real d2phidxdy = fac * (std::sin(tpi*x) * std::sin(tpi*y) * std::cos(tpi*z)
                                       + std::sin(fpi*x) * std::sin(fpi*y) * std::cos(fpi*z));
@@ -215,6 +224,7 @@ MyTest::initData ()
                     -         Real(2.)*lbeta[0]*lbeta[1]  * d2phidxdy
                     -         Real(2.)*lbeta[0]*lbeta[2]  * d2phidxdz
                     -         Real(2.)*lbeta[1]*lbeta[2]  * d2phidydz;
+#endif
 #endif
             });
         }

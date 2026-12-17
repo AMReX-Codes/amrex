@@ -65,6 +65,23 @@ foreach(D IN LISTS AMReX_SPACEDIM)
                                        use_algmg_bottom=0 mixed_precision=1 max_error=${_com_max_error})
     endif ()
 
+    # A composite solve with ref_ratio 4 and maxorder 4.  A single precision
+    # composite solve does not reach the tolerance.
+    if (NOT AMReX_PRECISION STREQUAL "SINGLE")
+        if (D EQUAL 3)
+            set(_ratio4_params n_cell=16 max_grid_size=16 max_level=1)
+        else ()
+            set(_ratio4_params n_cell=64 max_grid_size=32)
+        endif ()
+        set(_input_files  inputs-rt-poisson-lev )
+
+        setup_test(${D} _sources _input_files
+           BASE_NAME LinearSolvers_ABecLaplacian_C_ratio4
+           RUNTIME_SUBDIR ratio4
+           CMDLINE_PARAMS_AFTER_INPUTS ${_ratio4_params} ref_ratio=4 linop_maxorder=4 composite_solve=1)
+        unset(_ratio4_params)
+    endif ()
+
     # Semi-coarsening exercises the line-solve smoother, which is CPU only.
     set(_input_files  inputs-rt-abeclap-semicoarsening )
 

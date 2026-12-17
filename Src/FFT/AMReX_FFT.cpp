@@ -6,6 +6,17 @@
 #include <map>
 
 /// \cond DOXYGEN_IGNORE
+#if !defined(AMREX_USE_GPU) && defined(AMREX_USE_MULTI_THREADED_FFTW)
+namespace {
+    // Fallbacks for FFTW older than 3.3.9, which does not have these
+    // functions. FFTW's own are preferred by overload resolution.
+    template <typename... A> [[maybe_unused]]
+    int fftw_planner_nthreads (A...) { return amrex::OpenMP::get_max_threads(); }
+    template <typename... A> [[maybe_unused]]
+    int fftwf_planner_nthreads (A...) { return amrex::OpenMP::get_max_threads(); }
+}
+#endif
+
 namespace amrex::FFT::detail
 {
 
@@ -53,6 +64,20 @@ void Finalize ()
 
     if (s_initialized > 0) { --s_initialized; }
 }
+
+#if !defined(AMREX_USE_GPU)
+std::pair<int,int> set_fftw_planner_nthreads (std::pair<int,int> const& n)
+{
+#if defined(AMREX_USE_MULTI_THREADED_FFTW)
+    std::pair<int,int> r{fftw_planner_nthreads(), fftwf_planner_nthreads()};
+    fftw_plan_with_nthreads(n.first);
+    fftwf_plan_with_nthreads(n.second);
+    return r;
+#else
+    return n;
+#endif
+}
+#endif
 
 void Clear ()
 {

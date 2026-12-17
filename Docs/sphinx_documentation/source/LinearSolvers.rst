@@ -100,6 +100,71 @@ Note, however, that the solver behavior is the same regardless of which function
 use to set the coefficients. These functions solely copy the constant value(s) to a MultiFab
 internal to ``MLMG`` and so no appreciable efficiency gains can be expected.
 
+:cpp:`MLABecLapDrift` (header ``AMReX_MLABecLapDrift.H``) is an
+:cpp:`MLABecLaplacian` with an upwind drift term,
+
+.. math::
+
+   (A \alpha - B \nabla \cdot \beta \nabla - C \nabla \cdot \vec{c}) \phi = f,
+
+where :math:`\vec{c}` holds face velocities. This is, for example, the
+drift-diffusion operator of the electrons in a plasma. The flux through a face
+is :math:`\vec{c}` times the cell value upwind of it. Through a Dirichlet face
+the drift brings in the boundary value, and through a coarse/fine face the
+coarse value (first-order upwind from the coarse cell), so that upwinding
+holds at any cell Péclet number. Set the three scalars and the face velocities
+on every AMR level:
+
+  .. code-block::
+
+      void setScalars (Real a, Real b, Real c) noexcept;
+      void setDriftCoeffs (int amrlev, const Array<MultiFab const*,AMREX_SPACEDIM>& c);
+      void setDriftRelaxation (Real omega) noexcept; // optional, default 1
+
+The term is stable when :math:`C` has the sign opposite to :math:`B`'s.
+:math:`\vec{c}` must not enter through a Neumann face (of the domain, or the
+coarse/fine boundary of a level 0 that does not cover it), where the ghost cell
+is the cell itself and the inflow would be a source proportional to
+:math:`\phi`; the solver aborts if it does. Use a Dirichlet face or
+:math:`\vec{c} = 0` there. :cpp:`setScalars(a, b)` keeps :math:`C`, and
+:cpp:`setScalars(a, b, 0)` turns the term off; with :math:`C = 0` (the
+default) the operator matches :cpp:`MLABecLaplacian`. :cpp:`define` also keeps
+the scalars and removes the face velocities, so after a regrid call
+:cpp:`setDriftCoeffs` again on every level; the solver aborts if a level is
+missing. A cell with :math:`a = 0` and :math:`\beta = 0` on all its faces
+needs the drift to flow out of it through at least one face; otherwise its
+equation has no diagonal term and the smoother cannot update it.
+
+The operator is not symmetric: the smoother relaxes the whole operator
+(Gauss-Seidel or Jacobi, damped by :cpp:`setDriftRelaxation`), and BiCGStab,
+the default, is the bottom solver to use; the CG bottom solvers are allowed but
+may not converge. The hypre, PETSc and AlgMG bottom solvers, semi-coarsening,
+a hidden dimension, and Robin or inhomogeneous Neumann boundary conditions are
+not available with drift, and mixed precision, overset masks and NSolve are
+not available with this operator at all. Without Dirichlet boundaries and with
+:math:`A = 0`, the operator is singular when no drift crosses the boundary of
+the level, and MLMG then makes the right-hand side solvable as without drift;
+with several components, the drift of either all or none of them must cross
+it.
+:cpp:`getFluxes` includes the drift flux, divided by :math:`B` like the
+diffusive flux unless :math:`B = 0`.
+
+Multigrid cycles rebuild the operator on each coarser level, where the cell
+Péclet number :math:`|C \vec{c}| h / |B \beta|` doubles. When the drift
+dominates there, for example where it flows towards walls or stagnation
+points, the cycles alone can stall or diverge ("MLMG failing so lets stop
+here"). Then solve with :cpp:`GMRESMLMG` (section
+:ref:`sec:linearsolver:gmres`), which uses MLMG as its preconditioner and
+converges in a few tens of iterations in such cases, or limit the coarsening
+with :cpp:`LPInfo::setMaxCoarseningLevel`.
+
+The relaxation factor of :cpp:`setDriftRelaxation` is 1 by default. Unlike the
+1.15 of :cpp:`MLABecLaplacian`'s 3D Gauss-Seidel, over-relaxation with drift
+helps only while the drift is weak: in 3D tests, 1.15 took 10-20% fewer
+iterations when the cell Péclet number was below about 4, but more beyond
+about 10, until the solve diverged, while 1 stayed robust. With weak drift
+throughout, :cpp:`setDriftRelaxation(1.15)` can be worth setting.
+
 For :cpp:`MLNodeLaplacian`,
 one can set the variable :cpp:`sigma` with the member function
 
@@ -201,6 +266,10 @@ following functions to compute gradient :math:`\nabla \phi` and fluxes
 
     void getGradSolution (const Vector<Array<MultiFab*,AMREX_SPACEDIM> >& a_grad_sol);
     void getFluxes       (const Vector<Array<MultiFab*,AMREX_SPACEDIM> >& a_fluxes);
+
+For the cell-centered ABecLaplacian operators, :cpp:`getFluxes` returns the
+fluxes divided by :math:`B`, that is :math:`-\beta \nabla \phi`, unless
+:math:`B = 0`, where they are not scaled.
 
 
 .. _sec:linearsolver:bc:
@@ -589,12 +658,81 @@ the extrapolated value is then used in the regular stencil.  For example,
 :cpp:`maxorder = 2` uses the boundary value and the first interior value to extrapolate
 to the ghost cell center; :cpp:`maxorder = 3` uses the boundary value and the first two interior values;
 :cpp:`maxorder = 4` uses the boundary value and the first three interior values.
+At coarse-fine boundaries with a refinement ratio of 4 or more, at most order 3 is used,
+so that :cpp:`maxorder = 4` solves still converge.
 The hypre, PETSc and AlgMG bottom solvers and the algebraic and hybrid multigrid
 types assemble the operator into a matrix. AlgMG, PETSc and hypre's IJ interface
 support orders up to 4, and hypre's structured and semi-structured interfaces up
 to 3. With embedded boundaries, AlgMG, PETSc and hypre's IJ interface support
 orders up to 3. MLMG lowers a higher order to what the solver supports, and the
 operator keeps that order afterwards.
+
+With :cpp:`MLEBTensorOp`, use :cpp:`maxorder = 2`.  With higher orders the
+viscous terms can be wrong in cut cells where the embedded boundary meets a
+domain boundary or a coarse-fine boundary, and solves may fail to converge.
+
+Bound-Preserving Coarse-Fine Boundaries
+---------------------------------------
+
+With :cpp:`maxorder` > 2 the extrapolated ghost value at a coarse-fine boundary can
+lie outside the range of the coarse value :math:`c` and the first fine value
+:math:`f_0`.  Next to a steep fine profile (e.g., a sharp front two or three fine
+cells inside the coarse-fine boundary) the face flux then has the wrong sign: it
+drains coarse cells that hold almost nothing, and a non-negative field, such as a
+mass fraction in an implicit diffusion step, turns negative.  The cell-centered
+operators (e.g., :cpp:`MLABecLaplacian` and :cpp:`MLPoisson`) have an opt-in limiter,
+
+.. highlight:: c++
+
+::
+
+    void setCFLimiter (bool flag);
+    Long computeCFLimiter (const Vector<MF const*>& sol);
+    Long tightenCFLimiter (const Vector<MF const*>& sol);
+    void resetCFLimiter ();
+
+With it, each coarse-fine ghost value (per cell and component) is
+:math:`\theta g_{high} + (1-\theta) g_{linear}`, with a weight
+:math:`\theta \in [0,1]` held by the operator.  The weights are 1, and the operator
+is the same as without the limiter, until one of the following calls sets them from
+a solution (after :cpp:`setLevelBC` has been called on every level):
+
+* :cpp:`computeCFLimiter` sets each weight to the largest :math:`\theta` that keeps
+  the ghost value of the given solution in :math:`[\min(c,f_0), \max(c,f_0)]`, and
+  returns the number of ghost values with :math:`\theta < 1`.  Where the solution
+  is smooth, :math:`\theta = 1`.
+
+* :cpp:`tightenCFLimiter` sets each weight to the smaller of its current value and
+  the one :cpp:`computeCFLimiter` would give, and returns the number of weights
+  that decreased (by more than :math:`10^{-6}`).  A return value of 0 means that the
+  operator is unchanged and that its weights bound the ghost values of the given
+  solution.
+
+* :cpp:`resetCFLimiter` sets the weights back to 1.
+
+Nothing else changes the weights.  :cpp:`MLMG::solve`, :cpp:`MLMG::apply`,
+:cpp:`MLMG::compResidual`, :cpp:`MLMG::getFluxes` and :cpp:`GMRESMLMG` all use the
+weights the operator holds, so each solve is linear and the fluxes are those of the
+operator that was solved.  The bound then holds for the ghost values of the
+solution the weights were computed from, not necessarily for the solution of the
+next solve.  The iteration that makes it hold for the solution is left to the
+application, which can choose how to update the weights and when to stop, e.g.,
+
+.. highlight:: c++
+
+::
+
+    op.setCFLimiter(true);
+    mlmg.solve(sol, rhs, tol_rel, tol_abs);
+    for (int it = 0; it < max_outer; ++it) {
+        if (op.tightenCFLimiter(GetVecOfConstPtrs(sol)) == 0) { break; }
+        mlmg.solve(sol, rhs, tol_rel, tol_abs); // from the current solution
+    }
+
+The limiter is meant for bounded fields; it is not supported with EB, for tensor
+operators or with mixed precision (:cpp:`LPInfo::setMixedPrecision`), and only the
+extrapolation normal to the boundary is limited.  See
+``amrex/Tests/LinearSolvers/CFLimiter``.
 
 Nodal Divergence at Domain Boundaries
 =====================================
@@ -659,8 +797,9 @@ Embedded Boundaries
 
 AMReX supports multi-level solvers for use with embedded boundaries.
 These include
-1) cell-centered solvers with homogeneous Neumann, homogeneous Dirichlet,
-or inhomogeneous Dirichlet boundary conditions on the EB faces, and
+1) cell-centered solvers with homogeneous Neumann, inhomogeneous Neumann,
+homogeneous Dirichlet, or inhomogeneous Dirichlet boundary conditions on
+the EB faces, and
 2) nodal solvers with homogeneous Neumann boundary conditions,
 or inflow velocity conditions on the EB faces.
 
@@ -707,6 +846,26 @@ where phi_on_eb is the MultiFab holding the Dirichlet values in every cut cell,
 and coeff again is a real number
 or a MultiFab holding the coefficient of the gradient at each cell with an EB face,
 i.e., :math:`\beta` in equation :eq:`eqn::abeclap` located at the EB surface centroid.
+
+To set inhomogeneous Neumann boundary conditions, call
+
+.. highlight:: c++
+
+::
+
+    ml_ebabeclap->setEBNeumann(lev, dphidn_on_eb, coeff);
+
+where dphidn_on_eb is the MultiFab holding the normal derivative
+:math:`\partial\phi/\partial n` at the EB surface centroid of every cut cell,
+with :math:`n` the unit normal pointing out of the fluid and into the body,
+and coeff is as above. The EB flux is then :math:`-\beta\,\partial\phi/\partial n`.
+Call it on every AMR level; it cannot be combined with
+:cpp:`setEBDirichlet` or :cpp:`setEBHomogDirichlet`.
+The prescribed flux is added to the right-hand side before the solve, so if
+the problem is singular (no Dirichlet boundary and no :math:`a` term) the
+solver makes it solvable with the EB flux included, as it does for
+:cpp:`LinOpBCType::inhomogNeumann` on the domain boundary.
+:cpp:`getEBFluxes` returns :math:`-\beta\,\partial\phi/\partial n` (without the scalar :math:`B`).
 
 Currently there are options to define the face-based coefficients on
 face centers vs face centroids, and to interpret the solution variable
@@ -1281,6 +1440,20 @@ The supported domain boundary conditions are :cpp:`LinOpBCType::Periodic`,
 :cpp:`LinOpBCType::Neumann` and :cpp:`LinOpBCType::Dirichlet`, all
 homogeneous, so the level boundary condition is set with
 :cpp:`setLevelBC(0, nullptr)`.  The flux through a Neumann face is zero.
+On a Neumann z-face of the domain (e.g., the ground), zero normal flux
+does not make :math:`\partial \phi / \partial z` zero where the face
+slopes.  The slope term of the x- and y-gradients in the row of cells next
+to such a face therefore takes :math:`\partial \phi / \partial \zeta` at
+the face from the two cells inside, rather than from an even reflection,
+and divides it by the distance between the centers of those two cells, so
+that a mesh stretched in z is treated correctly.  The solution does not
+depend on the ghost nodes of the heights beyond a Neumann z-face: the
+metric terms on that face are computed from them, but never used, since
+the flux through the face is zero.  A domain one cell tall keeps the even
+reflection.
+On a Neumann x- or y-face, the gradient at constant height is zero as a
+whole, so that face contributes nothing to the z-face fluxes of the cells
+next to it either.
 Only a single AMR level is supported, and its grids must cover the domain.
 Boxes that span the whole domain in the z-direction are fastest, but boxes
 split in z are also supported.
@@ -1489,6 +1662,15 @@ a matrix appears on the right-hand side of :cpp:`SpGEMM`. The first use in
 setup of a matrix, in serial builds too: afterwards its entries can no longer be
 changed with :cpp:`setVal`, :cpp:`sortCSR` or the pointers from
 :cpp:`data`, :cpp:`columnIndex` and :cpp:`rowOffset`.
+
+After that, :cpp:`updateValues(mat)` gives the matrix new values without
+changing its sparsity pattern, e.g., for a Jacobian reassembled in every
+Newton iteration. Here ``mat`` points to one value per entry of the local
+rows, row by row and sorted by column within each row; it must be in GPU
+memory in GPU builds. Call it on all processes. It is not available for a
+matrix defined with ``CsrValid{false}``. Smoothers on the matrix use the new
+values from their next application on, and an :cpp:`AlgMG` solver on it
+keeps its hierarchy as it does after :cpp:`updateMatrix`.
 
 Utilities in ``AMReX_SpMatUtil.H`` include :cpp:`IdentityMatrix`,
 :cpp:`RandomMatrix` and :cpp:`almostEqual` for tests. See

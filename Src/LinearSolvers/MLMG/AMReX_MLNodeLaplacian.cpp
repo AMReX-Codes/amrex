@@ -1184,6 +1184,18 @@ MLNodeLaplacianT<MF>::setEBInflowVelocity (int amrlev, const MF& eb_vel)
 
         const auto *ebfactory = dynamic_cast<EBFArrayBoxFactory const*>(this->m_factory[amrlev][mglev].get());
 
+        // add_eb_flow_contribution converts the EB area with dxinv[0].  On
+        // anisotropic cells, scale u.n by sqrt(sum_d (n_d*dxinv_d)^2)/dxinv[0].
+        const auto& geom = this->m_geom[amrlev][mglev];
+        bool aniso = false;
+        GpuArray<RT,AMREX_SPACEDIM> dxinv_ratio;
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            dxinv_ratio[d] = RT(geom.InvCellSize(d) / geom.InvCellSize(0));
+            if (!amrex::almostEqual(geom.CellSize(d), geom.CellSize(0), 10)) {
+                aniso = true;
+            }
+        }
+
         MFItInfo mfi_info;
         if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
 #ifdef AMREX_USE_OMP
@@ -1199,12 +1211,20 @@ MLNodeLaplacianT<MF>::setEBInflowVelocity (int amrlev, const MF& eb_vel)
                 Array4<RT const> const& ebvelin = eb_vel.const_array(mfi);
                 Array4<RT const> const& bnorm = ebfactory->getBndryNormal().const_array(mfi);
 
-                ParallelFor(bx, [eb_vel_dot_n,ebvelin,bnorm]
+                ParallelFor(bx, [eb_vel_dot_n,ebvelin,bnorm,aniso,dxinv_ratio]
                  AMREX_GPU_DEVICE (int i, int j, int k) noexcept
                 {
                     for(int n = 0; n < AMREX_SPACEDIM; ++n)
                     {
                         eb_vel_dot_n(i,j,k) += ebvelin(i,j,k,n)*bnorm(i,j,k,n);
+                    }
+                    if (aniso) {
+                        RT s2 = 0;
+                        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+                            RT const nr = bnorm(i,j,k,n)*dxinv_ratio[n];
+                            s2 += nr*nr;
+                        }
+                        eb_vel_dot_n(i,j,k) *= std::sqrt(s2);
                     }
                 });
             }

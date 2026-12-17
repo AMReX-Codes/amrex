@@ -117,7 +117,7 @@ public:
     virtual Array<MF const*,AMREX_SPACEDIM> getBCoeffs (int amrlev, int mglev) const = 0;
 
     //! Apply stored Neumann data to the RHS \p rhs on AMR level \p amrlev.
-    void applyInhomogNeumannTerm (int amrlev, MF& rhs) const final;
+    void applyInhomogNeumannTerm (int amrlev, MF& rhs) const override;
 
     //! Add inhomogeneous Neumann/Robin flux contributions into \p grad from \p sol (include \p b when \p mult_bcoef is true).
     void addInhomogNeumannFlux (
@@ -350,7 +350,11 @@ MLCellABecLapT<MF>::getFluxes (const Vector<Array<MF*,AMREX_SPACEDIM> >& a_flux,
     BL_PROFILE("MLMG::getFluxes()");
 
     const int ncomp = this->getNComp();
-    const RT betainv = RT(1.0) / getBScalar();
+    // With B = 0 there is nothing to divide by: the flux is not scaled, and
+    // the inhomogeneous Neumann and Robin faces, whose flux B b dphi/dn is
+    // then zero, keep the flux of compFlux
+    const bool bzero = (getBScalar() == RT(0.0));
+    const RT betainv = bzero ? RT(1.0) : RT(1.0) / getBScalar();
     const int nlevs = this->NAMRLevels();
     // Without b coefficients, the metric factor is in the flux kernels, not in
     // b, so it must be removed before the boundary faces are set using b = 1.
@@ -365,7 +369,9 @@ MLCellABecLapT<MF>::getFluxes (const Vector<Array<MF*,AMREX_SPACEDIM> >& a_flux,
                 this->unapplyMetricTerm(alev, 0, *a_flux[alev][idim]);
             }
         }
-        this->addInhomogNeumannFlux(alev, a_flux[alev], *a_sol[alev], true);
+        if (!bzero) {
+            this->addInhomogNeumannFlux(alev, a_flux[alev], *a_sol[alev], true);
+        }
         if (has_bcoef) {
             for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
                 this->unapplyMetricTerm(alev, 0, *a_flux[alev][idim]);

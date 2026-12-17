@@ -1,3 +1,235 @@
+# 26.12
+
+ ## Highlights:
+
+  * MLMG: mixed precision
+    MLMG: mixed precision with single precision multigrid cycles (#6180)
+    MLNodeLaplacian: mixed precision (#6185)
+    MLTensorOp: mixed precision (#6186)
+    `LPInfo::setMixedPrecision(true)` runs the multigrid cycles in single
+    precision while the solution, the right-hand side and the residual
+    stay in double precision, so the solver still reaches the requested
+    tolerance. It is available for `MLPoisson`, `MLABecLaplacian`,
+    `MLALaplacian`, `MLTensorOp` and `MLNodeLaplacian` without EB, with
+    the smoother, CG or BiCGStab as the bottom solver. In 3D Poisson and
+    ABecLaplacian tests, single-level solves are 1.5-1.7x faster on a GPU
+    and CPU solves 15-25% faster.
+
+  * Composite (all AMR levels) hypre/AlgMG solves: EB and setup reuse
+    HypreMLABecLap: composite EB operator (#6166)
+    HypreMLABecLap: b coefficients at the face centroids (EB) (#6227)
+    HypreMLNodeLap: updateMatrix with setup reuse (#6226)
+    Given EB factories, `HypreMLABecLap` assembles the composite operator
+    of `MLEBABecLap` and solves it with hypre or AlgMG. The EB can be
+    Dirichlet or Neumann, and the b coefficients can be at face centers
+    or face centroids. `HypreMLNodeLap::updateMatrix` assembles the
+    matrix again after sigma changes, and `setReuseSolverSetup(true)`
+    keeps the solver setup. For both solvers, `reuse_setup_max_iter` and
+    `reuse_setup_max_change` redo a kept setup after a slow solve or a
+    large change of the matrix.
+
+  * 32-bit indexing within a box on GPUs
+    Array4 and BoxIndexer: 32-bit indexing within a box on GPUs (#6225)
+    GPU index decode: 32-bit fast divmod, no runtime division (#6219)
+    average_down, MLTensorOp: avoid float slowdowns with int Array4 strides (#6220)
+    In GPU builds, `Array4` and the index decoding of `ParallelFor` use
+    32-bit integers within a box. Kernels are smaller, and loops over
+    data that fit in the cache are 6-24% faster. Results are bitwise
+    identical. In GPU builds a single box must now have fewer than 2^31
+    points; the limit is per box, not per process or domain. The CMake
+    option `AMReX_ARRAY4_64BIT_INDEX` and the GNU make variable
+    `USE_ARRAY4_64BIT_INDEX` restore 64-bit indexing.
+
+  * GPU launches, synchronization and memory
+    GPU: the tag ParallelFor no longer synchronizes the stream (#6260)
+    GPU Atomic: single hardware atomics for Long and float/double on CUDA and HIP (#6176)
+    MultiMask: one GPU launch in define and Copy (#6277)
+    InterpBndryData: one GPU launch for all faces in setBndryValues (#6270)
+    SumBoundary: one temporary buffer for the local sums on GPU (#6265)
+    Improve performance of CArena::alloc using custom Tree (#6253)
+    `ParallelFor` on a `Vector` of tags is now asynchronous, like
+    `ParallelFor` on a `Box` or `MultiFab`. User code that relied on it
+    to block must synchronize itself. AMReX functions still return with
+    their GPU work completed, except inside a `Gpu::NoSyncRegion`, which
+    should be combined with a single stream. `CArena::alloc` finds a free
+    block in logarithmic time: an application with more than 50k active
+    allocations ran 4x faster.
+
+  * Communication performance
+    FillBoundary: unpack messages on arrival with GPU-aware MPI (#6136)
+    FillBoundary: fill only faces from local neighbors for cross stencils (#6269)
+    MultiBlockCommMetaData: build only the tags of a process's own boxes (#6264)
+    FillPatch: keep the face-centered refined patch layout's caches alive (#6259)
+    FillPatch: cache the copier of the face-centered solve mask (#6266)
+    With GPU-aware MPI, FillBoundary unpacks messages while others are
+    still in flight, which is 4-13% faster for messages of a few MB or
+    more on Perlmutter and Frontier. `amrex.fb.on_arrival_min_bytes` sets
+    the message size from which this is used. With `cross=true`, edge and
+    corner ghost cells are no longer filled from local neighbors, as was
+    already the case for remote neighbors. Building the communication
+    metadata of the FFT transposes on 16384 processes takes milliseconds
+    instead of up to seconds.
+
+  * Particles
+    Redistribute: 2-3x Faster For a Single Box (#6159)
+    Redistribute: place particles with the container's cell assignor on CPU (#6178)
+    Do not require pc.OK() when writing particle data (#6175)
+    Add function for the inverse of amrex::getTileIndex (#6228)
+    Fix initialization of runtime-added components in Init* routines (#6255)
+    Keep SoA component names in sync in ResizeRuntime{Real,Int}Comp (#6303)
+    Read static ParticleContainer parameters only once (#6173)
+    Redistribute: fix a data race on the copy plan's maps with OpenMP on GPU (#6287)
+    Fix flawed pinned memory fallback in particle packBuffer (#6222)
+    Fix race condition in ParIterBase_impl (#6217)
+    Avoid copying stale data in particle communication (#6229)
+    On a single process with one level, box and tile, `Redistribute()`
+    works in place. On CPU builds it then no longer calls the virtual
+    `particlePostLocate()`; `particles.redistribute_early_out = 0` turns
+    the in-place path off. CPU builds now place particles with the
+    container's `CellAssignor`, as GPU builds do.
+
+  * MLNodeLaplacian: second-order nodal divergence at boundaries with prescribed normal velocity (#6247)
+    `MLNodeLaplacian::setBoundaryDivuCorrection(true)` makes the nodal
+    divergence of `compRHS` second order at nodes on Neumann and inflow
+    domain faces. In viscous flow solved with a nodal projection, this
+    removes a pressure-gradient error next to walls that does not
+    converge with resolution. Use it together with `maxorder = 3` for the
+    viscous operator. It is off by default and not supported in RZ.
+
+  * EB
+    EB2: store ngrow cells outside the domain on every level, not ngrow*2^L (#6149)
+    STLtools::getBoxType: skip per-node rays for boxes without triangles (#6162)
+    EB: build face-centered data with the IndexSpace's settings (#6263)
+    EB: build the refined level once for all face directions (#6268)
+    EB: face-centered data cleanup (#6273)
+    EB: Relax EB surface intersection bounds to allow roundoff (#6154)
+    STLtools::fill: use the node_coord rounding for coordinates (#6167)
+    The finest EB level no longer stores extra cells outside the domain
+    for the coarse levels, which could make it several times larger than
+    the cut region. STL geometries now honor `eb2.extend_domain_face`.
+    It defaults to true, so they are extruded outside the domain; set it
+    to false for the old behavior. Older AMReX versions cannot read EB
+    checkpoint files written by this version. Classifying the boxes of an
+    STL geometry was 50x faster on CPU in a test with 174k triangles.
+    `EB2::BuildFC` uses the index space's settings, works for STL
+    geometries and is about 1.7x faster.
+
+  * MLMG with a hidden direction
+    MLABecLaplacian: honor a hidden direction with 2D kernels (#6288)
+    MLALaplacian, MLABecLaplacian: AMR coefficient averaging in hidden dir (#6292)
+    MLMG: no hidden-direction ghost cells in the AMR correction interpolation (#6294)
+    Install AMReX_MLABecLap_2D_K.H in 3D builds (#6304)
+    With `LPInfo::setHiddenDirection`, `MLABecLaplacian` read outside its
+    arrays and added the b coefficients of the hidden direction to the
+    operator. It now uses 2D kernels, as `MLPoisson` and `MLALaplacian`
+    do. Solves on two or more AMR levels with a hidden direction used
+    wrong coarse coefficients and a wrong coarse-grid correction, and now
+    converge.
+
+  * ParmParse
+    ParmParse: error on integer values out of range for the query type (#6205)
+    ParmParse: make UNSET on the command line remove earlier keys (#6206)
+    ParmParse: let a parameter named t or f win over the bool literal (#6211)
+    ParmParse: TOML arrays: countval, trailing commas, unquoted strings (#6246)
+    ParmParse: enum queryarr/getarr follow the other array overloads (#6248)
+    ParmParse: addfile checks the file name that is read (#6249)
+    Fortran ParmParse: allocate the array in queryarr for int and real (#6198)
+    An integer value that does not fit the queried type aborts instead of
+    wrapping. In integer and floating-point queries, `t` or `f` refers to
+    a parameter of that name if one exists. The enum `queryarr` and
+    `getarr` no longer shrink a vector that is larger than the number of
+    values read.
+
+  * Bug fixes
+    MLMG: fix FMG for nodal solvers (#6293)
+    MLMG::compResidual: include inhomogeneous Neumann/Robin terms in 3D and when refluxing (#6279)
+    MLMG: interpolation coefficient -1 for reflect_odd boundaries (#6156)
+    MLLinOp: Fix overflow (#6284)
+    Habec EB matrix: fold EB Dirichlet wall entries of ghost cells (#6302)
+    CellQuartic: use exact interpolation weights (#6168)
+    AmrMesh: no abort when only tags outside the domain are left (#6271)
+    DistributionMapping::define: give the object a new Ref (#6181)
+    DistributionMapping: skip empty teams in SFC node_size mapping (#6244)
+    KnapSack: report real efficiency when nboxes <= nprocs (#6243)
+    BoxArray: set index type before OpenMP loops in convert(fp), intersect (#6235)
+    BoxList: keep the index type in sync with the boxes (#6203)
+    Swap: skip the std::swap shortcut for aliased FabArrays (#6200)
+    FabArray: keep the FabArray(Arena*) arena across clear() (#6214)
+    BaseFab: construct/destroy on the host for host-only arenas (#6194)
+    BaseFab::resize: keep cell counter consistent when ncomp changes (#6245)
+    MultiFab: mask EB covered cells in min/max only when the flags match (#6201)
+    fab_filfc: grow the fill domain only on periodic sides (#6202)
+    GpuBndryFuncFab: make the nodal fill match CpuBndryFuncFab (#6213)
+    FillPatchSingleLevel: compute the time weights outside the loop (#6163)
+    NonLocalBC: fix the vector signs of SphThetaPhiRComponentMapping (#6254)
+    NonLocalBC::Rotate90: fill the lo-x/lo-y corner through comm tags (#6212)
+    NonLocalBC: clip RB90/RB180/PolarB receive boxes to the requested region (#6191)
+    NonLocalBC: require source component 0 for non-identity projections (#6193)
+    computeDivergence: apply metric terms in all curvilinear geometries (#6237)
+    volumeWeightedSum: support 1D cylindrical and 2D spherical coordinates (#6239)
+    1D averaging: fix the r=0 face in cylindrical and spherical cc->fc (#6208)
+    CoordSys: use floor in CellIndex/LowerIndex/UpperIndex (#6240)
+    VisMF: read non-finite and subnormal min/max from the header (#6242)
+    VisMF::AsyncWrite: let the first rank with FABs truncate the shared file (#6236)
+    FabConv: keep NaN in float/double conversions (#6204)
+    Strip trailing '/' before renaming a directory to .old or .bad (#6250)
+    Declare the KeyValuePair Max/Min MPI op non-commutative (#6241)
+    Tokenize: use amrex::split instead of a static buffer freed at Finalize (#6196)
+    Restore FP traps in Finalize through the FPExcept API (#6252)
+    MemProfiler: honor amrex.memory_log on every init/finalize cycle (#6289)
+    TinyProfiler: make the flush and initialize macros single statements (#6276)
+    TinyProfiler: clamp maxncalls before the NCalls width log10 (#6184)
+    RKIntegrator: restrict time_interpolate to the classic RK4 tableau (#6290)
+    Fortran: fix the message of amrex_error(message, real) (#6275)
+    SYCL: use rejection sampling in device Random_int (#6207)
+    ArrayND: fix SYCL bound-check printf format (#6251)
+    MLNodeLaplacian: fix linking with GCC link-time optimization (#6218)
+    Drop "loop ivdep" from AMREX_PRAGMA_SIMD for NVHPC (#6199)
+    CMake: Link CUDA Driver (#6232)
+
+ ## Other major changes:
+
+  * BaseFab: remove maskLT, maskLE, maskEQ, maskGT and maskGE (#6267)
+
+  * Docs: update for the reorganized amrex-tutorials, remove Src/SDC (#6171)
+
+  * Docs: link the new amrex-tutorials examples (#6182)
+
+  * Docs: describe face-centered EB data (#6272)
+
+  * Docs: nodal and 1D face data get the boundary value in BndryFuncFab fills (#6274)
+
+  * Add code of conduct to docs (#6179)
+
+  * Conduit: Implicit Points for Particles (#6238)
+    Needs Ascent 0.9.3+, VisIt 3.3.0+ or ParaView/Catalyst 6.0+.
+
+  * Add -ffp-exception-behavior=maytrap to clang FPE and testing builds (#6128)
+
+  * MLMG: swap res and rescor instead of copying (#6295)
+
+  * coarsen: shift for ratios 2 and 4 (#6221)
+
+  * feat: add Fortran subroutines multifab_abs (#6210)
+
+  * feat: add Fortran procedures to get volume multifab (#6189)
+
+  * Fix warning in TupleSplit (#6261)
+
+  * FFT::OpenBCSolver: merge the twod_mode assertions into one (#6300)
+
+  * Tests: mixed precision ctests for MLTensorOp and a composite solve (#6223)
+
+  * CMake: build dimension-independent tests once (#6177)
+
+  * CI: build and test amrex-tutorials with Clang (#6172)
+
+  * CI: use Visual Studio's clang-cl in the MSVC Clang job (#6257)
+
+  * GPU CI: H100 -> H200 (#6224)
+
+  * Cache cleanup workflows: pass workflow_run fields through env (#6234)
+
 # 26.11
 
  ## Highlights:

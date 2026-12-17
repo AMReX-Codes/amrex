@@ -165,6 +165,7 @@ public :
     /**
      * \brief Provide per-level conductivity (cell-centered MultiFab).
      * A multi-component input also triggers mapped-coordinate mode.
+     * With CoarseningStrategy::RAP, only component 0 is used.
      *
      * \param amrlev AMR level receiving the coefficients.
      * \param a_sigma Cell-centered MultiFab containing nonzero conductivity coefficients.

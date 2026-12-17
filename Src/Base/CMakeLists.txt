@@ -45,6 +45,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_ReduceSIMD.H
        AMReX_Scan.H
        AMReX_Partition.H
+       AMReX_Sort.H
        AMReX_Morton.H
        AMReX_Random.H
        AMReX_RandomEngine.H

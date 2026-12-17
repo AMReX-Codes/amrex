@@ -187,6 +187,18 @@ public:
     void apply (int amrlev, int mglev, MF& out, MF& in, BCMode bc_mode,
                 StateMode s_mode, const MLMGBndryT<MF>* bndry=nullptr) const final;
 
+    //! Compute `resid = b - A(in)` without a separate pass for the subtraction.
+    void applyResidual (int amrlev, int mglev, MF& resid, MF& in, const MF& b,
+                        BCMode bc_mode, StateMode s_mode,
+                        const MLMGBndryT<MF>* bndry=nullptr) const final;
+
+    /**
+     * \brief Smooth with the scalar smoother of MLABecLaplacian, which only
+     * needs the face ghost cells.
+     */
+    void smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
+                 bool skip_fillboundary, int niter) const final;
+
     /**
      * \brief Assemble viscous fluxes on AMR level \p amrlev.
      *
@@ -282,6 +294,10 @@ public: // for cuda
     void applyBCTensor (int amrlev, int mglev, MF& vel,
                         BCMode bc_mode, StateMode s_mode, const MLMGBndryT<MF>* bndry
                         ) const;
+
+    //! apply, followed by `out = b - out` in the cross-term pass if \p b is not null.
+    void apply_doit (int amrlev, int mglev, MF& out, MF& in, const MF* b, BCMode bc_mode,
+                     StateMode s_mode, const MLMGBndryT<MF>* bndry) const;
 };
 
 template <typename MF>

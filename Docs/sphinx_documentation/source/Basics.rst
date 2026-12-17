@@ -2219,6 +2219,39 @@ those overlapping valid cells are the same up to roundoff errors.  If
 a ghost cell does not overlap with any valid cells, its value will not
 be modified by :cpp:`FillBoundary`.
 
+There is one exception to the last rule. Some applications keep data in the
+ghost cells outside a domain boundary, for example in an absorbing layer, and
+need neighboring Boxes to agree on that data. For this purpose,
+:cpp:`setFaceGhostSource` lets :cpp:`FillBoundary` use face ghost cells as
+sources in the chosen directions. A face ghost cell is a ghost cell that is
+outside its valid Box in one direction only.
+
+.. highlight:: c++
+
+::
+
+      // Use the face ghost cells in the x-direction as sources.
+      mf.setFaceGhostSource({AMREX_D_DECL(true, false, false)});
+      mf.FillBoundary(geom.periodicity());
+
+A ghost cell that is outside its valid Box in more than one direction and does
+not overlap with any valid cell is then filled from the face ghost cell of
+another Box that it overlaps with. In 3D, a corner ghost cell that does not
+overlap with any face ghost cell in a chosen direction either is filled from
+an edge ghost cell of another Box, that is a ghost cell outside its valid Box
+in two directions, if both are chosen directions. Ghost cells that overlap
+with valid cells are still filled from the valid cells, and face ghost cells
+that do not overlap with any valid cell are never modified. For nodal data,
+this includes the face ghost nodes shared by two Boxes, which are therefore
+not made consistent. If a ghost cell can be filled from more than one Box, it
+is unspecified which one is used. The setting is kept by the :cpp:`MultiFab`
+and applies to all its subsequent :cpp:`FillBoundary` and
+:cpp:`FillBoundaryAndSync` calls. It belongs to the :cpp:`MultiFab` it was set
+on. An alias :cpp:`MultiFab` does not inherit it, and it can change when the
+:cpp:`MultiFab` is assigned to or swapped with another one, so
+:cpp:`setFaceGhostSource` must be called again in these cases. The setting
+cannot be used together with :cpp:`setMultiGhost`.
+
 Another type of parallel communication is copying data from one :cpp:`MultiFab`
 to another :cpp:`MultiFab` with a different :cpp:`BoxArray` or the same
 :cpp:`BoxArray` with a different :cpp:`DistributionMapping`. The data copy is

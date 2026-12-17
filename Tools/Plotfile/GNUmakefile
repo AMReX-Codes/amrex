@@ -13,6 +13,7 @@ BL_NO_FORT = TRUE
 programs ?=
 
 ifeq ($(strip $(programs)),)
+  programs += faverage
   programs += fboxinfo
   programs += fcompare
   programs += fconvert

@@ -319,19 +319,26 @@ InterpFace (Interp *interp,
             int bcscomp, RunOn gpu_or_cpu,
             const Vector<BCRec>& bcs)
 {
-    Vector<BCRec> bcr(ncomp);
     Box const& cdomain = amrex::convert(crse_geom.Domain(), mf_crse_patch.ixType());
-    for (MFIter mfi(mf_refined_patch);mfi.isValid(); ++mfi)
+    // Each patch is interpolated from its own coarse patch into its own fine patch,
+    // as in FillPatchInterp
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
     {
-        auto& sfab = mf_crse_patch[mfi];
-        const Box& sbx = sfab.box();
-        auto& dfab = mf_refined_patch[mfi];
-        Box const& dbx = dfab.box();
-        auto& ifab = solve_mask[mfi];
-        amrex::setBC(sbx,cdomain,bcscomp,0,ncomp,bcs,bcr);
-        interp->interp_face(sfab,crse_comp,dfab,fine_comp,ncomp,
-                            dbx, ratio, ifab, crse_geom, fine_geom,
-                            bcr, bcscomp, gpu_or_cpu);
+        Vector<BCRec> bcr(ncomp);
+        for (MFIter mfi(mf_refined_patch);mfi.isValid(); ++mfi)
+        {
+            auto& sfab = mf_crse_patch[mfi];
+            const Box& sbx = sfab.box();
+            auto& dfab = mf_refined_patch[mfi];
+            Box const& dbx = dfab.box();
+            auto& ifab = solve_mask[mfi];
+            amrex::setBC(sbx,cdomain,bcscomp,0,ncomp,bcs,bcr);
+            interp->interp_face(sfab,crse_comp,dfab,fine_comp,ncomp,
+                                dbx, ratio, ifab, crse_geom, fine_geom,
+                                bcr, bcscomp, gpu_or_cpu);
+        }
     }
 }
 

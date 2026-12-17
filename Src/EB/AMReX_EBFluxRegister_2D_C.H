@@ -60,14 +60,15 @@ Real eb_flux_reg_cvol (int i, int j, Array4<Real const> const& vfrac,
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void eb_flux_reg_fineadd_va_xlo (int i, int j, int k, int n, Array4<Real> const& d,
-                                 Array4<Real const> const& f, Array4<Real const> const& vfrac,
+                                 Array4<Real const> const& f, Box const& fbx,
+                                 Array4<Real const> const& vfrac,
                                  Array4<Real const> const& a, Real fac, Dim3 const& ratio)
 {
     constexpr int kk = 0;
     int ii = (i+1)*ratio.x;
     Real fa = Real(0.0);
     for (int jj = j*ratio.y; jj < (j+1)*ratio.y; ++jj) {
-        if (f.contains(ii,jj,kk)) {
+        if (fbx.contains(ii,jj,kk)) {
             fa += f(ii,jj,kk,n) * a(ii,jj,kk);
         }
     }
@@ -78,14 +79,15 @@ void eb_flux_reg_fineadd_va_xlo (int i, int j, int k, int n, Array4<Real> const&
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void eb_flux_reg_fineadd_va_xhi (int i, int j, int k, int n, Array4<Real> const& d,
-                                 Array4<Real const> const& f, Array4<Real const> const& vfrac,
+                                 Array4<Real const> const& f, Box const& fbx,
+                                 Array4<Real const> const& vfrac,
                                  Array4<Real const> const& a, Real fac, Dim3 const& ratio)
 {
     constexpr int kk = 0;
     int ii = i*ratio.x;
     Real fa = Real(0.0);
     for (int jj = j*ratio.y; jj < (j+1)*ratio.y; ++jj) {
-        if (f.contains(ii,jj,kk)) {
+        if (fbx.contains(ii,jj,kk)) {
             fa += f(ii,jj,kk,n) * a(ii,jj,kk);
         }
     }
@@ -96,14 +98,15 @@ void eb_flux_reg_fineadd_va_xhi (int i, int j, int k, int n, Array4<Real> const&
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void eb_flux_reg_fineadd_va_ylo (int i, int j, int k, int n, Array4<Real> const& d,
-                                 Array4<Real const> const& f, Array4<Real const> const& vfrac,
+                                 Array4<Real const> const& f, Box const& fbx,
+                                 Array4<Real const> const& vfrac,
                                  Array4<Real const> const& a, Real fac, Dim3 const& ratio)
 {
     constexpr int kk = 0;
     int jj = (j+1)*ratio.y;
     Real fa = Real(0.0);
     for (int ii = i*ratio.x; ii < (i+1)*ratio.x; ++ii) {
-        if (f.contains(ii,jj,kk)) {
+        if (fbx.contains(ii,jj,kk)) {
             fa += f(ii,jj,kk,n) * a(ii,jj,kk);
         }
     }
@@ -114,14 +117,15 @@ void eb_flux_reg_fineadd_va_ylo (int i, int j, int k, int n, Array4<Real> const&
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void eb_flux_reg_fineadd_va_yhi (int i, int j, int k, int n, Array4<Real> const& d,
-                                 Array4<Real const> const& f, Array4<Real const> const& vfrac,
+                                 Array4<Real const> const& f, Box const& fbx,
+                                 Array4<Real const> const& vfrac,
                                  Array4<Real const> const& a, Real fac, Dim3 const& ratio)
 {
     constexpr int kk = 0;
     int jj = j*ratio.y;
     Real fa = Real(0.0);
     for (int ii = i*ratio.x; ii < (i+1)*ratio.x; ++ii) {
-        if (f.contains(ii,jj,kk)) {
+        if (fbx.contains(ii,jj,kk)) {
             fa += f(ii,jj,kk,n) * a(ii,jj,kk);
         }
     }

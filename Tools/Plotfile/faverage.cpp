@@ -11,8 +11,6 @@
 
 using namespace amrex;
 
-std::string inputs_name = "";
-
 void PrintUsage ();
 
 
@@ -72,27 +70,27 @@ int main(int argc, char* argv[])
         Vector<Real> h(nbins);
 
         for (auto i = 0; i < nbins; i++) {
-            h[i] = problo[dim-1] + (i + 0.5) * dx_fine[dim-1];
+            h[i] = problo[dim-1] + (static_cast<Real>(i) + Real(0.5)) * dx_fine[dim-1];
         }
 
         // find variable indices
         const Vector<std::string>& var_names_pf = pf.varNames();
 
         // density can be call "density" in Castro or "rho" in MAESTROeX
-        int dens_comp = std::distance(var_names_pf.cbegin(),
-                                  std::ranges::find(var_names_pf, "density"));
+        auto dens_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                        std::ranges::find(var_names_pf, "density")));
 
         if (dens_comp == var_names_pf.size()) {
-            dens_comp = std::distance(var_names_pf.cbegin(),
-                                      std::ranges::find(var_names_pf, "rho"));
+            dens_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                       std::ranges::find(var_names_pf, "rho")));
         }
 
         if (dens_comp == var_names_pf.size() && do_favre) {
             amrex::Error("density not found");
         }
 
-        int var_comp = std::distance(var_names_pf.cbegin(),
-                                  std::ranges::find(var_names_pf, varname));
+        auto var_comp = static_cast<int>(std::distance(var_names_pf.cbegin(),
+                                                       std::ranges::find(var_names_pf, varname)));
 
         if (var_comp == var_names_pf.size()) {
             amrex::Error("variable " + varname + " not found");
@@ -100,8 +98,10 @@ int main(int argc, char* argv[])
 
 
         // allocate storage for data
-        Vector<Real> var_bin(nbins, 0.);
-        Vector<Real> volcount(nbins, 0.);
+        Gpu::DeviceVector<Real> var_bin_d(nbins, 0.);
+        Gpu::DeviceVector<Real> volcount_d(nbins, 0.);
+        Real* var_bin_p = var_bin_d.data();
+        Real* volcount_p = volcount_d.data();
 
         // we will use a mask that tells us if a zone on the current level
         // is covered by data on a finer level.
@@ -118,7 +118,7 @@ int main(int argc, char* argv[])
             }
 
             if (ilev < fine_level) {
-                IntVect ratio{pf.refRatio(ilev)};
+                IntVect ratio = pf.refRatioVect(ilev);
                 for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                     ratio[idim] = 1;
                 }
@@ -130,48 +130,44 @@ int main(int argc, char* argv[])
                 for (MFIter mfi(lev_data_mf); mfi.isValid(); ++mfi) {
                     const Box& bx = mfi.validbox();
                     if (bx.ok()) {
-                        const auto& m = mask.array(mfi);
-                        const auto& fab = lev_data_mf.array(mfi);
-                        const auto lo = amrex::lbound(bx);
-                        const auto hi = amrex::ubound(bx);
+                        const auto& m = mask.const_array(mfi);
+                        const auto& fab = lev_data_mf.const_array(mfi);
 
-                        for (int k = lo.z; k <= hi.z; ++k) {
-                            for (int j = lo.y; j <= hi.y; ++j) {
-                                for (int i = lo.x; i <= hi.x; ++i) {
-                                    if (m(i,j,k) == 0) { // not covered by fine
+                        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                        {
+                            if (m(i,j,k) == 0) { // not covered by fine
 
-                                        Real height{0.0};
-                                        if (dim == 1) {
-                                            height = problo[0] + static_cast<Real>(i+0.5)*dx_level[0];
-                                        } else if (dim == 2) {
-                                            height = problo[1] + static_cast<Real>(j+0.5)*dx_level[1];
-                                        } else {
-                                            height = problo[2] + static_cast<Real>(k+0.5)*dx_level[2];
-                                        }
-
-                                        int index = static_cast<int>((height - problo[dim-1]) /
-                                                                     dx_fine[dim-1]);
-                                        AMREX_ASSERT(index >= 0 && index < nbins);
-
-                                        // add to the bin, weighting by the size
-
-                                        if (do_favre) {
-                                            var_bin[index] += fab(i,j,k,dens_comp) * fab(i,j,k,var_comp) * vol;
-                                            volcount[index] += fab(i,j,k,dens_comp) * vol;
-                                        } else {
-                                            var_bin[index] += fab(i,j,k,var_comp) * vol;
-                                            volcount[index] += vol;
-                                        }
-
-                                    } // mask
-
+                                Real height{0.0};
+                                if (dim == 1) {
+                                    height = problo[0] + static_cast<Real>(i+0.5)*dx_level[0];
+                                } else if (dim == 2) {
+                                    height = problo[1] + static_cast<Real>(j+0.5)*dx_level[1];
+                                } else {
+                                    height = problo[2] + static_cast<Real>(k+0.5)*dx_level[2];
                                 }
-                            }
-                        }
+
+                                int index = static_cast<int>((height - problo[dim-1]) /
+                                                             dx_fine[dim-1]);
+                                AMREX_ASSERT(index >= 0 && index < nbins);
+
+                                // add to the bin, weighting by the size
+
+                                if (do_favre) {
+                                    HostDevice::Atomic::Add(var_bin_p+index, fab(i,j,k,dens_comp) * fab(i,j,k,var_comp) * vol);
+                                    HostDevice::Atomic::Add(volcount_p+index, fab(i,j,k,dens_comp) * vol);
+                                } else {
+                                    HostDevice::Atomic::Add(var_bin_p+index, fab(i,j,k,var_comp) * vol);
+                                    HostDevice::Atomic::Add(volcount_p+index, vol);
+                                }
+
+                            } // mask
+                        });
 
                     } // bx.ok()
 
                 } // MFIter
+
+                Gpu::streamSynchronize(); // lev_data_mf and mask are destroyed after this
 
             } else {
                 // this is the finest level
@@ -181,49 +177,49 @@ int main(int argc, char* argv[])
                 for (MFIter mfi(lev_data_mf); mfi.isValid(); ++mfi) {
                     const Box& bx = mfi.validbox();
                     if (bx.ok()) {
-                        const auto& fab = lev_data_mf.array(mfi);
-                        const auto lo = amrex::lbound(bx);
-                        const auto hi = amrex::ubound(bx);
+                        const auto& fab = lev_data_mf.const_array(mfi);
 
-                        for (int k = lo.z; k <= hi.z; ++k) {
-                            for (int j = lo.y; j <= hi.y; ++j) {
-                                for (int i = lo.x; i <= hi.x; ++i) {
-
-                                    Real height{0.0};
-                                    if (dim == 1) {
-                                        height = problo[0] + static_cast<Real>(i+0.5)*dx_level[0];
-                                    } else if (dim == 2) {
-                                        height = problo[1] + static_cast<Real>(j+0.5)*dx_level[1];
-                                    } else {
-                                        height = problo[2] + static_cast<Real>(k+0.5)*dx_level[2];
-                                    }
-
-                                    int index = static_cast<int>((height - problo[dim-1]) /
-                                                                 dx_fine[dim-1]);
-                                    AMREX_ASSERT(index >= 0 && index < nbins);
-
-                                    // add to the bin, weighting by the size
-
-                                    if (do_favre) {
-                                        var_bin[index] += fab(i,j,k,dens_comp) * fab(i,j,k,var_comp) * vol;
-                                        volcount[index] += fab(i,j,k,dens_comp) * vol;
-                                    } else {
-                                        var_bin[index] += fab(i,j,k,var_comp) * vol;
-                                        volcount[index] += vol;
-                                    }
-
-                                }
+                        amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                        {
+                            Real height{0.0};
+                            if (dim == 1) {
+                                height = problo[0] + static_cast<Real>(i+0.5)*dx_level[0];
+                            } else if (dim == 2) {
+                                height = problo[1] + static_cast<Real>(j+0.5)*dx_level[1];
+                            } else {
+                                height = problo[2] + static_cast<Real>(k+0.5)*dx_level[2];
                             }
-                        }
+
+                            int index = static_cast<int>((height - problo[dim-1]) /
+                                                         dx_fine[dim-1]);
+                            AMREX_ASSERT(index >= 0 && index < nbins);
+
+                            // add to the bin, weighting by the size
+
+                            if (do_favre) {
+                                HostDevice::Atomic::Add(var_bin_p+index, fab(i,j,k,dens_comp) * fab(i,j,k,var_comp) * vol);
+                                HostDevice::Atomic::Add(volcount_p+index, fab(i,j,k,dens_comp) * vol);
+                            } else {
+                                HostDevice::Atomic::Add(var_bin_p+index, fab(i,j,k,var_comp) * vol);
+                                HostDevice::Atomic::Add(volcount_p+index, vol);
+                            }
+                        });
 
                     } // bx.ok()
 
                 } // MFIter
 
+                Gpu::streamSynchronize(); // lev_data_mf and mask are destroyed after this
+
 
             }
 
         } // level loop
+
+        Vector<Real> var_bin(nbins);
+        Vector<Real> volcount(nbins);
+        Gpu::copy(Gpu::deviceToHost, var_bin_d.begin(), var_bin_d.end(), var_bin.begin());
+        Gpu::copy(Gpu::deviceToHost, volcount_d.begin(), volcount_d.end(), volcount.begin());
 
 
         ParallelDescriptor::ReduceRealSum(var_bin.data(), static_cast<int>(var_bin.size()));
@@ -252,7 +248,7 @@ int main(int argc, char* argv[])
         // write the data in columns
         const auto SMALL = 1.e-20;
         for (auto i = 0; i < nbins; i++) {
-            if (std::abs(var_bin[i]) < SMALL) var_bin[i] = 0.0;
+            if (std::abs(var_bin[i]) < SMALL) { var_bin[i] = 0.0; }
 
             slicefile << std::setw(w) << h[i] << std::setw(w) << var_bin[i] << '\n';
         }

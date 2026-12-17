@@ -216,7 +216,13 @@ boundaries. Its implementation utilizes :cpp:`FFT::OpenBCSolver`, which can
 be used for implementing convolution based solvers with a user provided
 Green's function. If users want to extend the open BC solver to 2D or other
 types of Green's function, they could use :cpp:`FFT::PoissonOpenBC` as an
-example. Below is an example of solving Poisson's equation with open
+example. :cpp:`FFT::OpenBCSolver::greensFunctionBox()` returns the index box
+in which the calling process evaluates the Green's function. It can be used
+to prepare data that the function needs, such as a table. The box is empty
+on a process that does not evaluate the function. With
+:cpp:`FFT::Info::setTwoDMode(true)`, the Green's function must not depend on
+its third index, and the z-range of this box is not a z-range of the
+domain. Below is an example of solving Poisson's equation with open
 boundaries.
 
 :cpp:`FFT::OpenBCSolver` currently supports one right-hand-side component per
@@ -229,6 +235,13 @@ changes only the internal FFT work arrays, not the user-provided
 :cpp:`MultiFab` domains. Users can disable it with
 :cpp:`FFT::Info::setOpenBCPadding(false)` or tune the factor count with
 :cpp:`FFT::Info::setOpenBCPaddingNumPrimeFactors(nfactors)`.
+:cpp:`FFT::OpenBCSolver::solve` computes the solution inside the domain the
+solver was built on. With the ``nghost`` argument of the constructor, it also
+computes the solution in up to ``nghost`` ghost cells outside that domain, with
+the values of a solver built on the domain grown by ``nghost``. Unlike growing
+the domain, this does not make the FFT longer for one ghost cell. With
+:cpp:`FFT::Info::setTwoDMode(true)`, the ghost cells in z are not computed.
+Values in other ghost cells of the solution outside the domain are unspecified.
 
 .. highlight:: c++
 

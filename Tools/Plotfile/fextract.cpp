@@ -215,7 +215,7 @@ void main_main()
         Array<Real,AMREX_SPACEDIM> dx = pf.cellSize(ilev);
 
         if (ilev < fine_level) {
-            IntVect ratio{pf.refRatio(ilev)};
+            IntVect ratio = pf.refRatioVect(ilev);
             for (int idim = dim; idim < AMREX_SPACEDIM; ++idim) {
                 ratio[idim] = 1;
             }
@@ -226,8 +226,14 @@ void main_main()
                 for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
                     const Box& bx = mfi.validbox() & slice_box;
                     if (bx.ok()) {
-                        const auto& m = mask.array(mfi);
-                        const auto& fab = mf.array(mfi);
+                        // copy the slice to host memory; the loop below runs on the host
+                        FArrayBox hfab(bx, 1, The_Pinned_Arena());
+                        IArrayBox hmask(bx, 1, The_Pinned_Arena());
+                        hfab.copy<RunOn::Device>(mf[mfi], bx);
+                        hmask.copy<RunOn::Device>(mask[mfi], bx);
+                        Gpu::streamSynchronize();
+                        const auto& m = hmask.const_array();
+                        const auto& fab = hfab.const_array();
                         const auto lo = amrex::lbound(bx);
                         const auto hi = amrex::ubound(bx);
                         for         (int k = lo.z; k <= hi.z; ++k) {
@@ -256,7 +262,11 @@ void main_main()
                 for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
                     const Box& bx = mfi.validbox() & slice_box;
                     if (bx.ok()) {
-                        const auto& fab = mf.array(mfi);
+                        // copy the slice to host memory; the loop below runs on the host
+                        FArrayBox hfab(bx, 1, The_Pinned_Arena());
+                        hfab.copy<RunOn::Device>(mf[mfi], bx);
+                        Gpu::streamSynchronize();
+                        const auto& fab = hfab.const_array();
                         const auto lo = amrex::lbound(bx);
                         const auto hi = amrex::ubound(bx);
                         for         (int k = lo.z; k <= hi.z; ++k) {
