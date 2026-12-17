@@ -1997,12 +1997,13 @@ HYPRE).
 concurrency of multiple streams.  Inside it, every :cpp:`MFIter` or
 :cpp:`Gpu::StreamIter` loop, whatever its number of streams, orders its
 streams on the GPU instead of synchronizing the host: before the loop, the
-streams it uses wait for the work already queued on the current stream
-(stream 0, or the stream of an enclosing :cpp:`MFIter` iteration), and after
-the loop, that stream waits for all of them and is current again (with
+streams it uses wait for the work already queued on the current stream, and
+after the loop, that stream waits for all of them and is current again (with
 SYCL, the host synchronizes instead).  Work queued after the loop is
 therefore ordered after the whole loop, and the host waits only where it
-reads results or synchronizes explicitly.
+reads results or synchronizes explicitly.  Nested loops, that is, an
+:cpp:`MFIter` or :cpp:`Gpu::StreamIter` loop inside an iteration of another
+one, are not supported.
 
 Inside the region, :cpp:`Gpu::streamSynchronize()` on the current stream
 waits for all the GPU work that AMReX queued before it in the program,

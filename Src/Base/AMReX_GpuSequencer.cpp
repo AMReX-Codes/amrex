@@ -19,25 +19,26 @@ StreamSequencer::fork (LoopStreams& streams, ForkInfo const& info)
 
     streams.m_origin = origin;
     streams.m_width = width;
-    // A loop that is not ordered runs on the pool streams and ends on stream
-    // 0, unless it started on a stream that is not in the pool: that one
-    // stays current until whoever set it removes it.
-    streams.m_ordered = info.ordered || origin >= npool;
     // A thread that shares the loop joins on the host: the stream it would
     // join into is its own, not the one the work after the team is queued on.
     // With one pool stream, every thread's stream is that one. (The fork
-    // needs no such check: with one lane, an ordered loop returns below.)
+    // needs no such check: with one lane, the loop returns below.)
     streams.m_join = (info.shared && info.join == StreamEdge::Gpu && npool > 1)
                    ? StreamEdge::Host : info.join;
 
-    if (width == 1 && streams.m_ordered) { return; } // The only lane is the origin.
+    if (width == 1) {
+        // The only lane is the origin. Outside a Gpu::StreamOrderedRegion, a
+        // loop on a pool stream that synchronizes still waits first.
+        if (!info.ordered && origin < npool && info.fork == StreamEdge::Host) {
+            be.wait(origin);
+        }
+        return;
+    }
 
     // Count the lanes before ordering them, so that an
     // orderLoopStreamsAfterCurrent() on another thread from now on includes
     // them.
-    if (width > 1) {
-        for (int s = 0; s < width; ++s) { ++m_lane_users[s]; }
-    }
+    for (int s = 0; s < width; ++s) { ++m_lane_users[s]; }
 
     if (info.fork == StreamEdge::Host) {
         be.wait(origin);
@@ -56,7 +57,7 @@ void
 StreamSequencer::lane (LoopStreams const& streams, int i)
 {
     AMREX_ASSERT(streams.isOpen());
-    m_backend->setCurrent((streams.m_width > 1 || !streams.m_ordered) ? i % streams.m_width : streams.m_origin);
+    m_backend->setCurrent(streams.m_width > 1 ? i % streams.m_width : streams.m_origin);
 }
 
 void
@@ -67,7 +68,7 @@ StreamSequencer::join (LoopStreams& streams)
     const int origin = streams.m_origin;
     const int width = std::exchange(streams.m_width, 0);
 
-    if (width == 1 && streams.m_ordered) {
+    if (width == 1) {
         if (streams.m_join == StreamEdge::Host) { be.wait(origin); }
     } else {
         for (int s = 0; s < width; ++s) {
@@ -83,12 +84,10 @@ StreamSequencer::join (LoopStreams& streams)
                 be.giveFrees(origin, std::move(frees));
             }
         }
-        if (width > 1) {
-            for (int s = 0; s < width; ++s) { --m_lane_users[s]; }
-        }
+        for (int s = 0; s < width; ++s) { --m_lane_users[s]; }
     }
 
-    be.setCurrent(streams.m_ordered ? origin : 0);
+    be.setCurrent(origin);
 }
 
 void
