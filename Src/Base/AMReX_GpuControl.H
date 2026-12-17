@@ -198,11 +198,11 @@ namespace Gpu {
      * does not wait for the GPU at the start and end of each loop. Unlike a
      * plain NoSyncRegion, the GPU work stays in program order: a loop's
      * kernels run after the GPU work queued before the loop, and the GPU work
-     * queued after the loop runs after all of the loop's kernels. The host
-     * waits only where it needs device results (e.g., reductions,
-     * device-to-host copies, Gpu::streamSynchronize). Nested loops (an MFIter
-     * or StreamIter loop inside an iteration of another one) are not
-     * supported.
+     * queued after the loop runs after all of the loop's kernels, also when
+     * the loop is nested in an iteration of another loop. The host waits only
+     * where it needs device results (e.g., reductions, device-to-host copies,
+     * Gpu::streamSynchronize). An MFIter loop inside an iteration of another
+     * MFIter loop is not supported.
      */
     struct [[nodiscard]] StreamOrderedRegion
     {

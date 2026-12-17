@@ -96,7 +96,7 @@ public:
     LoopStreams& operator= (LoopStreams&&) = delete;
     LoopStreams (LoopStreams&& rhs) noexcept
         : m_origin(rhs.m_origin), m_width(std::exchange(rhs.m_width, 0)),
-          m_join(rhs.m_join)
+          m_join(rhs.m_join), m_ordered(rhs.m_ordered)
     {}
 
     //! Whether the streams are open (forked and not yet joined).
@@ -113,6 +113,7 @@ private:
     int m_origin = 0;
     int m_width = 0;
     StreamEdge m_join = StreamEdge::Host;
+    bool m_ordered = true;
 };
 
 /**
@@ -183,8 +184,11 @@ public:
          */
         bool shared = false;
         /**
-         * Whether the loop is in a Gpu::StreamOrderedRegion. Such a loop
-         * with one lane needs no order, so its fork does not wait.
+         * Whether the loop is in a Gpu::StreamOrderedRegion. An ordered loop
+         * with one lane stays on the origin, and join makes the origin the
+         * current stream again. A loop that is not ordered always uses pool
+         * streams 0 .. width-1 as its lanes (unless the origin is not a pool
+         * stream), and join makes stream 0 the current stream.
          */
         bool ordered = true;
     };
@@ -193,11 +197,11 @@ public:
      * \brief Opens \p streams from the current stream (the origin).
      *
      * The loop has min(nitems, max_width, numPoolStreams()) lanes, at least
-     * one. With one lane, the lane is the origin itself and nothing has to
-     * be ordered. Otherwise the lanes are the pool streams 0 .. width-1 and
-     * are ordered after the work queued so far on the origin (unless the fork
-     * edge is StreamEdge::None). The current stream does not change until
-     * lane() is called.
+     * one. With one lane, the lane of an ordered loop is the origin itself
+     * and nothing has to be ordered. Otherwise the lanes are the pool streams
+     * 0 .. width-1 and are ordered after the work queued so far on the origin
+     * (unless the fork edge is StreamEdge::None). The current stream does not
+     * change until lane() is called.
      */
     void fork (LoopStreams& streams, ForkInfo const& info);
 
@@ -205,7 +209,8 @@ public:
     void lane (LoopStreams const& streams, int i);
 
     /**
-     * \brief Closes \p streams and makes its origin the current stream.
+     * \brief Closes \p streams and makes its origin the current stream (stream
+     * 0 for a loop that is not ordered).
      *
      * The origin is ordered after the lanes. With StreamEdge::Host, the host
      * waits for every lane (also for a loop with one lane). With
@@ -252,7 +257,7 @@ private:
 
 /**
  * \brief Makes the GPU work queued so far on the current stream visible to
- * all iterations of the current loop.
+ * all iterations of the enclosing loops.
  *
  * Iterations of an MFIter or Gpu::StreamIter loop may run on different
  * streams, without an order between them. Call this after queuing work in an

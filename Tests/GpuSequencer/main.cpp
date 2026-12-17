@@ -264,7 +264,7 @@ private:
         }
         const int id = ++m_nloops;
         const Path outer = m_path;
-        const int after = m_backend.current();
+        const int after = (m_mode == Mode::Ordered || niter == 0) ? m_backend.current() : 0;
         for (int i = 0; i < niter; ++i) {
             // Like MFIter, the loop opens at its first iteration.
             if (!streams.isOpen()) { m_sequencer.fork(streams, info); }
