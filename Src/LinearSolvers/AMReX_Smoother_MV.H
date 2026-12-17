@@ -472,8 +472,8 @@ private:
     {
         int const nb = OpenMP::get_max_threads();
         if (!m_dl1 || nb != m_nblocks || m_dl1_version != m_A->valueVersion()) {
+            if (nb != m_nblocks) { m_work.reset(); } // its vectors depend on the number of blocks
             m_nblocks = nb;
-            m_work.reset(); // its vectors depend on the number of blocks
             m_dl1 = std::make_shared<AlgVector<T>>(m_A->partition());
             m_dl1_version = m_A->valueVersion();
             T* AMREX_RESTRICT p = m_dl1->data();
