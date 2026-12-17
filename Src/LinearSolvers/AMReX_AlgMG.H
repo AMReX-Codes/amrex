@@ -505,8 +505,7 @@ private:
         } else {
             // SpMatrix::updateValues changed the finest matrix: a direct
             // bottom solve on it is refactored, as in updateMatrix.
-            if ((m_mat_version != m_mat->valueVersion()) && (numLevels() == 1) &&
-                (m_bottom_n > 0)) {
+            if ((m_mat_version != m_mat->valueVersion()) && (numLevels() == 1)) {
                 m_bottom_n = -1;
                 m_bottom_lu.clear();
                 m_bottom_piv.clear();

@@ -286,7 +286,8 @@ public:
      * of the CSR the matrix was defined from, or sorted by column if it
      * was defined with `CsrSorted{false}` (or its values were set with
      * setVal and `CsrSorted{false}`).  For GPU builds, \p mat is expected
-     * to be in GPU memory.  The split and the communication plan of SpMV
+     * to be in GPU memory.  It can be freed after this function call.
+     * The split and the communication plan of SpMV
      * are kept, so a matrix whose values change but whose pattern does not
      * (e.g. a Jacobian reassembled every Newton iteration) is split and
      * planned only once.
@@ -1091,6 +1092,7 @@ SpMatrix<T,Allocator>::updateValues (T const* mat)
             }
         });
     }
+    Gpu::streamSynchronize(); // the caller may free mat
 }
 
 template <typename T, template<typename> class Allocator>
