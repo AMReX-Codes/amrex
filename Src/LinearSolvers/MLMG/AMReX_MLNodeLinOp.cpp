@@ -589,19 +589,29 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
                 if (! bflo[idim]) { gdomain.growLo(idim,1); }
                 if (! bfhi[idim]) { gdomain.growHi(idim,1); }
             }
-            Vector<Array4BoxTag<RT>> tags;
-            for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
-                for (Box const& b : amrex::boxDiff(amrex::grow(mfi.validbox(),1), gdomain)) {
-                    tags.push_back({phi.array(mfi), b});
+            if (int(m_bc_tags.size()) <= amrlev) { m_bc_tags.resize(amrlev+1); }
+            if (int(m_bc_tags[amrlev].size()) <= mglev) { m_bc_tags[amrlev].resize(mglev+1); }
+            auto& cache = m_bc_tags[amrlev][mglev];
+            if (!cache.tags.is_defined() || (cache.gdomain != gdomain) ||
+                (cache.ba != phi.boxArray()) || (cache.dm != phi.DistributionMap()))
+            {
+                Vector<LocalIndexBoxTag> tags;
+                for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
+                    for (Box const& b : amrex::boxDiff(amrex::grow(mfi.validbox(),1), gdomain)) {
+                        tags.push_back({mfi.LocalIndex(), b});
+                    }
                 }
+                cache.ba = phi.boxArray();
+                cache.dm = phi.DistributionMap();
+                cache.gdomain = gdomain;
+                cache.tags.define(tags);
             }
-            if (!tags.empty()) {
-                ParallelFor(tags, [=] AMREX_GPU_DEVICE (int i, int j, int k,
-                                                        Array4BoxTag<RT> const& tag) noexcept
-                {
-                    mlndlap_bc_doit(i, j, k, tag.dfab, nd_domain, gdomain, bflo, bfhi);
-                });
-            }
+            auto const& ma = phi.arrays();
+            ParallelFor(cache.tags, [=] AMREX_GPU_DEVICE (int i, int j, int k,
+                                                          LocalIndexBoxTag const& tag) noexcept
+            {
+                mlndlap_bc_doit(i, j, k, ma[tag.local_index], nd_domain, gdomain, bflo, bfhi);
+            });
             return;
         }
 #endif
