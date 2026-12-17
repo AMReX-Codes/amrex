@@ -281,11 +281,10 @@ public:
     /**
      * \brief Replace the values of a split matrix.
      *
-     * \p mat holds one value per entry of the matrix's local CSR, in the
-     * matrix's entry order: row by row, and within each row in the order
-     * of the CSR the matrix was defined from, or sorted by column if it
-     * was defined with `CsrSorted{false}` (or its values were set with
-     * setVal and `CsrSorted{false}`).  For GPU builds, \p mat is expected
+     * \p mat holds one value per entry of the matrix's local CSR, row by
+     * row, and within each row sorted by column. This is the order of the
+     * CSR the matrix was defined from if that was sorted (`CsrSorted{true}`).
+     * For GPU builds, \p mat is expected
      * to be in GPU memory.  It can be freed after this function call.
      * The split and the communication plan of SpMV
      * are kept, so a matrix whose values change but whose pattern does not
@@ -421,8 +420,8 @@ private:
     bool m_split = false; // Has the matrix been split into diagonal and off-diagonal parts?
     // For updateValues: the number of entries of the unsplit CSR and, for
     // each, its slot in the local block (>= 0) or -1 minus its slot in the
-    // remote block.  Empty when there are no remote entries (the order is
-    // kept) or the matrix was defined with CsrValid{false} (no updateValues).
+    // remote block.  The slots are built by the first updateValues call if
+    // there are remote entries.
     Long m_unsplit_nnz = 0;
     container_type<int> m_value_slot;
     bool m_value_map = false; // set by split_csr only
@@ -1072,25 +1071,48 @@ SpMatrix<T,Allocator>::updateValues (T const* mat)
     ++m_value_version;
     Long const n = m_unsplit_nnz;
     T* AMREX_RESTRICT pmat_l = m_csr_local.mat.data();
-    if (m_value_slot.empty()) {
-        // Every column is local: the order is the unsplit CSR's.
-        ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i) { pmat_l[i] = mat[i]; });
-    } else {
 #ifdef AMREX_USE_MPI
+    if (m_csr_remote.nnz > 0) {
+        if (m_value_slot.empty()) {
+            // A row of the unsplit CSR is sorted by column: the remote
+            // columns below the local range, the local ones, then the
+            // remote columns above. The remote column indices keep the
+            // order of the global ones.
+            auto const nbelow = int(std::lower_bound(m_remote_cols_v.begin(),
+                                                     m_remote_cols_v.end(), m_col_begin)
+                                    - m_remote_cols_v.begin());
+            auto const rv = remote_full_const_view();
+            auto const* AMREX_RESTRICT pro_l = m_csr_local.row_offset.data();
+            auto const* AMREX_RESTRICT pro_r = rv.row_offset;
+            auto const* AMREX_RESTRICT pcol_r = rv.col_index;
+            m_value_slot.resize(n);
+            int* AMREX_RESTRICT ps = m_value_slot.data();
+            ParallelForOMP(this->numLocalRows(), [=] AMREX_GPU_DEVICE (Long i)
+            {
+                Long u = Long(pro_l[i]) + Long(pro_r[i]);
+                int r = pro_r[i];
+                int const rend = pro_r[i+1];
+                for (; (r < rend) && (pcol_r[r] < nbelow); ++r) { ps[u++] = -1 - r; }
+                for (int l = pro_l[i]; l < pro_l[i+1]; ++l) { ps[u++] = l; }
+                for (; r < rend; ++r) { ps[u++] = -1 - r; }
+            });
+        }
         T* AMREX_RESTRICT pmat_r = m_csr_remote.mat.data();
-#else
-        T* AMREX_RESTRICT pmat_r = nullptr; // no remote block without MPI
-#endif
         auto const* AMREX_RESTRICT pslot = m_value_slot.data();
         ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i)
         {
             int const s = pslot[i];
             if (s >= 0) {
                 pmat_l[s] = mat[i];
-            } else if (pmat_r) {
+            } else {
                 pmat_r[-1-s] = mat[i];
             }
         });
+    } else
+#endif
+    {
+        // No remote entries: the order is the unsplit CSR's.
+        ParallelForOMP(n, [=] AMREX_GPU_DEVICE (Long i) { pmat_l[i] = mat[i]; });
     }
     Gpu::streamSynchronize(); // the caller may free mat
 }
@@ -1975,7 +1997,6 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         m_csr_local.nnz = m_nnz;
         m_csr = csr_type{};
         m_unsplit_nnz = nnz;
-        m_value_slot.clear();
         m_value_map = true;
 #ifdef AMREX_USE_MPI
         update_remote_col_index(container_type<Long>{}, m_csr_remote.col_index, true);
@@ -2011,10 +2032,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         auto* AMREX_RESTRICT pro_r = remote_row_offset.data();
         auto* AMREX_RESTRICT pmat_r = remote_mat.data();
         m_unsplit_nnz = nnz;
-        bool const need_slot = (remote_nnz > 0) && !m_filtered;
-        m_value_slot.resize(need_slot ? nnz : 0);
         m_value_map = true;
-        int* AMREX_RESTRICT pslot = need_slot ? m_value_slot.data() : nullptr;
         Long nloc = 0, nrem = 0;
         for (Long i = 0; i < nlocalrows; ++i) {
             pro_l[i] = int(nloc);
@@ -2025,12 +2043,10 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
                 if (c >= m_col_begin && c < m_col_end) {
                     pcol_l[nloc] = int(c - m_col_begin);
                     pmat[nloc] = pmat[idx];
-                    if (pslot) { pslot[idx] = int(nloc); }
                     ++nloc;
                 } else {
                     pcol_r[nrem] = c;
                     pmat_r[nrem] = pmat[idx];
-                    if (pslot) { pslot[idx] = -1 - int(nrem); }
                     ++nrem;
                 }
             }
@@ -2102,10 +2118,7 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
         auto* pmat_r = remote_mat.data();
         auto* pcol_r = remote_gcols.data();
         m_unsplit_nnz = m_nnz;
-        bool const need_slot = (remote_nnz > 0) && !m_filtered;
-        m_value_slot.resize(need_slot ? m_nnz : 0);
         m_value_map = true;
-        int* pslot = need_slot ? m_value_slot.data() : nullptr;
         ParallelForOMP(m_nnz, [=] AMREX_GPU_DEVICE (Long i)
         {
             auto ps = p_pfsum[i];
@@ -2113,11 +2126,9 @@ void SpMatrix<T,Allocator>::split_csr (AlgPartition const& col_partition)
             if (local) {
                 pmat_l[ps] = pmat[i];
                 pcol_l[ps] = int(pcol[i] - col_begin);
-                if (pslot) { pslot[i] = int(ps); }
             } else if (pmat_r) {
                 pmat_r[i-ps] = pmat[i];
                 pcol_r[i-ps] = pcol[i];
-                if (pslot) { pslot[i] = -1 - int(i-ps); }
             }
         });
         auto const noffset = Long(m_csr.row_offset.size());
