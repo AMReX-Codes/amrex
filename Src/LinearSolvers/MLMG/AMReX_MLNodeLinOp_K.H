@@ -65,6 +65,30 @@ namespace amrex::nodelap_detail {
 
 namespace amrex {
 
+//! The faces across which mlndlap_applybc fills ghost nodes: Neumann and inflow.
+inline GpuArray<bool,AMREX_SPACEDIM>
+mlndlap_reflect_faces (GpuArray<LinOpBCType,AMREX_SPACEDIM> const& bc) noexcept
+{
+    GpuArray<bool,AMREX_SPACEDIM> r{};
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        r[idim] = (bc[idim] == LinOpBCType::Neumann || bc[idim] == LinOpBCType::inflow);
+    }
+    return r;
+}
+
+//! The domain grown by one cell or node at the faces that mlndlap_bc_doit does not fill.
+inline Box
+mlndlap_bc_gdomain (Box const& domain, GpuArray<bool,AMREX_SPACEDIM> const& bflo,
+                    GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
+{
+    Box gdomain = domain;
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        if (! bflo[idim]) { gdomain.growLo(idim,1); }
+        if (! bfhi[idim]) { gdomain.growHi(idim,1); }
+    }
+    return gdomain;
+}
+
 template <typename T>
 void mlndlap_fillbc_cc (Box const& vbx, Array4<T> const& sigma, Box const& domain,
                         GpuArray<LinOpBCType, AMREX_SPACEDIM> bclo,
@@ -84,19 +108,8 @@ void mlndlap_applybc (Box const& vbx, Array4<T> const& phi, Box const& domain,
                       GpuArray<LinOpBCType, AMREX_SPACEDIM> bclo,
                       GpuArray<LinOpBCType, AMREX_SPACEDIM> bchi) noexcept
 {
-    GpuArray<bool,AMREX_SPACEDIM> bflo{{AMREX_D_DECL(bclo[0] == LinOpBCType::Neumann ||
-                                                     bclo[0] == LinOpBCType::inflow,
-                                                     bclo[1] == LinOpBCType::Neumann ||
-                                                     bclo[1] == LinOpBCType::inflow,
-                                                     bclo[2] == LinOpBCType::Neumann ||
-                                                     bclo[2] == LinOpBCType::inflow)}};
-    GpuArray<bool,AMREX_SPACEDIM> bfhi{{AMREX_D_DECL(bchi[0] == LinOpBCType::Neumann ||
-                                                     bchi[0] == LinOpBCType::inflow,
-                                                     bchi[1] == LinOpBCType::Neumann ||
-                                                     bchi[1] == LinOpBCType::inflow,
-                                                     bchi[2] == LinOpBCType::Neumann ||
-                                                     bchi[2] == LinOpBCType::inflow)}};
-    mlndlap_bc_doit(vbx, phi, domain, bflo, bfhi);
+    mlndlap_bc_doit(vbx, phi, domain, mlndlap_reflect_faces(bclo),
+                    mlndlap_reflect_faces(bchi));
 }
 
 }

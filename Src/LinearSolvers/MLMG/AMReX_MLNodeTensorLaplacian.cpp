@@ -261,6 +261,9 @@ MLNodeTensorLaplacian::smooth (int amrlev, int mglev, MultiFab& sol, const Multi
             Fsmooth(amrlev, mglev, sol, rhs);
             skip_fillboundary = false;
         }
+    }
+    // The FillBoundaryAndSync in applyBC synchronizes the nodes before each other Fsmooth.
+    if (niter > 0) {
         nodalSync(amrlev, mglev, sol);
     }
 }

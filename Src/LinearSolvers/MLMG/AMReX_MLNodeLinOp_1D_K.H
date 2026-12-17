@@ -4,36 +4,46 @@
 
 namespace amrex {
 
+// Fills ghost point (i,j,k), a node or a cell, if it is outside gdomain, by
+// copying from inside the domain across the faces flagged in bflo and bfhi.
+// It reads only points in gdomain, so they can be filled in any order.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_bc_node (int i, int j, int k, Array4<T> const& a, Box const& gdomain,
+                      Dim3 const& dlo, Dim3 const& dhi, int offset,
+                      GpuArray<bool,AMREX_SPACEDIM> const& bflo,
+                      GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
+{
+    if (! gdomain.contains(IntVect(i))) {
+        if (i == dlo.x-1 && bflo[0])
+        {
+            a(i,0,0) = a(i+1+offset, j, k);
+        }
+        else if (i == dhi.x+1 && bfhi[0])
+        {
+            a(i,0,0) = a(i-1-offset, j, k);
+        }
+    }
+}
+
 template <typename T>
 void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
                       GpuArray<bool,AMREX_SPACEDIM> const& bflo,
                       GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
 {
-    Box gdomain = domain;
-    int const idim = 0;
-    if (! bflo[idim]) { gdomain.growLo(idim,1); }
-    if (! bfhi[idim]) { gdomain.growHi(idim,1); }
+    Box const gdomain = mlndlap_bc_gdomain(domain, bflo, bfhi);
 
     if (gdomain.strictly_contains(vbx)) { return; }
 
     const int offset = domain.cellCentered() ? 0 : 1;
 
-    const auto dlo = domain.smallEnd(0);
-    const auto dhi = domain.bigEnd(0);
+    const auto dlo = amrex::lbound(domain);
+    const auto dhi = amrex::ubound(domain);
 
     Box const& sbox = amrex::grow(vbx,1);
     AMREX_HOST_DEVICE_FOR_3D(sbox, i, j, k,
     {
-        if (! gdomain.contains(IntVect(i))) {
-            if (i == dlo-1 && bflo[0])
-            {
-                a(i,0,0) = a(i+1+offset, j, k);
-            }
-            else if (i == dhi+1 && bfhi[0])
-            {
-                a(i,0,0) = a(i-1-offset, j, k);
-            }
-        }
+        mlndlap_bc_node(i, j, k, a, gdomain, dlo, dhi, offset, bflo, bfhi);
     });
 }
 

@@ -191,6 +191,9 @@ MLNodeLinOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
         Fsmooth(amrlev, mglev, sol, rhs);
         skip_fillboundary = false;
     }
+    if (niter > 0 && smoothNeedsNodalSync(amrlev, mglev)) {
+        nodalSync(amrlev, mglev, sol);
+    }
 }
 
 template <typename MF>
@@ -574,17 +577,60 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
         phi.FillBoundaryAndSync(geom.periodicity());
     }
 
-    if (m_coarsening_strategy == CoarseningStrategy::Sigma)
+    if (m_coarsening_strategy != CoarseningStrategy::Sigma) { return; }
+
+    const auto bflo = mlndlap_reflect_faces(this->LoBC());
+    const auto bfhi = mlndlap_reflect_faces(this->HiBC());
+    bool has_reflect = false;
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        has_reflect = has_reflect || bflo[idim] || bfhi[idim];
+    }
+    if (!has_reflect) { return; }
+
+    // Only the ghost nodes outside gdomain are filled. They are split into
+    // disjoint boxes, and their values come from nodes inside gdomain.
+    Box const gdomain = mlndlap_bc_gdomain(nd_domain, bflo, bfhi);
+    const int offset = nd_domain.cellCentered() ? 0 : 1;
+    const auto dlo = amrex::lbound(nd_domain);
+    const auto dhi = amrex::ubound(nd_domain);
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        Vector<Array4BoxTag<RT>> tags;
+        for (MFIter mfi(phi, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
+        {
+            Box const& sbox = amrex::grow(mfi.validbox(),1);
+            if (gdomain.contains(sbox)) { continue; }
+            auto const& fab = phi.array(mfi);
+            for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
+                tags.push_back(Array4BoxTag<RT>{.dfab = fab, .dbox = b});
+            }
+        }
+        ParallelFor(tags,
+        [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxTag<RT> const& tag) noexcept
+        {
+            mlndlap_bc_node(i, j, k, tag.dfab, gdomain, dlo, dhi, offset, bflo, bfhi);
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+    } else
+#endif
     {
-        const auto lobc = this->LoBC();
-        const auto hibc = this->HiBC();
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
+#pragma omp parallel
 #endif
         for (MFIter mfi(phi); mfi.isValid(); ++mfi)
         {
-            Array4<RT> const& fab = phi.array(mfi);
-            mlndlap_applybc(mfi.validbox(),fab,nd_domain,lobc,hibc);
+            Box const& sbox = amrex::grow(mfi.validbox(),1);
+            if (gdomain.contains(sbox)) { continue; }
+            auto const& fab = phi.array(mfi);
+            for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
+                amrex::LoopOnCpu(b, [&] (int i, int j, int k) noexcept
+                {
+                    mlndlap_bc_node(i, j, k, fab, gdomain, dlo, dhi, offset, bflo, bfhi);
+                });
+            }
         }
     }
 }

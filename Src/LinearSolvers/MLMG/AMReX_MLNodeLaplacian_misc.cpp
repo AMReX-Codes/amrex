@@ -590,7 +590,6 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
         }
-        this->nodalSync(amrlev, mglev, sol);
     }
     else
     {

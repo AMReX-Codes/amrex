@@ -97,6 +97,9 @@ public:
      * \param rhs    Right-hand side for the sweep.
      */
     void Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs) const final;
+    [[nodiscard]] bool smoothNeedsNodalSync (int /*amrlev*/, int /*mglev*/) const final {
+        return true;
+    }
 
     //! Enforce EB Dirichlet nodes by modifying the residual mask \p resmsk.
     void fixUpResidualMask (int amrlev, iMultiFab& resmsk) final;
