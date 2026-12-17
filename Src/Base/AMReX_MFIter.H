@@ -248,7 +248,6 @@ protected:
     DeviceSync device_sync;
     DeviceSync device_sync_pre{true};
     DeviceSync device_sync_post{true};
-    DeviceSync depth_counted{false}; //!< whether this MFIter incremented depth
 
 #ifdef AMREX_USE_GPU
     //! The loop on its GPU streams (Gpu::detail::StreamSequencer), opened by

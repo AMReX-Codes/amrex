@@ -271,12 +271,11 @@ MFIter::Finalize ()
         m_fa.reset(nullptr);
     }
 
-    if (depth_counted) {  // only on the master thread
-        depth_counted.flag = false;
 #ifdef AMREX_USE_OMP
-#pragma omp atomic update
+#pragma omp master
 #endif
-        --depth;
+    {
+        depth = 0;
     }
 }
 
@@ -287,15 +286,11 @@ MFIter::Initialize ()
 #pragma omp master
 #endif
     {
-        int d;
-#ifdef AMREX_USE_OMP
-#pragma omp atomic capture
-#endif
-        d = ++depth;
-        depth_counted.flag = true;
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(d == 1 || MFIter::allow_multiple_mfiters,
+        ++depth;
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(depth == 1 || MFIter::allow_multiple_mfiters,
             "Nested or multiple active MFIters is not supported by default.  This can be changed by calling MFIter::allowMultipleMFIters(true)");
     }
+
     if (flags & AllBoxes)  // a very special case
     {
         index_map    = &(fabArray->IndexArray());
