@@ -296,7 +296,14 @@ StreamManager::retire_wait_list ()
     std::deque<EventFrees> released;
     while (!pending.empty()) {
         auto err = AMREX_HIP_OR_CUDA(hipEventQuery, cudaEventQuery)(pending.front().event);
-        if (err == AMREX_HIP_OR_CUDA(hipErrorNotReady, cudaErrorNotReady)) { break; }
+        if (err == AMREX_HIP_OR_CUDA(hipErrorNotReady, cudaErrorNotReady)) {
+#if defined(AMREX_USE_HIP) && defined(HIP_VERSION_MAJOR) && (HIP_VERSION_MAJOR <= 6)
+            // ROCm 6 keeps every return code as the last error. Clear this one, so
+            // that a later AMREX_GPU_ERROR_CHECK does not report it.
+            (void)hipGetLastError();
+#endif
+            break;
+        }
         AMREX_HIP_OR_CUDA( AMREX_HIP_SAFE_CALL(err);, AMREX_CUDA_SAFE_CALL(err); )
         released.push_back(std::move(pending.front()));
         pending.pop_front();
