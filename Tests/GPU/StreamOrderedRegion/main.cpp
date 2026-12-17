@@ -56,6 +56,9 @@ using namespace amrex;
  *    OpenMP, two threads queue kernels and free their memory on the same
  *    stream, so that they release its wait list concurrently. Memory must
  *    not be freed before its kernel finishes, and none may be lost.
+ *
+ * 7. An MFIter loop run outside the launch region in a
+ *    Gpu::StreamOrderedRegion must see the GPU work queued before it.
  */
 
 namespace {
@@ -623,6 +626,50 @@ int test_retire_wait_list (Long iters_per_ms, int nthreads)
 
 }
 
+// Queues a slow kernel that writes mf (in pinned memory), then reads mf on
+// the host in an MFIter loop outside the launch region, with no explicit wait.
+int test_host_loop (Long iters_per_ms, bool warmup = false)
+{
+    BoxArray ba(Box(IntVect(0), IntVect(7)));
+    ba.maxSize(4);
+    MultiFab mf(ba, DistributionMapping(ba), 1, 0, MFInfo().SetArena(The_Pinned_Arena()));
+    mf.setVal(0.0);
+    Gpu::DeviceVector<unsigned> sink(1, 0);
+    auto* pk = sink.data();
+    const Long long_wait = warmup ? 0 : 50 * iters_per_ms;
+    Gpu::synchronize();
+
+    Long nstale = 0;
+    {
+        Gpu::StreamOrderedRegion stream_ordered;
+        amrex::single_task([=] AMREX_GPU_DEVICE () { pk[0] = spin(long_wait); });
+        auto const& ma = mf.arrays();
+        ParallelFor(mf, [=] AMREX_GPU_DEVICE (int b, int i, int j, int k)
+        {
+            ma[b](i,j,k) = 1.0;
+        });
+        Gpu::LaunchSafeGuard lsg(false);
+        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+            auto const& a = mf.const_array(mfi);
+            amrex::LoopOnCpu(mfi.validbox(), [&] (int i, int j, int k)
+            {
+                if (a(i,j,k) != 1.0) { ++nstale; }
+            });
+        }
+    }
+    Gpu::synchronize();
+    if (warmup) { return 0; }
+
+    ParallelDescriptor::ReduceLongSum(nstale);
+    if (nstale > 0) {
+        amrex::Print() << "FAIL MFIter loop outside the launch region: " << nstale
+                       << " values read before the kernel finished\n";
+        return 1;
+    }
+    amrex::Print() << "PASS MFIter loop outside the launch region\n";
+    return 0;
+}
+
 int main (int argc, char* argv[])
 {
     int nfail = 0;
@@ -635,6 +682,8 @@ int main (int argc, char* argv[])
         const Long iters_per_ms = spin_iters_per_ms();
 
         // These also run with one GPU stream.
+        test_host_loop(iters_per_ms, true);
+        nfail += test_host_loop(iters_per_ms);
         nfail += test_retire_wait_list(iters_per_ms, 1);
 #ifdef AMREX_USE_OMP
         if (OpenMP::get_max_threads() < 2) {

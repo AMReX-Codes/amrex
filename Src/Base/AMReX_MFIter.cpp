@@ -399,8 +399,9 @@ MFIter::openLoopStreams () const
         // The loop is kept in program order. If it does not synchronize the
         // host, its streams wait on the GPU for the work queued before the
         // loop, and the work queued after it waits for them. Outside the
-        // launch region the body queues no kernels, so the loop stays on the
-        // current stream.
+        // launch region the loop stays on the current stream, and the host
+        // waits for it because the body accesses the data on the host.
+        if (!launch) { Gpu::detail::theStreamSequencer().await(); }
         info.max_width = launch ? streams : 1;
         info.fork = (device_sync && device_sync_pre) ? Edge::Host : Edge::Gpu;
         info.join = (device_sync && device_sync_post) ? Edge::Host : Edge::Gpu;
