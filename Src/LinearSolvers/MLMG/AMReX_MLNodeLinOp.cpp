@@ -140,6 +140,26 @@ MLNodeLinOpT<MF>::solutionResidual (int amrlev, MF& resid, MF& x, const MF& b,
     apply(amrlev, mglev, resid, x, BCMode::Inhomogeneous, StateMode::Solution);
 
     const iMultiFab& dmsk = *m_dirichlet_mask[amrlev][0];
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && resid.isFusingCandidate()) {
+        auto const& resma = resid.arrays();
+        auto const& bma = b.const_arrays();
+        auto const& dma = dmsk.const_arrays();
+        ParallelFor(resid, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k, int n) noexcept
+        {
+            if (dma[bno](i,j,k)) {
+                resma[bno](i,j,k,n) = 0.0;
+            } else {
+                resma[bno](i,j,k,n) = bma[bno](i,j,k,n) - resma[bno](i,j,k,n);
+            }
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -717,6 +737,29 @@ MLNodeLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
     const int refratio = this->AMRRefRatio(famrlev-1);
 
     AMREX_ALWAYS_ASSERT(refratio == 2 || refratio == 4);
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate()) {
+        auto const& fma = fine.arrays();
+        auto const& cma = crse.const_arrays();
+        if (refratio == 2) {
+            ParallelFor(fine, nghost, ncomp,
+            [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k, int n) noexcept
+            {
+                mlmg_lin_nd_interp_r2(i,j,k,n,fma[bno],cma[bno]);
+            });
+        } else {
+            ParallelFor(fine, nghost, ncomp,
+            [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k, int n) noexcept
+            {
+                mlmg_lin_nd_interp_r4(i,j,k,n,fma[bno],cma[bno]);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -790,6 +833,22 @@ MLNodeLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
         cfine.ParallelCopy(crse, 0, 0, ncomp, 0, 0, crse_geom.periodicity());
         cmf = & cfine;
     }
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate()) {
+        auto const& fma = fine.arrays();
+        auto const& cma = cmf->const_arrays();
+        ParallelFor(fine, IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k, int n) noexcept
+        {
+            mlmg_lin_nd_interp_r2(i,j,k,n,fma[bno],cma[bno]);
+        });
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
