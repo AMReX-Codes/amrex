@@ -353,8 +353,25 @@ StreamManager::free_async (Arena* arena, void* mem) {
 Vector<std::pair<Arena*, void*>>
 StreamManager::take_wait_list () {
     decltype(m_free_wait_list) taken{};
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_free_wait_list.swap(taken);
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    decltype(m_event_frees) event_frees{};
+#endif
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_free_wait_list.swap(taken);
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+        m_event_frees.swap(event_frees);
+#endif
+    }
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    // The lists retired behind an event go with the rest: the stream that
+    // takes them is ordered after this one.
+    for (auto& ef : event_frees) {
+        AMREX_HIP_OR_CUDA( AMREX_HIP_SAFE_CALL(hipEventDestroy(ef.event));,
+                           AMREX_CUDA_SAFE_CALL(cudaEventDestroy(ef.event)); )
+        taken.insert(taken.end(), ef.frees.begin(), ef.frees.end());
+    }
+#endif
     return taken;
 }
 
