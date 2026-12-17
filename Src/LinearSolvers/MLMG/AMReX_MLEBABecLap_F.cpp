@@ -769,4 +769,99 @@ MLEBABecLap::FFlux (int amrlev, const MFIter& mfi, const Array<FArrayBox*,AMREX_
     }
 }
 
+void
+MLEBABecLap::FFluxReg (int crse_amrlev, const MultiFab& crse_sol, const MultiFab& fine_sol) const
+{
+    if (!Gpu::inLaunchRegion() || m_phi_loc == Location::CellCentroid) {
+        MLCellLinOp::FFluxReg(crse_amrlev, crse_sol, fine_sol);
+        return;
+    }
+
+    BL_PROFILE("MLEBABecLap::FFluxReg()");
+
+    auto& fluxreg = m_fluxreg[crse_amrlev];
+    const int ncomp = getNComp();
+    const bool beta_on_centroid = (m_beta_loc == Location::FaceCentroid);
+
+    for (int ilev = 0; ilev < 2; ++ilev) {
+        const int amrlev = crse_amrlev + ilev;
+        const MultiFab& sol = (ilev == 0) ? crse_sol : fine_sol;
+
+        const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(m_factory[amrlev][0].get());
+        const FabArray<EBCellFlagFab>* flags = (factory) ? &(factory->getMultiEBCellFlagFab()) : nullptr;
+
+        // Per-box kernel choice as in FFlux
+        Vector<int> htype(sol.local_size(), static_cast<int>(FabType::regular));
+        if (flags) {
+            for (MFIter mfi(sol); mfi.isValid(); ++mfi) {
+                if ((ilev == 0) ? fluxreg.CrseHasWork(mfi) : fluxreg.FineHasWork(mfi)) {
+                    htype[mfi.LocalIndex()] = static_cast<int>((*flags)[mfi].getType(mfi.validbox()));
+                }
+            }
+        }
+        Gpu::AsyncArray<int> dtype(htype.data(), htype.size());
+        int const* ptype = dtype.data();
+
+        const Real* dxinv = m_geom[amrlev][0].InvCellSize();
+        GpuArray<Real,AMREX_SPACEDIM> dh{AMREX_D_DECL(m_b_scalar*dxinv[0],
+                                                     m_b_scalar*dxinv[1],
+                                                     m_b_scalar*dxinv[2])};
+        auto const& phi = sol.const_arrays();
+        AMREX_D_TERM(auto const& bx = m_b_coeffs[amrlev][0][0].const_arrays();,
+                     auto const& by = m_b_coeffs[amrlev][0][1].const_arrays();,
+                     auto const& bz = m_b_coeffs[amrlev][0][2].const_arrays(););
+        GpuArray<MultiArray4<Real const>,AMREX_SPACEDIM> ap{}, fc{};
+        if (factory) {
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                ap[idim] = factory->getAreaFrac()[idim]->const_arrays();
+                fc[idim] = factory->getFaceCent()[idim]->const_arrays();
+            }
+        }
+        auto const& msk = m_cc_mask[amrlev][0].const_arrays();
+
+        // Same kernels as FFlux, called on one face of component n.
+        auto f = [=] AMREX_GPU_DEVICE (int b, int dir, int i, int j, int k, int n)
+        {
+            Real r = 0;
+            if (ptype[b] == static_cast<int>(FabType::covered)) { return r; }
+            Array4<Real> fa(&r, Dim3{.x=i, .y=j, .z=k},
+                            Dim3{.x=i+1, .y=j+1, .z=k+1}, 1);
+            const IntVect iv(AMREX_D_DECL(i,j,k));
+            const Box fbx(iv,iv);
+            Array4<Real const> s(phi[b], n, 1);
+            if (ptype[b] == static_cast<int>(FabType::regular)) {
+                AMREX_D_TERM(if (dir == 0) {
+                                 mlabeclap_flux_x(fbx, fa, s, Array4<Real const>(bx[b],n,1), dh[0], 1);
+                             },
+                             else if (dir == 1) {
+                                 mlabeclap_flux_y(fbx, fa, s, Array4<Real const>(by[b],n,1), dh[1], 1);
+                             },
+                             else {
+                                 mlabeclap_flux_z(fbx, fa, s, Array4<Real const>(bz[b],n,1), dh[2], 1);
+                             })
+            } else {
+                AMREX_D_TERM(if (dir == 0) {
+                                 mlebabeclap_flux_x(fbx, fa, ap[0][b], fc[0][b], s, Array4<Real const>(bx[b],n,1),
+                                                    msk[b], dh[0], 0, 1, fbx, beta_on_centroid, false);
+                             },
+                             else if (dir == 1) {
+                                 mlebabeclap_flux_y(fbx, fa, ap[1][b], fc[1][b], s, Array4<Real const>(by[b],n,1),
+                                                    msk[b], dh[1], 0, 1, fbx, beta_on_centroid, false);
+                             },
+                             else {
+                                 mlebabeclap_flux_z(fbx, fa, ap[2][b], fc[2][b], s, Array4<Real const>(bz[b],n,1),
+                                                    msk[b], dh[2], 0, 1, fbx, beta_on_centroid, false);
+                             })
+            }
+            return r;
+        };
+        const Real* dx = m_geom[amrlev][0].CellSize();
+        if (ilev == 0) {
+            fluxreg.CrseAdd(f, dx, Real(1.0), 0, ncomp);
+        } else {
+            fluxreg.FineAdd(f, dx, Real(1.0), 0, ncomp);
+        }
+    }
+}
+
 }

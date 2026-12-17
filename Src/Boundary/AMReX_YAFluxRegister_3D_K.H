@@ -6,12 +6,12 @@
 
 namespace amrex {
 
-template <typename T>
+template <typename T, typename F>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void yafluxreg_crseadd (Box const& bx, Array4<T> const& d, Array4<int const> const& flag,
-                        Array4<T const> const& fx,
-                        Array4<T const> const& fy,
-                        Array4<T const> const& fz,
+                        F const& fx,
+                        F const& fy,
+                        F const& fz,
                         T dtdx, T dtdy, T dtdz, int nc) noexcept
 {
     auto const lo = amrex::lbound(bx);
@@ -58,9 +58,9 @@ void yafluxreg_crseadd (Box const& bx, Array4<T> const& d, Array4<int const> con
     }}}
 }
 
-template <typename T>
+template <typename T, typename F>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void yafluxreg_fineadd (Box const& bx, Array4<T> const& d, Array4<T const> const& f,
+void yafluxreg_fineadd (Box const& bx, Array4<T> const& d, F const& f,
                         T dtdx, int nc, int dirside, Dim3 const& rr) noexcept
 {
     const auto lo = amrex::lbound(bx);

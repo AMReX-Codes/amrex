@@ -130,6 +130,9 @@ public:
                         const Array<FAB*,AMREX_SPACEDIM>& flux,
                         const FAB& sol, Location loc, int face_only=0) const final;
 
+    //! Add the coarse/fine boundary fluxes to the flux register in one pass per level.
+    void FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const final;
+
     //! Divide \p mf by the diagonal of the operator (used by CG-family bottom solvers).
     void normalize (int amrlev, int mglev, MF& mf) const final;
 
@@ -1204,6 +1207,71 @@ MLPoissonT<MF>::FFlux (int amrlev, const MFIter& mfi,
         }
     }
 #endif
+}
+
+template <typename MF>
+void
+MLPoissonT<MF>::FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const
+{
+#ifdef AMREX_USE_GPU
+    if (Gpu::notInLaunchRegion()) {
+        MLCellLinOpT<MF>::FFluxReg(crse_amrlev, crse_sol, fine_sol);
+        return;
+    }
+#endif
+
+    BL_PROFILE("MLPoisson::FFluxReg()");
+
+    auto& fluxreg = this->m_fluxreg[crse_amrlev];
+    const int hidden_dir = this->hiddenDirection();
+#if (AMREX_SPACEDIM != 3)
+    const bool has_metric_term = this->m_has_metric_term;
+#endif
+
+    for (int ilev = 0; ilev < 2; ++ilev) {
+        const int amrlev = crse_amrlev + ilev;
+        const Real* dxinv = this->m_geom[amrlev][0].InvCellSize();
+        GpuArray<RT,AMREX_SPACEDIM> fac{AMREX_D_DECL(RT(dxinv[0]), RT(dxinv[1]), RT(dxinv[2]))};
+#if (AMREX_SPACEDIM != 3)
+        const RT dx = RT(this->m_geom[amrlev][0].CellSize(0));
+        const RT probxlo = RT(this->m_geom[amrlev][0].ProbLo(0));
+#endif
+        auto const& sol = (ilev == 0) ? crse_sol.const_arrays() : fine_sol.const_arrays();
+        // Same kernels as FFlux, called on one face. The flux is zero in the hidden direction.
+        auto f = [=] AMREX_GPU_DEVICE (int b, int dir, int i, int j, int k, int)
+        {
+            RT r = 0;
+            Array4<RT> fa(&r, Dim3{.x=i, .y=j, .z=k},
+                          Dim3{.x=i+1, .y=j+1, .z=k+1}, 1);
+            const IntVect iv(AMREX_D_DECL(i,j,k));
+            const Box bx(iv, iv);
+            if (dir == hidden_dir) { return r; }
+#if (AMREX_SPACEDIM == 3)
+            if (dir == 0) {
+                mlpoisson_flux_x(bx, fa, sol[b], fac[0]);
+            } else if (dir == 1) {
+                mlpoisson_flux_y(bx, fa, sol[b], fac[1]);
+            } else {
+                mlpoisson_flux_z(bx, fa, sol[b], fac[2]);
+            }
+#else
+            if (has_metric_term) {
+                AMREX_D_TERM(if (dir == 0) { mlpoisson_flux_x_m(bx, fa, sol[b], fac[0], dx, probxlo); },
+                             else { mlpoisson_flux_y_m(bx, fa, sol[b], fac[1], dx, probxlo); },)
+            } else {
+                AMREX_D_TERM(if (dir == 0) { mlpoisson_flux_x(bx, fa, sol[b], fac[0]); },
+                             else { mlpoisson_flux_y(bx, fa, sol[b], fac[1]); },)
+            }
+#endif
+            return r;
+        };
+        const Real* dx_lev = this->m_geom[amrlev][0].CellSize();
+        if (ilev == 0) {
+            fluxreg.CrseAdd(f, dx_lev, Real(1.0), 0, 1);
+        } else {
+            fluxreg.FineAdd(f, dx_lev, Real(1.0), 0, 1);
+        }
+    }
 }
 
 template <typename MF>

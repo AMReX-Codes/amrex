@@ -495,6 +495,13 @@ public:
                         const FAB& sol, Location loc, int face_only=0) const = 0;
 
     /**
+     * \brief Add the coarse/fine boundary fluxes of \p crse_sol on AMR level
+     * \p crse_amrlev and of \p fine_sol on level \p crse_amrlev+1 to the
+     * flux register used by reflux. The default calls FFlux box by box.
+     */
+    virtual void FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const;
+
+    /**
      * \brief Optional hook for adding inhomogeneous Neumann contributions.
      *
      * Default implementation is a no-op; derived classes override if needed.  The
@@ -2186,6 +2193,24 @@ MLCellLinOpT<MF>::reflux (int crse_amrlev, MF& res, const MF& crse_sol, const MF
     auto& fluxreg = m_fluxreg[crse_amrlev];
     fluxreg.reset();
 
+    const int fine_amrlev = crse_amrlev+1;
+
+    const int mglev = 0;
+    applyBC(fine_amrlev, mglev, fine_sol, BCMode::Inhomogeneous, StateMode::Solution,
+            m_bndry_sol[fine_amrlev].get());
+
+    FFluxReg(crse_amrlev, crse_sol, fine_sol);
+
+    fluxreg.Reflux(res);
+    this->applyOverset(crse_amrlev, res);
+}
+
+template <typename MF>
+void
+MLCellLinOpT<MF>::FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const
+{
+    auto& fluxreg = m_fluxreg[crse_amrlev];
+
     const int ncomp = this->getNComp();
 
     const int fine_amrlev = crse_amrlev+1;
@@ -2193,10 +2218,6 @@ MLCellLinOpT<MF>::reflux (int crse_amrlev, MF& res, const MF& crse_sol, const MF
     Real dt = Real(1.0);
     const Real* crse_dx = this->m_geom[crse_amrlev][0].CellSize();
     const Real* fine_dx = this->m_geom[fine_amrlev][0].CellSize();
-
-    const int mglev = 0;
-    applyBC(fine_amrlev, mglev, fine_sol, BCMode::Inhomogeneous, StateMode::Solution,
-            m_bndry_sol[fine_amrlev].get());
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.EnableTiling().SetDynamic(true); }
@@ -2240,9 +2261,6 @@ MLCellLinOpT<MF>::reflux (int crse_amrlev, MF& res, const MF& crse_sol, const MF
             }
         }
     }
-
-    fluxreg.Reflux(res);
-    this->applyOverset(crse_amrlev, res);
 }
 
 template <typename MF>
