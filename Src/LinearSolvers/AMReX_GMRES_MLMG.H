@@ -204,7 +204,16 @@ auto GMRESMLMGT<MF>::makeVecLHS () const -> VEC
 template <typename MF>
 auto GMRESMLMGT<MF>::norm2 (VEC const& mf) const -> RT
 {
-    return m_linop->norm2Precond(GetVecOfConstPtrs(mf));
+    auto r = m_linop->norm2Precond(GetVecOfConstPtrs(mf));
+    // The one-cycle MLMG preconditioner does not check its input.
+    if (!amrex::isfinite(r)) {
+        if (m_mlmg->throw_exception) {
+            throw typename MLMGT<MF>::error("GMRESMLMG: rhs or residual is not finite");
+        } else {
+            amrex::Abort("GMRESMLMG: rhs or residual is not finite");
+        }
+    }
+    return r;
 }
 
 template <typename MF>
