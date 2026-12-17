@@ -564,15 +564,15 @@ MLTerrainPoisson::applyBC (int amrlev, int mglev, MultiFab& in, BCMode /*bc_mode
     if (!tags.is_defined()) {
         // Disjoint ghost regions outside non-periodic domain faces.  On the CPU they are cut
         // into tiles, which the threads share.
-        Vector<BCTag> vtags;
+        Vector<LocalIndexBoxTag> vtags;
         auto add_tag = [&vtags] (Box const& b, int li)
         {
             if (TilingIfNotGPU()) {
                 for (Box const& c : BoxList(b, FabArrayBase::mfiter_tile_size)) {
-                    vtags.push_back(BCTag{.bx = c, .local_index = li});
+                    vtags.push_back(LocalIndexBoxTag{.local_index = li, .bx = c});
                 }
             } else {
-                vtags.push_back(BCTag{.bx = b, .local_index = li});
+                vtags.push_back(LocalIndexBoxTag{.local_index = li, .bx = b});
             }
         };
         for (MFIter mfi(in); mfi.isValid(); ++mfi) {
@@ -598,7 +598,7 @@ MLTerrainPoisson::applyBC (int amrlev, int mglev, MultiFab& in, BCMode /*bc_mode
     if (tags.ntags > 0) {
         auto const& ma = in.arrays();
         // Reflect across every non-periodic domain face the cell is outside of.
-        ParallelFor(tags, [=] AMREX_GPU_DEVICE (int i, int j, int k, BCTag const& tag)
+        ParallelFor(tags, [=] AMREX_GPU_DEVICE (int i, int j, int k, LocalIndexBoxTag const& tag)
         {
             IntVect const iv(AMREX_D_DECL(i,j,k));
             IntVect im = iv;
