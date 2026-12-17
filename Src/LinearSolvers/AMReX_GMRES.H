@@ -3,6 +3,7 @@
 #include <AMReX_Config.H>
 
 #include <AMReX_BLProfiler.H>
+#include <AMReX_Math.H>
 #include <AMReX_Print.H>
 #include <AMReX_TableData.H>
 #include <AMReX_Vector.H>
@@ -323,6 +324,9 @@ void GMRES<V,M>::cycle (V& a_xx, int& a_status, int& a_itcount, RT& a_rnorm0, in
     BL_PROFILE("GMRES::cycle()");
 
     m_res = m_linop->norm2(m_vv[0]);
+    if (!amrex::isfinite(m_res)) {
+        amrex::Abort("GMRES: rhs or residual is not finite");
+    }
     m_grs[0] = m_res;
 
     if (m_res == RT(0.0)) {
@@ -368,6 +372,9 @@ void GMRES<V,M>::cycle (V& a_xx, int& a_status, int& a_itcount, RT& a_rnorm0, in
         gram_schmidt_orthogonalization(it);
 
         auto tt = m_linop->norm2(vv_it1);
+        if (!amrex::isfinite(tt)) {
+            amrex::Abort("GMRES: residual is not finite");
+        }
 
         auto const sml = RT((sizeof(RT) == 8) ? 1.e-99 : 1.e-30);
         bool happyend = (tt < sml);

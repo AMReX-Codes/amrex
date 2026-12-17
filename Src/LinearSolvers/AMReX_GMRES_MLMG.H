@@ -267,7 +267,6 @@ void GMRESMLMGT<MF>::precond (VEC& lhs, VEC const& rhs) const
 {
     if (m_use_precond) {
         m_mlmg->setPrecondIter(m_precond_niters);
-        setToZero(lhs);
         m_mlmg->precond(GetVecOfPtrs(lhs), GetVecOfConstPtrs(rhs), 0, 0);
     } else {
         for (int ilev = 0; ilev < m_nlevels; ++ilev) {
