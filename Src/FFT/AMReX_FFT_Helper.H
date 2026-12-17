@@ -1132,11 +1132,6 @@ struct Plan
     }
 
     /**
-     * \brief Release GPU scratch allocated via alloc_scratch_space().
-     */
-    static void free_scratch_space (void* p) { The_Arena()->free(p); }
-
-    /**
      * \brief Fill the scratch buffer with the FFT input of an R2R transform.
      *
      * \param pbuf Destination buffer (scratch).
@@ -1447,7 +1442,7 @@ struct Plan
 #endif
         } else {
             Gpu::streamSynchronize();
-            free_scratch_space(pscratch);
+            The_Arena()->free(pscratch);
 #if defined(AMREX_USE_CUDA)
             The_Arena()->free(work_area);
 #endif
