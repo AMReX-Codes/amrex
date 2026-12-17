@@ -2013,7 +2013,8 @@ depend on (e.g., it fills a cache they share), call
 :cpp:`Gpu::orderLoopStreamsAfterCurrent()` after queuing it.  Code that
 selects streams itself with :cpp:`Gpu::Device::setStreamIndex` has to order
 them itself, and so does code that hands data to a library that runs on its
-own stream.
+own stream or that uses an external stream (see
+:ref:`sec:gpu:external-streams`).
 
 .. highlight:: c++
 
@@ -2132,6 +2133,11 @@ Limitations and best practices:
   stream regions, or across an external stream and AMReX stream 0, is not
   supported.  If a reduction is launched inside an external-stream region,
   read its final value before leaving that region.
+* When an external stream is involved, it is up to the application to
+  synchronize it where needed.  AMReX does not order the work on an external
+  stream with the work on its own streams, also in a
+  :cpp:`Gpu::StreamOrderedRegion`, and loops do not wait for the external
+  stream before their first iteration.
 * Make sure the external stream remains valid for the duration of the override.
   Destroying it before the RAII guard goes out of scope is undefined behavior.
 * Using :cpp:`ExternalStreamSync::No` transfers synchronization responsibility
