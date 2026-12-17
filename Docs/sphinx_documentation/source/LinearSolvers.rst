@@ -1663,6 +1663,15 @@ setup of a matrix, in serial builds too: afterwards its entries can no longer be
 changed with :cpp:`setVal`, :cpp:`sortCSR` or the pointers from
 :cpp:`data`, :cpp:`columnIndex` and :cpp:`rowOffset`.
 
+After that, :cpp:`updateValues(mat)` gives the matrix new values without
+changing its sparsity pattern, e.g., for a Jacobian reassembled in every
+Newton iteration. Here ``mat`` points to one value per entry of the local
+rows, row by row and sorted by column within each row; it must be in GPU
+memory in GPU builds. Call it on all processes. It is not available for a
+matrix defined with ``CsrValid{false}``. Smoothers on the matrix use the new
+values from their next application on, and an :cpp:`AlgMG` solver on it
+keeps its hierarchy as it does after :cpp:`updateMatrix`.
+
 Utilities in ``AMReX_SpMatUtil.H`` include :cpp:`IdentityMatrix`,
 :cpp:`RandomMatrix` and :cpp:`almostEqual` for tests. See
 ``Tests/Algebra`` for examples.
