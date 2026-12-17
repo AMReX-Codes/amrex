@@ -726,9 +726,7 @@ YAFluxRegisterT<MF>::CrseAdd (F const& f, const Real* dx, Real dt, int destcomp,
         auto fdir = [=] (int dir) {
             return [=] (int ii, int jj, int kk, int n) { return f(li, dir, ii, jj, kk, n); };
         };
-        amrex::ignore_unused(j,k);
-        const IntVect iv(AMREX_D_DECL(i,j,k));
-        yafluxreg_crseadd(Box(iv,iv), Array4<T>(dst[li],destcomp), flag[li],
+        yafluxreg_crseadd(i, j, k, Array4<T>(dst[li],destcomp), flag[li],
                           AMREX_D_DECL(fdir(0),fdir(1),fdir(2)),
                           AMREX_D_DECL(dtdx,dtdy,dtdz), numcomp);
     });
@@ -779,9 +777,7 @@ YAFluxRegisterT<MF>::FineAdd (F const& f, const Real* dx, Real dt, int destcomp,
     {
         const int fli = tag.fli;
         const int dir = tag.dirside/2;
-        amrex::ignore_unused(j,k);
-        const IntVect iv(AMREX_D_DECL(i,j,k));
-        yafluxreg_fineadd(Box(iv,iv), Array4<T>(dst[tag.li],destcomp),
+        yafluxreg_fineadd(i, j, k, Array4<T>(dst[tag.li],destcomp),
                           [=] (int ii, int jj, int kk, int n) { return f(fli, dir, ii, jj, kk, n); },
                           dtdx[dir], numcomp, tag.dirside, rr);
     });
