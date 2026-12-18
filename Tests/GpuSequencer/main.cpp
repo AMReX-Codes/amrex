@@ -233,7 +233,7 @@ private:
                 m_mode == Mode::Ordered ? (pick(2) ? Gpu::detail::StreamEdge::Gpu
                                                    : Gpu::detail::StreamEdge::Host)
                 : (m_mode == Mode::Default ? Gpu::detail::StreamEdge::Host
-                                           : Gpu::detail::StreamEdge::None));
+                                           : Gpu::detail::StreamEdge::Unordered));
         }
     }
 
@@ -258,9 +258,9 @@ private:
             info.ordered = false;
             info.shared = false;
             info.fork = (m_mode == Mode::Default && multi) ? Gpu::detail::StreamEdge::Host
-                                                           : Gpu::detail::StreamEdge::None;
+                                                           : Gpu::detail::StreamEdge::Unordered;
             info.join = (m_mode == Mode::Default) ? Gpu::detail::StreamEdge::Host
-                                                  : Gpu::detail::StreamEdge::None;
+                                                  : Gpu::detail::StreamEdge::Unordered;
         }
         const int id = ++m_nloops;
         const Path outer = m_path;

@@ -45,7 +45,7 @@ StreamIter::init () noexcept // NOLINT
     // loop that is not thread-safe uses one stream.
     const bool ordered = Gpu::inStreamOrderedRegion();
     const auto edge = m_sync ? detail::StreamEdge::Host
-                             : (ordered ? detail::StreamEdge::Gpu : detail::StreamEdge::None);
+                             : (ordered ? detail::StreamEdge::Gpu : detail::StreamEdge::Unordered);
 #ifdef AMREX_USE_OMP
     const bool in_team = omp_in_parallel() && omp_get_num_threads() > 1;
 #else

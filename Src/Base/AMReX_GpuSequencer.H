@@ -73,9 +73,9 @@ public:
  * \brief How the work on two streams is put in order.
  */
 enum class StreamEdge {
-    Host, //!< The host waits for the earlier work.
-    Gpu,  //!< The later stream waits on the GPU; the host does not wait.
-    None  //!< The work is not put in order. The caller is responsible for it.
+    Host,     //!< The host waits for the earlier work.
+    Gpu,      //!< The later stream waits on the GPU; the host does not wait.
+    Unordered //!< The work is not put in order. The caller is responsible for it.
 };
 
 /**
@@ -150,7 +150,7 @@ private:
  * The invariant holds as long as every fork and join uses StreamEdge::Host
  * or StreamEdge::Gpu. A loop outside a Gpu::StreamOrderedRegion that does not
  * synchronize the host (MFItInfo::DisableDeviceSync, Gpu::NoSyncRegion) uses
- * StreamEdge::None, as it always has: its streams are not ordered, and the
+ * StreamEdge::Unordered, as it always has: its streams are not ordered, and the
  * caller is responsible for the order of its work.
  *
  * All functions are thread-safe. Every thread has its own current stream,
@@ -200,7 +200,7 @@ public:
      * one. With one lane, the lane of an ordered loop is the origin itself
      * and nothing has to be ordered. Otherwise the lanes are the pool streams
      * 0 .. width-1 and are ordered after the work queued so far on the origin
-     * (unless the fork edge is StreamEdge::None). The current stream does not
+     * (unless the fork edge is StreamEdge::Unordered). The current stream does not
      * change until lane() is called.
      */
     void fork (LoopStreams& streams, ForkInfo const& info);
@@ -215,7 +215,7 @@ public:
      * The origin is ordered after the lanes. With StreamEdge::Host, the host
      * waits for every lane (also for a loop with one lane). With
      * StreamEdge::Gpu, frees deferred to the lanes are handed to the origin.
-     * With StreamEdge::None, nothing is ordered. Does nothing if \p streams is
+     * With StreamEdge::Unordered, nothing is ordered. Does nothing if \p streams is
      * not open.
      */
     void join (LoopStreams& streams);
@@ -226,7 +226,7 @@ public:
      *
      * For work queued in one iteration that other iterations depend on, such
      * as filling a cache that is shared by the iterations. Does nothing if no
-     * open loop has more than one lane, or if \p edge is StreamEdge::None.
+     * open loop has more than one lane, or if \p edge is StreamEdge::Unordered.
      */
     void orderLoopStreamsAfterCurrent (StreamEdge edge);
 

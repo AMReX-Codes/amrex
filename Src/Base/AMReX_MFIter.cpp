@@ -411,8 +411,8 @@ MFIter::openLoopStreams () const
         // loop that does not synchronize is not ordered.
         info.max_width = streams;
         info.fork = (launch && device_sync && device_sync_pre && !all_boxes &&
-                     streams > 1 && nitems > 1) ? Edge::Host : Edge::None;
-        info.join = (device_sync && device_sync_post) ? Edge::Host : Edge::None;
+                     streams > 1 && nitems > 1) ? Edge::Host : Edge::Unordered;
+        info.join = (device_sync && device_sync_post) ? Edge::Host : Edge::Unordered;
     }
     Gpu::detail::theStreamSequencer().fork(m_loop_streams, info);
     // Outside a Gpu::StreamOrderedRegion, an AllBoxes loop starts on the

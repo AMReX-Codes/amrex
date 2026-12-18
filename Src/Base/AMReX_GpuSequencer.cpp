@@ -104,7 +104,7 @@ StreamSequencer::orderLoopStreamsAfterCurrent (StreamEdge edge)
             lanes[n++] = s;
         }
     }
-    if (n == 0 || edge == StreamEdge::None) { return; }
+    if (n == 0 || edge == StreamEdge::Unordered) { return; }
     if (edge == StreamEdge::Host) {
         be.wait(cur);
     } else {
@@ -137,7 +137,7 @@ orderLoopStreamsAfterCurrent () noexcept
     using detail::StreamEdge;
     detail::theStreamSequencer().orderLoopStreamsAfterCurrent(
         inStreamOrderedRegion() ? StreamEdge::Gpu
-        : (inNoSyncRegion() ? StreamEdge::None : StreamEdge::Host));
+        : (inNoSyncRegion() ? StreamEdge::Unordered : StreamEdge::Host));
 #endif
 }
 
