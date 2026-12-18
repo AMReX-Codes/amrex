@@ -97,6 +97,9 @@ public:
     [[nodiscard]] bool supportsMixedPrecision () const override {
         return typeid(*this) == typeid(MLALaplacianT<MF>);
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLALaplacianT<MF>);
+    }
     //! True if level \p amrlev is singular.
     [[nodiscard]] bool isSingular (int amrlev) const final { return m_is_singular[amrlev]; }
     //! Shortcut for the coarsest level singular flag.

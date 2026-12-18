@@ -169,6 +169,9 @@ public:
     [[nodiscard]] bool supportsMixedPrecision () const override {
         return typeid(*this) == typeid(MLTensorOpT<MF>);
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLTensorOpT<MF>);
+    }
 
     [[nodiscard]] bool isSingular (int /*armlev*/) const final { return false; }
     [[nodiscard]] bool isBottomSingular () const final { return false; }

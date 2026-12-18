@@ -815,6 +815,20 @@ public:
     [[nodiscard]] virtual bool supportsAlgMG () const { return false; }
 
     /**
+     * \brief True if MLMG::solve() may run this operator in a
+     * Gpu::StreamOrderedRegion (see MLMG::setNoGpuSync()).
+     *
+     * There, MFIter loops do not make the host wait for the GPU.  An operator
+     * that reads GPU results on the host, or hands GPU data to another stream,
+     * a library or MPI, must call Gpu::streamSynchronize() first.
+     * Temporaries it creates and destroys inside solve() must come from
+     * The_Async_Arena() or be freed with Gpu::freeAsync (e.g., an Elixir).
+     * AMReX's operators return true for their own class only; a derived
+     * class returns true by overriding this function.
+     */
+    [[nodiscard]] virtual bool supportsNoGpuSync () const { return false; }
+
+    /**
      * \brief True if the operator supports MG levels coarsened in any subset
      * of directions. Then MLMG coarsens stretched cells only in their short
      * directions until they are nearly cubic.

@@ -181,6 +181,9 @@ public:
     [[nodiscard]] bool supportsMixedPrecision () const override {
         return typeid(*this) == typeid(MLABecLaplacianT<MF>);
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLABecLaplacianT<MF>);
+    }
     //! Query whether AMR level \p amrlev is singular (null space present).
     [[nodiscard]] bool isSingular (int amrlev) const override { return m_is_singular[amrlev]; }
     //! Convenience helper for the coarsest level singularity flag.

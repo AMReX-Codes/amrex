@@ -98,6 +98,9 @@ public:
     [[nodiscard]] std::string name () const override {
         return std::string("curl of curl");
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLCurlCurl);
+    }
 
     /**
      * \brief Toggle the PCG smoother; returns the previous value.

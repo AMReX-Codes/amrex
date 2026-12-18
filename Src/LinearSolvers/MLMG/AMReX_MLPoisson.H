@@ -110,6 +110,9 @@ public:
     [[nodiscard]] bool supportsMixedPrecision () const override {
         return typeid(*this) == typeid(MLPoissonT<MF>);
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLPoissonT<MF>);
+    }
     //! True if the operator is singular on AMR level \p amrlev.
     [[nodiscard]] bool isSingular (int amrlev) const final { return m_is_singular[amrlev]; }
     //! True if the coarsest level is singular (e.g., pure Neumann BCs).

@@ -110,6 +110,9 @@ public :
     [[nodiscard]] bool supportsMixedPrecision () const override {
         return typeid(*this) == typeid(MLNodeLaplacianT<MF>);
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLNodeLaplacianT<MF>);
+    }
 
     /**
      * \brief Enable cylindrical (RZ) metric terms.
