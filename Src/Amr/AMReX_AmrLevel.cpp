@@ -730,6 +730,12 @@ FillPatchIterator::FillPatchIterator (AmrLevel& amrlevel,
 #endif
 }
 
+FillPatchIterator::~FillPatchIterator ()
+{
+    // Join the loop streams before m_fabs is freed.
+    MFIter::Finalize();
+}
+
 namespace {
 bool
 NeedToTouchUpPhysCorners (const Geometry& geom)
