@@ -452,7 +452,9 @@ public:
      * runs in a Gpu::StreamOrderedRegion: MFIter loops still use multiple
      * GPU streams, but the host does not wait for the GPU at the end of each
      * loop.  The GPU streams are synchronized once when solve() returns,
-     * unless the caller is already in a Gpu::NoSyncRegion.
+     * unless the caller is already in a Gpu::NoSyncRegion.  If the operator
+     * does not support it, an explicit setNoGpuSync(true) has no effect and
+     * solve() says so when verbose >= 1.
      *
      * \param do_not_sync True skips the implicit syncs.  Default is true.
      */
@@ -806,7 +808,7 @@ private:
 
     std::string print_ident;
 
-    bool do_no_sync_gpu = true;
+    std::optional<bool> do_no_sync_gpu; // unset: true
 
     //! HYPRE
 #if defined(AMREX_USE_HYPRE) && (AMREX_SPACEDIM > 1)
@@ -922,10 +924,16 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
     // was already in a NoSync region.  no_sync_region is destroyed last.
     std::optional<Gpu::SyncAtExitOnly> no_sync_region;
     std::optional<Gpu::StreamOrderedRegion> stream_ordered_region;
-    if (do_no_sync_gpu && linop.supportsNoGpuSync()) {
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) {
         no_sync_region.emplace();
         stream_ordered_region.emplace();
     }
+#ifdef AMREX_USE_GPU
+    else if (do_no_sync_gpu.value_or(false) && (verbose >= 1)) {
+        amrex::Print() << print_ident << "MLMG: setNoGpuSync(true) ignored, "
+                       << "the operator does not support it (see MLLinOp::supportsNoGpuSync)\n";
+    }
+#endif
 
     if constexpr (std::is_same<AMF,MultiFab>()) {
         if (checkpoint_file != nullptr) {

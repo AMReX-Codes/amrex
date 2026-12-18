@@ -583,7 +583,10 @@ operator written by the application, including one derived from an AMReX
 operator, solves with the implicit synchronizations unless it overrides
 :cpp:`MLLinOp::supportsNoGpuSync()` to return true.  It may do so if it calls
 :cpp:`Gpu::streamSynchronize()` before reading GPU results on the host or
-handing GPU data to another stream, a library or MPI.  Calling
+handing GPU data to another stream, a library or MPI, and if the temporary
+:cpp:`MultiFab`\ s and :cpp:`FArrayBox`\ es it creates and destroys during
+the solve come from :cpp:`The_Async_Arena()` or are released with
+:cpp:`Gpu::freeAsync` (e.g., through an :cpp:`Elixir`).  Calling
 :cpp:`MLMG::setNoGpuSync(false)` restores the implicit synchronizations.
 
 
