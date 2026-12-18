@@ -150,8 +150,8 @@ contains
   subroutine amrex_box_grow_s (this, i)
     class(amrex_box), intent(inout) :: this
     integer, intent(in) :: i
-    this%lo = this%lo - i
-    this%hi = this%hi + i
+    this%lo(1:ndims) = this%lo(1:ndims) - i
+    this%hi(1:ndims) = this%hi(1:ndims) + i
   end subroutine amrex_box_grow_s
 
   subroutine amrex_box_grow_v (this, i)
