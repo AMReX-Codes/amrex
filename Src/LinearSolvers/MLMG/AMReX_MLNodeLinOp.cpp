@@ -191,7 +191,7 @@ MLNodeLinOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
         Fsmooth(amrlev, mglev, sol, rhs);
         skip_fillboundary = false;
     }
-    if (niter > 0 && smoothNeedsNodalSync(amrlev, mglev)) {
+    if (niter > 0 && smoothNeedsNodalSync()) {
         nodalSync(amrlev, mglev, sol);
     }
 }
@@ -581,51 +581,33 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
 
     const auto bflo = mlndlap_reflect_faces(this->LoBC());
     const auto bfhi = mlndlap_reflect_faces(this->HiBC());
-    bool has_reflect = false;
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        has_reflect = has_reflect || bflo[idim] || bfhi[idim];
-    }
-    if (!has_reflect) { return; }
 
     // Only the ghost nodes outside gdomain are filled. They are split into
     // disjoint boxes, and their values come from nodes inside gdomain.
     Box const gdomain = mlndlap_bc_gdomain(nd_domain, bflo, bfhi);
-    const int offset = nd_domain.cellCentered() ? 0 : 1;
+    if (gdomain.contains(amrex::grow(nd_domain,1))) { return; } // No face reflects.
+    constexpr int offset = 1; // nodal data
     const auto dlo = amrex::lbound(nd_domain);
     const auto dhi = amrex::ubound(nd_domain);
 
-#ifdef AMREX_USE_GPU
-    if (Gpu::inLaunchRegion()) {
-        Vector<Array4BoxTag<RT>> tags;
-        for (MFIter mfi(phi, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
-        {
-            Box const& sbox = amrex::grow(mfi.validbox(),1);
-            if (gdomain.contains(sbox)) { continue; }
-            auto const& fab = phi.array(mfi);
-            for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
-                tags.push_back(Array4BoxTag<RT>{.dfab = fab, .dbox = b});
-            }
-        }
-        ParallelFor(tags,
-        [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxTag<RT> const& tag) noexcept
-        {
-            mlndlap_bc_node(i, j, k, tag.dfab, gdomain, dlo, dhi, offset, bflo, bfhi);
-        });
-        if (!Gpu::inNoSyncRegion()) {
-            Gpu::streamSynchronize();
-        }
-    } else
-#endif
-    {
+    Vector<Array4BoxTag<RT>> tags;
+    bool const run_on_gpu = Gpu::inLaunchRegion();
+    amrex::ignore_unused(run_on_gpu, tags);
 #ifdef AMREX_USE_OMP
-#pragma omp parallel
+#pragma omp parallel if (!run_on_gpu)
 #endif
-        for (MFIter mfi(phi); mfi.isValid(); ++mfi)
-        {
-            Box const& sbox = amrex::grow(mfi.validbox(),1);
-            if (gdomain.contains(sbox)) { continue; }
-            auto const& fab = phi.array(mfi);
-            for (Box const& b : amrex::boxDiff(sbox, gdomain)) {
+    for (MFIter mfi(phi, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
+    {
+        Box const& vbx = mfi.validbox();
+        if (gdomain.strictly_contains(vbx)) { continue; }
+        auto const& fab = phi.array(mfi);
+        for (Box const& b : amrex::boxDiff(amrex::grow(vbx,1), gdomain)) {
+#ifdef AMREX_USE_GPU
+            if (run_on_gpu) {
+                tags.push_back(Array4BoxTag<RT>{.dfab = fab, .dbox = b});
+            } else
+#endif
+            {
                 amrex::LoopOnCpu(b, [&] (int i, int j, int k) noexcept
                 {
                     mlndlap_bc_node(i, j, k, fab, gdomain, dlo, dhi, offset, bflo, bfhi);
@@ -633,6 +615,17 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
             }
         }
     }
+
+#ifdef AMREX_USE_GPU
+    ParallelFor(tags,
+    [=] AMREX_GPU_DEVICE (int i, int j, int k, Array4BoxTag<RT> const& tag) noexcept
+    {
+        mlndlap_bc_node(i, j, k, tag.dfab, gdomain, dlo, dhi, offset, bflo, bfhi);
+    });
+    if (run_on_gpu && !Gpu::inNoSyncRegion()) {
+        Gpu::streamSynchronize();
+    }
+#endif
 }
 
 template <typename MF>

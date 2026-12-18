@@ -97,7 +97,7 @@ public:
      * \param rhs    Right-hand side for the sweep.
      */
     void Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs) const final;
-    [[nodiscard]] bool smoothNeedsNodalSync (int /*amrlev*/, int /*mglev*/) const final {
+    [[nodiscard]] bool smoothNeedsNodalSync () const final {
         return true;
     }
 

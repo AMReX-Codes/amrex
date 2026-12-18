@@ -3,6 +3,7 @@
 #include <AMReX_Config.H>
 
 #include <AMReX_FArrayBox.H>
+#include <AMReX_LO_BCTYPES.H>
 
 #include <type_traits>
 
@@ -65,13 +66,21 @@ namespace amrex::nodelap_detail {
 
 namespace amrex {
 
+// A domain face that mlndlap_divu, mlndlap_scale_neumann_bc and mlndlap_applybc treat as a wall: Neumann or inflow.
+// The control volumes of its nodes are cut in half.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool mlndlap_wall_bc (LinOpBCType t) noexcept
+{
+    return t == LinOpBCType::Neumann || t == LinOpBCType::inflow;
+}
+
 //! The faces across which mlndlap_applybc fills ghost nodes: Neumann and inflow.
 inline GpuArray<bool,AMREX_SPACEDIM>
 mlndlap_reflect_faces (GpuArray<LinOpBCType,AMREX_SPACEDIM> const& bc) noexcept
 {
     GpuArray<bool,AMREX_SPACEDIM> r{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        r[idim] = (bc[idim] == LinOpBCType::Neumann || bc[idim] == LinOpBCType::inflow);
+        r[idim] = mlndlap_wall_bc(bc[idim]);
     }
     return r;
 }

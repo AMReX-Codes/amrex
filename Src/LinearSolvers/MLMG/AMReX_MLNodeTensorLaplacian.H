@@ -105,6 +105,9 @@ public:
     void smooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs,
                  bool skip_fillboundary, int niter) const final;
 
+    //! The Gauss-Seidel smoother leaves the shared nodes out of sync.
+    [[nodiscard]] bool smoothNeedsNodalSync () const final { return true; }
+
     //! Finalize tensor coefficients and BC caches before solving.
     void prepareForSolve () final;
     //! Apply the tensor Laplacian to \p in at (\p amrlev,\p mglev).
