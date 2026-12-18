@@ -151,7 +151,7 @@ public:
     //! True after setSigma or setBeta, so that cached matrices are rebuilt.
     [[nodiscard]] bool needsUpdate () const final { return m_needs_update; }
     void update () final { m_needs_update = false; }
-    void fillAlgMatrix (int mglev, MFIter const& mfi,
+    Long fillAlgMatrix (int mglev, MFIter const& mfi,
                         Array4<Long const> const& gid,
                         Array4<int const> const& lid,
                         Long* ncols, Long* cols, Real* mat) const override;
@@ -172,7 +172,7 @@ public:
 
     // Public for nvcc.
     template <typename AlgInt, typename AlgGid>
-    void fillMatrix_doit (int mglev, MFIter const& mfi,
+    Long fillMatrix_doit (int mglev, MFIter const& mfi,
                           Array4<AlgGid const> const& gid,
                           Array4<int const> const& lid,
                           AlgInt* ncols, AlgInt* cols, Real* mat) const;

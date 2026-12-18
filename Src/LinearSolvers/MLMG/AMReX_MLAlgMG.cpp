@@ -280,31 +280,16 @@ MLAlgMG::Impl::assembleNodal (MLNodeLinOp const& linop)
     Gpu::DeviceVector<Long> ncols(m_nrows_proc);
     Gpu::DeviceVector<Long> cols(m_nrows_proc*max_stencil);
     Gpu::DeviceVector<Real> mat(m_nrows_proc*max_stencil);
-    Gpu::DeviceVector<Long> cols_box;
-    Gpu::DeviceVector<Real> mat_box;
 
+    // The entries of a box are packed, so each box writes right after the
+    // previous one.
     Long nnz = 0;
     for (MFIter mfi(m_lid, MFItInfo{}.UseDefaultStream()); mfi.isValid(); ++mfi) {
         const Long nrows = m_nrows_grid[mfi];
         if (nrows == 0) { continue; }
 
-        cols_box.clear();
-        cols_box.resize(nrows*max_stencil);
-        mat_box.clear();
-        mat_box.resize(nrows*max_stencil);
-
-        Long* ncols_p = ncols.data() + m_row_begin[mfi];
-        linop.fillAlgMatrix(m_mglev, mfi, m_gid.const_array(mfi), m_lid.const_array(mfi),
-                            ncols_p, cols_box.data(), mat_box.data());
-
-        Long nnz_box = Reduce::Sum<Long>(nrows,
-            [=] AMREX_GPU_DEVICE (Long i) -> Long { return ncols_p[i]; });
-        Gpu::copyAsync(Gpu::deviceToDevice, cols_box.begin(), cols_box.begin()+nnz_box,
-                       cols.begin()+nnz);
-        Gpu::copyAsync(Gpu::deviceToDevice, mat_box.begin(), mat_box.begin()+nnz_box,
-                       mat.begin()+nnz);
-        Gpu::streamSynchronize();
-        nnz += nnz_box;
+        nnz += linop.fillAlgMatrix(m_mglev, mfi, m_gid.const_array(mfi), m_lid.const_array(mfi),
+                                   ncols.data() + m_row_begin[mfi], cols.data()+nnz, mat.data()+nnz);
     }
 
     Gpu::DeviceVector<Long> row_offset(m_nrows_proc+1);

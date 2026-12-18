@@ -293,14 +293,15 @@ public:
      * Same packed layout as the Hypre version: ncols[lid] entries per row,
      * diagonal first, neighbors without a row dropped. The MG level is on
      * AMR level 0. Global row ids are numeric_limits<Long>::max() and local
-     * ids negative where there is no row.
+     * ids negative where there is no row. Returns the number of entries.
      */
-    virtual void fillAlgMatrix (int /*mglev*/, MFIter const& /*mfi*/,
+    virtual Long fillAlgMatrix (int /*mglev*/, MFIter const& /*mfi*/,
                                 Array4<Long const> const& /*gid*/,
                                 Array4<int const> const& /*lid*/,
                                 Long* /*ncols*/, Long* /*cols*/, Real* /*mat*/) const
     {
         amrex::Abort("MLNodeLinOp::fillAlgMatrix: not supported by this operator");
+        return 0;
     }
 
     //! Fill the right-hand side of the rows of one box on MG level \p mglev.
