@@ -337,6 +337,17 @@ protected:
     int m_smooth_num_sweeps = 2;
     mutable bool m_in_solution_mode = true;
 
+#ifdef AMREX_USE_GPU
+    // applyBC slabs, cached per (amrlev,mglev) with the layout they were built for.
+    struct BCTagCache {
+        BoxArray ba;
+        DistributionMapping dm;
+        Box gdomain;
+        TagVector<LocalIndexBoxTag> tags;
+    };
+    mutable Vector<Vector<BCTagCache>> m_bc_tags;
+#endif
+
 private:
     bool m_is_singular = false;
     bool m_is_bottom_singular = false; // also when coarsening dropped all overset nodes
