@@ -205,6 +205,12 @@ StreamManager::sync () {
             arena->free(mem);
         }
         new_empty_wait_list.clear();
+        for (auto& ef : event_frees) {
+            for (auto [arena, mem] : ef.frees) {
+                arena->free(mem);
+            }
+        }
+        event_frees.clear();
         amrex::Abort(std::string("streamSynchronize: ")+ex.what()+"!!!!!");
     }
 #else
@@ -281,7 +287,11 @@ StreamManager::retire_wait_list ()
             AMREX_HIP_SAFE_CALL(hipEventRecord(ef.event, m_stream));,
             AMREX_CUDA_SAFE_CALL(cudaEventCreateWithFlags(&ef.event, cudaEventDisableTiming));
             AMREX_CUDA_SAFE_CALL(cudaEventRecord(ef.event, m_stream));,
-            ef.event = m_stream.queue->ext_oneapi_submit_barrier(); )
+            try {
+                ef.event = m_stream.queue->ext_oneapi_submit_barrier();
+            } catch (sycl::exception const& ex) {
+                amrex::Abort(std::string("retire_wait_list: ")+ex.what()+"!!!!!");
+            } )
         pending.push_back(std::move(ef));
     }
 
@@ -1370,13 +1380,17 @@ void streams_wait_stream (gpuStream_t const* waiters, int nwaiters, gpuStream_t 
     amrex::ignore_unused(cache);
     sycl::event event;
     bool recorded = false;
-    for (int i = 0; i < nwaiters; ++i) {
-        if (waiters[i] == waited) { continue; }
-        if (!recorded) {
-            event = waited.queue->ext_oneapi_submit_barrier();
-            recorded = true;
+    try {
+        for (int i = 0; i < nwaiters; ++i) {
+            if (waiters[i] == waited) { continue; }
+            if (!recorded) {
+                event = waited.queue->ext_oneapi_submit_barrier();
+                recorded = true;
+            }
+            waiters[i].queue->ext_oneapi_submit_barrier({event});
         }
-        waiters[i].queue->ext_oneapi_submit_barrier({event});
+    } catch (sycl::exception const& ex) {
+        amrex::Abort(std::string("streamWaitStream: ")+ex.what()+"!!!!!");
     }
 #endif
 }

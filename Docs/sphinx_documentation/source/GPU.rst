@@ -2036,8 +2036,8 @@ inside the region should come from :cpp:`The_Async_Arena()` or be released
 with :cpp:`Gpu::freeAsync` (e.g., through an :cpp:`Elixir`).  Such memory
 is released once the GPU work queued before the free has completed.
 Outside the region, a stream with more than 100 pending frees makes the
-host wait for it; inside the region (with CUDA and HIP), the pending frees
-are instead released when an event recorded after their work has completed.
+host wait for it; inside the region, the pending frees are instead
+released when an event recorded after their work has completed.
 The host then waits only if more than 16 such groups of frees are still
 pending on one stream, which keeps the memory they hold bounded.
 
