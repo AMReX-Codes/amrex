@@ -103,12 +103,6 @@ public:
                  EB2::IndexSpace const* eb_index_space = nullptr);
 #endif
 
-    ~FillPatcher ();
-    FillPatcher (FillPatcher&&) = default;
-    FillPatcher& operator= (FillPatcher&&) = default;
-    FillPatcher (FillPatcher const&) = delete;
-    FillPatcher& operator= (FillPatcher const&) = delete;
-
     /**
      * \brief Function to fill data
      *
@@ -264,18 +258,6 @@ FillPatcher<MF>::FillPatcher (BoxArray const& fba, DistributionMapping const& fd
 }
 
 template <class MF>
-FillPatcher<MF>::~FillPatcher ()
-{
-#ifdef AMREX_USE_GPU
-    // In a no-sync region, GPU work queued earlier may still read the data.
-    if (Gpu::inNoSyncRegion() &&
-        (m_cf_fine_data || m_cf_crse_data_tmp || !m_cf_crse_data.empty())) {
-        Gpu::streamSynchronizeAll();
-    }
-#endif
-}
-
-template <class MF>
 template <typename BC, typename PreInterpHook, typename PostInterpHook>
 void
 FillPatcher<MF>::fill (MF& mf, IntVect const& nghost, Real time,
@@ -339,7 +321,7 @@ FillPatcher<MF>::fillCoarseFineBoundary (MF& mf, IntVect const& nghost, Real tim
     {
         if (m_cf_fine_data == nullptr) {
             m_cf_fine_data = std::make_unique<MF>
-                (detail::make_mf_fine_patch<MF>(fpc, m_ncomp));
+                (detail::make_mf_fine_patch<MF>(fpc, m_ncomp, The_Async_Arena()));
         }
 
         int ncmfs = cmf.size();
@@ -351,7 +333,7 @@ FillPatcher<MF>::fillCoarseFineBoundary (MF& mf, IntVect const& nghost, Real tim
                                    });
 
             if (it == std::end(m_cf_crse_data)) {
-                MF mf_crse_patch = detail::make_mf_crse_patch<MF>(fpc, m_ncomp);
+                MF mf_crse_patch = detail::make_mf_crse_patch<MF>(fpc, m_ncomp, The_Async_Arena());
                 mf_crse_patch.ParallelCopy(*cmf[icmf], m_cgeom.periodicity());
 
                 std::pair<Real,std::unique_ptr<MF>> tmp;
@@ -363,7 +345,7 @@ FillPatcher<MF>::fillCoarseFineBoundary (MF& mf, IntVect const& nghost, Real tim
 
         if (m_cf_crse_data_tmp == nullptr) {
             m_cf_crse_data_tmp = std::make_unique<MF>
-                (detail::make_mf_crse_patch<MF>(fpc, m_ncomp));
+                (detail::make_mf_crse_patch<MF>(fpc, m_ncomp, The_Async_Arena()));
         }
 
         // Big enough to cover the coarse patch and the interp stencil
@@ -453,7 +435,7 @@ void FillPatcher<MF>::storeRKCoarseData (Real /*time*/, Real dt, MF const& S_old
 
     for (auto& tmf : m_cf_crse_data) {
         tmf.first = std::numeric_limits<Real>::lowest(); // because we don't need it
-        tmf.second = std::make_unique<MF>(detail::make_mf_crse_patch<MF>(fpc, m_ncomp));
+        tmf.second = std::make_unique<MF>(detail::make_mf_crse_patch<MF>(fpc, m_ncomp, The_Async_Arena()));
     }
     m_cf_crse_data[0].second->ParallelCopy(S_old, m_cgeom.periodicity());
     for (std::size_t i = 0; i < order; ++i) {
@@ -478,7 +460,7 @@ void FillPatcher<MF>::fillRK (int stage, int iteration, int ncycle,
     auto const& fpc = getFPinfo();
     if (m_cf_crse_data_tmp == nullptr) {
         m_cf_crse_data_tmp = std::make_unique<MF>
-            (detail::make_mf_crse_patch<MF>(fpc, m_ncomp));
+            (detail::make_mf_crse_patch<MF>(fpc, m_ncomp, The_Async_Arena()));
     }
 
     auto const& u = m_cf_crse_data_tmp->arrays();
@@ -631,7 +613,7 @@ void FillPatcher<MF>::fillRK (int stage, int iteration, int ncycle,
     cbc(*m_cf_crse_data_tmp, 0, m_ncomp, m_cf_crse_data_tmp->nGrowVect(), time, 0);
 
     if (m_cf_fine_data == nullptr) {
-        m_cf_fine_data = std::make_unique<MF>(detail::make_mf_fine_patch<MF>(fpc, m_ncomp));
+        m_cf_fine_data = std::make_unique<MF>(detail::make_mf_fine_patch<MF>(fpc, m_ncomp, The_Async_Arena()));
     }
 
     FillPatchInterp(*m_cf_fine_data, 0, *m_cf_crse_data_tmp, 0,
