@@ -60,7 +60,8 @@ CNS::compute_dSdt (const MultiFab& S, MultiFab& dSdt, Real dt,
     Array<MultiFab,AMREX_SPACEDIM> fluxes;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         fluxes[idim].define(amrex::convert(S.boxArray(),IntVect::TheDimensionVector(idim)),
-                            S.DistributionMap(), ncomp, 0);
+                            S.DistributionMap(), ncomp, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
     }
 
     Parm const* lparm = d_parm;

@@ -293,7 +293,7 @@ void MLCurlCurl::setDirichletNodesToZero (int amrlev, int mglev, MF& a_mf) const
     {
         tag.dfab(i,j,k) = RT(0.0);
     });
-    if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+    Gpu::streamSyncUnlessNoSync();
 #endif
 }
 
@@ -330,9 +330,7 @@ void MLCurlCurl::restriction (int amrlev, int cmglev, MF& crse, MF& fine) const
         {
             mlcurlcurl_restriction(idim,i,j,k,crsema[bno],finema[bno],dinfo);
         });
-        if (!Gpu::inNoSyncRegion()) {
-            Gpu::streamSynchronize();
-        }
+        Gpu::streamSyncUnlessNoSync();
 
         if (need_parallel_copy) {
             crse[idim].ParallelCopy(cfine);
@@ -367,9 +365,7 @@ void MLCurlCurl::interpolation (int amrlev, int fmglev, MF& fine,
                 mlcurlcurl_interpadd(idim,i,j,k,finema[bno],crsema[bno]);
             }
         });
-        if (!Gpu::inNoSyncRegion()) {
-            Gpu::streamSynchronize();
-        }
+        Gpu::streamSyncUnlessNoSync();
     }
 }
 
@@ -749,9 +745,7 @@ void MLCurlCurl::smooth1D (int amrlev, int mglev, MF& sol, MF const& rhs,
                                  b,adxinv,color,dinfo,valid_x,coord);
         });
     }
-    if (!Gpu::inNoSyncRegion()) {
-        Gpu::streamSynchronize();
-    }
+    Gpu::streamSyncUnlessNoSync();
 }
 #endif
 
@@ -874,9 +868,7 @@ void MLCurlCurl::smooth4 (int amrlev, int mglev, MF& sol, MF const& rhs,
             });
         }
     }
-    if (!Gpu::inNoSyncRegion()) {
-        Gpu::streamSynchronize();
-    }
+    Gpu::streamSyncUnlessNoSync();
 }
 #endif
 
@@ -1396,7 +1388,7 @@ void MLCurlCurl::applyPhysBC (int amrlev, int mglev, Vector<MultiFab*> const& mf
     {
         tag.fab(i,j,k) = tag.fab(i+tag.offset.x,j+tag.offset.y,k+tag.offset.z);
     });
-    if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+    Gpu::streamSyncUnlessNoSync();
 #endif
 }
 

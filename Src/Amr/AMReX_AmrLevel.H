@@ -796,6 +796,12 @@ class FillPatchIterator
                        int       scomp,
                        int       ncomp);
 
+    ~FillPatchIterator ();
+    FillPatchIterator (FillPatchIterator&& rhs) = default;
+    FillPatchIterator (FillPatchIterator const&) = delete;
+    FillPatchIterator& operator= (FillPatchIterator const&) = delete;
+    FillPatchIterator& operator= (FillPatchIterator&&) = delete;
+
     /**
      * \brief Prepare another round of fill operations using the cached buffers.
      *

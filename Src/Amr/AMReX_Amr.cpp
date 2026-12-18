@@ -2784,6 +2784,10 @@ Amr::regrid (int  lbase,
         return;
     }
 
+#ifdef AMREX_USE_GPU
+    // GPU work queued earlier may still use the data freed below.
+    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
     //
     // Reclaim old-time grid space for all remain levels > lbase.
     // But skip this if we're in the middle of a post-timestep regrid.
@@ -2842,6 +2846,10 @@ Amr::regrid (int  lbase,
             //       which therefore needs remain in the hierarchy during the call.
             //
             a->init(*amr_level[lev]);
+#ifdef AMREX_USE_GPU
+            // GPU work queued by init may still read the old level.
+            if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
             amr_level[lev].reset(a);
             this->SetBoxArray(lev, amr_level[lev]->boxArray());
             this->SetDistributionMap(lev, amr_level[lev]->DistributionMap());
@@ -2976,6 +2984,10 @@ Amr::InstallNewDistributionMap (int lev, const DistributionMapping& newdm)
 
     AmrLevel* a = (*levelbld)(*this,lev,Geom(lev),boxArray(lev),newdm,cumtime);
     a->init(*amr_level[lev]);
+#ifdef AMREX_USE_GPU
+    // GPU work queued by init may still read the old level.
+    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
     amr_level[lev].reset(a);
 
     this->SetBoxArray(lev, amr_level[lev]->boxArray());
@@ -3013,6 +3025,10 @@ Amr::regrid_level_0_on_restart()
         AmrLevel* a = (*levelbld)(*this,0,Geom(0),lev0,dm,cumtime);
 
         a->init(*amr_level[0]);
+#ifdef AMREX_USE_GPU
+        // GPU work queued by init may still read the old level.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
         amr_level[0].reset(a);
 
         this->SetBoxArray(0, amr_level[0]->boxArray());
