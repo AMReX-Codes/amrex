@@ -572,19 +572,19 @@ For example, using AMReX-Hydro's :cpp:`NodalProjector`
         // Do something else...
     }
 
-On GPUs, calling :cpp:`MLMG::setNoGpuSync(true)` makes :cpp:`MLMG::solve`
-run in a single-stream region without the implicit stream synchronizations
-that :cpp:`MFIter` and many AMReX functions normally perform (see
-:ref:`sec:gpu:stream`).  This is off by default.  When it is on, the GPU
-streams are synchronized once when :cpp:`solve` returns, so the solution is
-complete when control comes back to the application, unless the application
-itself is inside a :cpp:`Gpu::NoSyncRegion`.  Whether this is faster depends
-on the problem.  Avoiding the many small synchronizations of a multigrid
-cycle helps small problems with few boxes per process, but running on a
-single stream removes the concurrency between the per-box kernels that some
-solvers (e.g., the nodal and EB solvers) launch, which can make solves with
-many small boxes slower.  Users are encouraged to time their solves with and
-without :cpp:`setNoGpuSync(true)` and use whichever is faster.
+On GPUs, :cpp:`MLMG::solve` runs by default in a
+:cpp:`Gpu::StreamOrderedRegion` (see :ref:`sec:gpu:stream`): the host does
+not wait for the GPU at the end of each :cpp:`MFIter` loop, while the loops
+still use multiple GPU streams.  The GPU streams are synchronized once when
+:cpp:`solve` returns, so the solution is complete when control comes back to
+the application, unless the application itself is inside a
+:cpp:`Gpu::NoSyncRegion`.  This applies to AMReX's own operators.  An
+operator written by the application, including one derived from an AMReX
+operator, solves with the implicit synchronizations unless it overrides
+:cpp:`MLLinOp::supportsNoGpuSync()` to return true.  It may do so if it calls
+:cpp:`Gpu::streamSynchronize()` before reading GPU results on the host or
+handing GPU data to another stream, a library or MPI.  Calling
+:cpp:`MLMG::setNoGpuSync(false)` restores the implicit synchronizations.
 
 
 Multigrid Type

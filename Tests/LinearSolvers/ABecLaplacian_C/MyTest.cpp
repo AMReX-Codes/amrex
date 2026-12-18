@@ -94,11 +94,10 @@ MyTest::configureMLMG (MLMG& mlmg) const
     mlmg.setVerbose(verbose);
     mlmg.setBottomVerbose(bottom_verbose);
     mlmg.setMultigridType(multigrid_type);
-    {   // no_gpu_sync = 1: MLMG's single-stream mode without host syncs
-        bool no_gpu_sync = false;
+    {   // no_gpu_sync = 0: MLMG with the implicit host syncs
+        bool no_gpu_sync = true;
         ParmParse pp;
-        pp.query("no_gpu_sync", no_gpu_sync);
-        mlmg.setNoGpuSync(no_gpu_sync);
+        if (pp.query("no_gpu_sync", no_gpu_sync)) { mlmg.setNoGpuSync(no_gpu_sync); }
     }
     if (hybrid_stall_rate >= 0) { mlmg.setHybridStallCriterion(4, hybrid_stall_rate); }
     if (use_algmg_bottom && multigrid_type == MultigridType::hybrid) {

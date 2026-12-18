@@ -185,9 +185,8 @@ void test_mlmg_lifetime (gpuStream_t external)
 
     // MLMG owns persistent work arrays that outlive solve().  They must not
     // inherit the external stream used only for this solve.  Solve both with
-    // the default implicit synchronizations and in the single-stream no-sync
-    // mode, in which the solver's temporaries are freed in a stream-ordered
-    // fashion.
+    // and without the implicit synchronizations; without them, the solver's
+    // temporaries are freed in a stream-ordered fashion.
     MLMG mlmg(linop);
     for (bool no_sync : {false, true}) {
         solution.setVal(0.0);

@@ -220,6 +220,9 @@ public:
     anisotropicCoarseningCellSize (Geometry const& geom) const override;
 
     [[nodiscard]] bool supportsAlgMG () const override { return true; }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLEBNodeFDLaplacian);
+    }
 
     void fillAlgMatrix (int mglev, MFIter const& mfi,
                         Array4<Long const> const& gid,

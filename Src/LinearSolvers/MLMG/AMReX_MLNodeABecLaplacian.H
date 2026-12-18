@@ -49,6 +49,9 @@ public:
                  const Vector<FabFactory<FArrayBox> const*>& a_factory = {});
 
     std::string name () const override { return std::string("MLNodeABecLaplacian"); }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLNodeABecLaplacian);
+    }
 
     //! Set constant scalars `a` and `b` for the ABec operator.
     void setScalars (Real a, Real b) {

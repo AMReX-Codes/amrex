@@ -112,6 +112,9 @@ public:
     [[nodiscard]] bool supportsAlgMG () const override {
         return !hasDrift() && MLABecLaplacianT<MF>::supportsAlgMG();
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLABecLapDriftT<MF>);
+    }
 #if defined(AMREX_USE_HYPRE) && (AMREX_SPACEDIM > 1)
     [[nodiscard]] std::unique_ptr<Hypre> makeHypre (Hypre::Interface hypre_interface) const override {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!hasDrift(),

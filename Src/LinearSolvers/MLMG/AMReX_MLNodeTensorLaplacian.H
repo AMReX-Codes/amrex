@@ -148,6 +148,9 @@ public:
 #endif
 
     [[nodiscard]] bool supportsAlgMG () const override { return true; }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLNodeTensorLaplacian);
+    }
     //! True after setSigma or setBeta, so that cached matrices are rebuilt.
     [[nodiscard]] bool needsUpdate () const final { return m_needs_update; }
     void update () final { m_needs_update = false; }
