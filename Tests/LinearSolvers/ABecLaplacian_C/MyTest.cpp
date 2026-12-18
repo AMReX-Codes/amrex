@@ -683,6 +683,7 @@ MyTest::readParameters ()
     pp.query("mlhypre_resolve", mlhypre_resolve);
     pp.query("mlhypre_test_throw", mlhypre_test_throw);
     pp.query("periodic_x", periodic_x);
+    pp.query("fine_lo_face", fine_lo_face);
     pp.query("max_error", max_error);
     pp.query("use_hypre_ssamg", use_hypre_ssamg);
 
@@ -784,6 +785,9 @@ MyTest::initData ()
         if (periodic_x) { // ... except in x, where it touches the high end
             domain.setSmall(0, n_cell[0]/2);
             domain.setBig(0, n_cell[0]-1);
+        }
+        if (fine_lo_face >= 0) { // ... or extends to this low face
+            domain.setSmall(fine_lo_face, 0);
         }
         domain.refine(rr);
     }
