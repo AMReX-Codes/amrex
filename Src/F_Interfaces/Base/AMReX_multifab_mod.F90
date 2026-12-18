@@ -1667,7 +1667,7 @@ contains
     dir_c = -1;  if (present(dir)) dir_c = dir
     ng_c = -100000;  if (present(ng)) ng_c = ng
     inodal = 0
-    call amrex_fi_mfiter_grownnodaltilebox(this%p, bx%lo, bx%hi, dir_c, ng_c, inodal)
+    call amrex_fi_mfiter_grownnodaltilebox(this%p, bx%lo, bx%hi, dir_c-1, ng_c, inodal)
     where (inodal .ne. 0) bx%nodal = .true.  ! note default is false
   end function amrex_mfiter_grownnodaltilebox
 
