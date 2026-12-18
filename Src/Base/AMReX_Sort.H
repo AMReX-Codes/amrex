@@ -235,6 +235,62 @@ void comparison_sort (K* keys, V* values, Long n, Comp const& comp)
     AMREX_GPU_ERROR_CHECK();
 }
 
+#if defined(AMREX_USE_HIP) && (HIP_VERSION_MAJOR == 7) && \
+    (HIP_VERSION_MINOR >= 2) && (HIP_VERSION_MINOR < 14)
+
+// ROCm 7.2 to 7.13 miscompile rocprim::merge_sort with the (segment, key)
+// comparator at -O2 and above. Instead, sort all the keys, then stably by
+// segment, then gather.
+template <typename K, typename V, typename O, typename Comp>
+void segmented_comparison_sort (K* keys, V* values, Long n, O const* offsets, int nsegs,
+                                Comp const& comp)
+{
+    auto const nitems = int(n);
+    Gpu::DeviceVector<K> ktmp(nitems);
+    Gpu::DeviceVector<int> perm(nitems);
+    K* pk = ktmp.data();
+    int* pperm = perm.data();
+    ParallelFor(nitems, [=] AMREX_GPU_DEVICE (int i) noexcept
+    {
+        pk[i] = keys[i];
+        pperm[i] = i;
+    });
+    // pk is sorted, and pperm[j] is the original position of pk[j].
+    comparison_sort<K,int>(pk, pperm, n, comp);
+
+    Gpu::DeviceVector<int> seg(nitems);
+    Gpu::DeviceVector<int> rank(nitems);
+    int* pseg = seg.data();
+    int* prank = rank.data();
+    ParallelFor(nitems, [=] AMREX_GPU_DEVICE (int j) noexcept
+    {
+        pseg[j] = int(amrex::upper_bound(offsets, offsets+nsegs+1, O(pperm[j])) - offsets) - 1;
+        prank[j] = j;
+    });
+    // Stable, so the order within each segment is kept.
+    radix_sort<1>(pseg, prank, n, static_cast<int const*>(nullptr), 0);
+
+    ParallelFor(nitems, [=] AMREX_GPU_DEVICE (int i) noexcept
+    {
+        keys[i] = pk[prank[i]];
+    });
+    if constexpr (!std::is_void_v<V>) {
+        Gpu::DeviceVector<V> vtmp(nitems);
+        V* pv = vtmp.data();
+        Gpu::dtod_memcpy_async(pv, values, n*sizeof(V));
+        ParallelFor(nitems, [=] AMREX_GPU_DEVICE (int i) noexcept
+        {
+            values[i] = pv[pperm[prank[i]]];
+        });
+        Gpu::streamSynchronize();
+    } else {
+        Gpu::streamSynchronize();
+    }
+    AMREX_GPU_ERROR_CHECK();
+}
+
+#else
+
 // Segmented sort with any comparator: a stable comparison sort of an
 // index permutation ordered by (segment, key), followed by a gather.
 template <typename K, typename V, typename O, typename Comp>
@@ -280,6 +336,8 @@ void segmented_comparison_sort (K* keys, V* values, Long n, O const* offsets, in
     }
     AMREX_GPU_ERROR_CHECK();
 }
+
+#endif
 
 template <typename K, typename V, typename O, typename Comp>
 void sort_impl (K* keys, V* values, Long n, O const* offsets, int nsegs, Comp const& comp)
