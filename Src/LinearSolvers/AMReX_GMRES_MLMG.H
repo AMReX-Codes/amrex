@@ -5,6 +5,7 @@
 #include <AMReX_GMRES.H>
 #include <AMReX_MLMG.H>
 #include <AMReX_TypeTraits.H>
+#include <functional>
 #include <utility>
 
 namespace amrex {
@@ -162,6 +163,31 @@ public:
      */
     void setPrecondNumIters (int precond_niters) { m_precond_niters = precond_niters; }
 
+    /**
+     * \brief Precondition with \p p instead of MLMG.
+     *
+     * \p p must provide `update()`, called at the start of each solve once
+     * MLMG has prepared the operator, and `apply(Vector<MF*> const& lhs,
+     * Vector<MF const*> const& rhs)`, one fixed application of the
+     * preconditioner that overwrites the valid cells of \p lhs. An example is
+     * MLFAC. \p p must outlive this object or the next call of this function.
+     *
+     * \param p The preconditioner.
+     */
+    template <typename P>
+    void setPreconditioner (P& p)
+    {
+        m_precond_update = [&p] () { p.update(); };
+        m_precond_apply = [&p] (Vector<MF*> const& lhs, Vector<MF const*> const& rhs) { p.apply(lhs, rhs); };
+    }
+
+    //! Precondition with MLMG again after setPreconditioner.
+    void resetPreconditioner ()
+    {
+        m_precond_update = nullptr;
+        m_precond_apply = nullptr;
+    }
+
 private:
     GM m_gmres;
     MG* m_mlmg;
@@ -170,6 +196,8 @@ private:
     int m_nlevels = 0;
     bool m_use_precond = true;
     int m_precond_niters = 1;
+    std::function<void()> m_precond_update;
+    std::function<void(Vector<MF*> const&, Vector<MF const*> const&)> m_precond_apply;
 };
 
 template <typename MF>
@@ -265,7 +293,9 @@ void GMRESMLMGT<MF>::apply (VEC& lhs, VEC const& rhs) const
 template <typename MF>
 void GMRESMLMGT<MF>::precond (VEC& lhs, VEC const& rhs) const
 {
-    if (m_use_precond) {
+    if (m_use_precond && m_precond_apply) {
+        m_precond_apply(GetVecOfPtrs(lhs), GetVecOfConstPtrs(rhs));
+    } else if (m_use_precond) {
         m_mlmg->setPrecondIter(m_precond_niters);
         setToZero(lhs);
         m_mlmg->precond(GetVecOfPtrs(lhs), GetVecOfConstPtrs(rhs), 0, 0);
@@ -291,7 +321,7 @@ void GMRESMLMGT<MF>::solve (Vector<MF*> const& a_sol, Vector<MF const*> const& a
     // GMRES then stalls at single precision while its residual estimate
     // keeps decreasing.
     auto gmres_flexible = m_gmres.getFlexible();
-    if (m_use_precond && m_linop->isMixedPrecision()) {
+    if (m_use_precond && !m_precond_apply && m_linop->isMixedPrecision()) {
         m_gmres.setFlexible(true);
     }
     auto mlmg_verbose = m_mlmg->getVerbose();
@@ -311,6 +341,9 @@ void GMRESMLMGT<MF>::solve (Vector<MF*> const& a_sol, Vector<MF const*> const& a
     auto cor = makeVecLHS();
 
     m_mlmg->apply(GetVecOfPtrs(res), a_sol); // res = L(sol)
+    if (m_use_precond && m_precond_update) {
+        m_precond_update(); // after apply, which has prepared the operator
+    }
     // res = L(sol) - rhs
     bool need_to_scale_rhs = m_linop->scaleRHS(0,nullptr);
     for (int ilev = 0; ilev < m_nlevels; ++ilev) {
