@@ -1584,11 +1584,11 @@ AmrLevel::FillCoarsePatch (MultiFab& mf,
 #ifdef AMREX_USE_EB
         if (EB2::TopIndexSpaceIfPresent()) {
             auto cfactory = makeEBFabFactory(cgeom, crseBA, mf_DM, {0,0,0}, EBSupport::basic);
-            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo(),*cfactory);
+            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo().SetArena(The_Async_Arena()),*cfactory);
         } else
 #endif
         {
-            crseMF.define(crseBA,mf_DM,NComp,0);
+            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo().SetArena(The_Async_Arena()));
         }
 
         if ( level == 1
@@ -1655,7 +1655,8 @@ AmrLevel::derive (const std::string& name, Real time, int ngrow)
             ngrow_src += g;
         }
 
-        MultiFab srcMF(srcBA, dmap, rec->numState(), ngrow_src, MFInfo(), *m_factory);
+        MultiFab srcMF(srcBA, dmap, rec->numState(), ngrow_src,
+                       MFInfo().SetArena(The_Async_Arena()), *m_factory);
 
         for (int k = 0, dc = 0; k < rec->numRange(); k++, dc += ncomp)
         {
@@ -1781,7 +1782,8 @@ AmrLevel::derive (const std::string& name, Real time, MultiFab& mf, int dcomp)
             ngrow_src += g;
         }
 
-        MultiFab srcMF(srcBA,dmap,rec->numState(),ngrow_src, MFInfo(), *m_factory);
+        MultiFab srcMF(srcBA,dmap,rec->numState(),ngrow_src,
+                       MFInfo().SetArena(The_Async_Arena()), *m_factory);
 
         for (int k = 0, dc = 0; k < rec->numRange(); k++, dc += ncomp)
         {
