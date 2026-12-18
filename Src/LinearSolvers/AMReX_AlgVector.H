@@ -64,7 +64,8 @@ public:
      */
     void define (AlgPartition partition);
 
-    //! True if the local storage holds zero entries.
+    //! True if the vector has not been defined. A defined vector with no
+    //! local or global entries is not empty.
     [[nodiscard]] bool empty () const { return m_partition.empty(); }
 
     //! Partition describing the global layout of the vector.
