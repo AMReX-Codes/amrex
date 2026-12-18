@@ -1999,11 +1999,11 @@ concurrency of multiple streams.  Inside it, every :cpp:`MFIter` or
 streams on the GPU instead of synchronizing the host: before the loop, the
 streams it uses wait for the work already queued on the current stream
 (stream 0, or the stream of an enclosing :cpp:`MFIter` iteration), and after
-the loop, that stream waits for all of them and is current again (with
-SYCL, the host synchronizes instead).  Work queued after the loop is
-therefore ordered after the whole loop, and the host waits only where it
-reads results or synchronizes explicitly.  An :cpp:`MFIter` loop inside an
-iteration of another :cpp:`MFIter` loop is not supported.
+the loop, that stream waits for all of them and is current again.  Work
+queued after the loop is therefore ordered after the whole loop, and the
+host waits only where it reads results or synchronizes explicitly.  An
+:cpp:`MFIter` loop inside an iteration of another :cpp:`MFIter` loop is not
+supported.
 
 Inside the region, :cpp:`Gpu::streamSynchronize()` on the current stream
 waits for all the GPU work that AMReX queued before it in the program,
@@ -2036,8 +2036,8 @@ inside the region should come from :cpp:`The_Async_Arena()` or be released
 with :cpp:`Gpu::freeAsync` (e.g., through an :cpp:`Elixir`).  Such memory
 is released once the GPU work queued before the free has completed.
 Outside the region, a stream with more than 100 pending frees makes the
-host wait for it; inside the region (with CUDA and HIP), the pending frees
-are instead released when an event recorded after their work has completed.
+host wait for it; inside the region, the pending frees are instead
+released when an event recorded after their work has completed.
 The host then waits only if more than 16 such groups of frees are still
 pending on one stream, which keeps the memory they hold bounded.
 
