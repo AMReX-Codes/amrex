@@ -37,9 +37,12 @@ and :math:`\beta` is represented by ``AMREX_SPACEDIM`` face type
 MultiFabs, i.e., there are separate MultiFabs for the :math:`\beta`
 coefficient in each coordinate direction.
 
-For the nodal solver, :math:`A` and :math:`\alpha` are assumed to be zero,
-:math:`\phi` and :math:`f` are nodal,
-and :math:`\beta` (which we later refer to as :math:`\sigma`) is cell-centered.
+For the nodal solvers :cpp:`MLNodeLaplacian` and :cpp:`MLEBNodeFDLaplacian`,
+:math:`A` and :math:`\alpha` are zero (except for the optional Helmholtz term
+of :cpp:`MLEBNodeFDLaplacian`, see section
+:ref:`sec:linearsolver:nodehelmholtz`), :math:`\phi` and :math:`f` are nodal,
+and :math:`\beta` (which we later refer to as :math:`\sigma`) is cell-centered
+(or, for :cpp:`MLEBNodeFDLaplacian`, a constant per direction).
 
 In addition to these solvers, AMReX has support for tensor solves used
 to calculate the viscous terms that appear in the compressible Navier-Stokes
