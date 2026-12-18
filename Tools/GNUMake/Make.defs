@@ -417,7 +417,14 @@ ALLOW_DIFFERENT_COMP ?= TRUE
 SKIP_LINKING ?= FALSE
 USE_COMPILE_PIC ?= FALSE
 
-AMREX_GIT_VERSION := $(shell cd $(AMREX_HOME); git describe --abbrev=12 --dirty --always --tags)
+# Only ask git when AMREX_HOME is itself a git checkout.  In a source tree
+# without .git (a release tarball, for example) "git describe" fails noisily,
+# or describes whatever repository happens to enclose AMREX_HOME.  The CMake
+# build makes the same check in get_amrex_version().
+AMREX_GIT_VERSION :=
+ifneq ($(wildcard $(AMREX_HOME)/.git),)
+  AMREX_GIT_VERSION := $(shell cd $(AMREX_HOME); git describe --abbrev=12 --dirty --always --tags)
+endif
 ifndef AMREX_GIT_VERSION
   AMREX_GIT_VERSION := $(shell grep -o -m 1 -E "[0-9]{2}\.[0-9]{2}(\.[0-9]+)?" $(AMREX_HOME)/CHANGES.md)
 endif
