@@ -454,7 +454,7 @@ public:
      * loop.  The GPU streams are synchronized once when solve() returns,
      * unless the caller is already in a Gpu::NoSyncRegion.  If the operator
      * does not support it, an explicit setNoGpuSync(true) has no effect and
-     * solve() says so when verbose >= 1.
+     * the first solve() says so when verbose >= 1.
      *
      * \param do_not_sync True skips the implicit syncs.  Default is true.
      */
@@ -809,6 +809,7 @@ private:
     std::string print_ident;
 
     std::optional<bool> do_no_sync_gpu; // unset: true
+    bool no_sync_gpu_msg_printed = false;
 
     //! HYPRE
 #if defined(AMREX_USE_HYPRE) && (AMREX_SPACEDIM > 1)
@@ -929,7 +930,8 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
         stream_ordered_region.emplace();
     }
 #ifdef AMREX_USE_GPU
-    else if (do_no_sync_gpu.value_or(false) && (verbose >= 1)) {
+    else if (do_no_sync_gpu.value_or(false) && (verbose >= 1) && !no_sync_gpu_msg_printed) {
+        no_sync_gpu_msg_printed = true;
         amrex::Print() << print_ident << "MLMG: setNoGpuSync(true) ignored, "
                        << "the operator does not support it (see MLLinOp::supportsNoGpuSync)\n";
     }
