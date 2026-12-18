@@ -1613,6 +1613,13 @@ MLEBABecLap::apply (int amrlev, int mglev, MultiFab& out, MultiFab& in, BCMode b
 }
 
 void
+MLEBABecLap::setDirichletNodesToZero (int amrlev, int mglev, MultiFab& mf) const
+{
+    MLCellABecLap::setDirichletNodesToZero(amrlev, mglev, mf);
+    EB_set_covered(mf, 0, getNComp(), 0, Real(0.0));
+}
+
+void
 MLEBABecLap::update ()
 {
     if (MLCellABecLap::needsUpdate()) { MLCellABecLap::update(); }

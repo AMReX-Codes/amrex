@@ -7,6 +7,7 @@
 
 #include <AMReX_EB2.H>
 #include <AMReX_EB2_IF.H>
+#include <AMReX_GMRES_MLMG.H>
 #include <AMReX_MLEBTensorOp.H>
 #include <AMReX_MLMG.H>
 #include <AMReX_ParmParse.H>
@@ -123,7 +124,20 @@ MyTest::solve ()
     MultiFab::Saxpy(rhs, a, exact, 0, 0, AMREX_SPACEDIM, 0);
 
 //    solution.setVal(0.0);
-    mlmg.solve({&solution}, {&rhs}, tol_rel, tol_abs);
+    if (covered_rhs != 0.0_rt) {
+        amrex::EB_set_covered(rhs, covered_rhs);
+    }
+    if (use_gmres) {
+        GMRESMLMG gmsolver(mlmg);
+        gmsolver.setVerbose(verbose);
+        gmsolver.setMaxIters(max_iter);
+        gmsolver.solve(solution, rhs, tol_rel, tol_abs);
+        if (gmsolver.getGMRES().getStatus() != 0) {
+            amrex::Abort("MyTest::solve: GMRES did not converge");
+        }
+    } else {
+        mlmg.solve({&solution}, {&rhs}, tol_rel, tol_abs);
+    }
 
     MultiFab error(grids, dmap, 1, 0, MFInfo(), *factory);
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -162,6 +176,8 @@ MyTest::readParameters ()
     pp.query("consolidation", consolidation);
     pp.query("max_coarsening_level", max_coarsening_level);
     pp.query("max_error", max_error);
+    pp.query("use_gmres", use_gmres);
+    pp.query("covered_rhs", covered_rhs);
 }
 
 void
