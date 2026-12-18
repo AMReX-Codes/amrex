@@ -18,6 +18,20 @@
 
 namespace amrex {
 
+/// \cond DOXYGEN_IGNORE
+namespace detail {
+    //! A coarse box with work, or a crse/fine patch slab next to fine box fli
+    struct YAFluxRegWorkTag {
+        Box bx;
+        int li;      //!< local index in the coarse data or the crse/fine patches
+        int fli;     //!< local index of the fine box
+        int dirside; //!< 2*direction+side of the slab
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE
+        Box const& box () const noexcept { return bx; }
+    };
+}
+/// \endcond
+
 /**
   YAFluxRegister is yet another Flux Register for refluxing.
 
@@ -130,6 +144,42 @@ public:
                   int numcomp, RunOn runon) noexcept;
 
     /**
+     * \brief Add coarse-level fluxes computed by a function, for all coarse boxes at once.
+     *
+     * \p f(box_no, dir, i, j, k, n) returns component \p n of the flux in
+     * direction \p dir on face (i,j,k) of the coarse box with local index
+     * \p box_no (k is 0 in 2D). It is called only for the coarse faces on
+     * the coarse/fine boundary. In GPU builds it runs on the device, so \p f
+     * must be callable there.
+     *
+     * \param f        Flux function.
+     * \param dx       Cell spacing array.
+     * \param dt       Coarse timestep (with sign).
+     * \param destcomp Destination component in the register.
+     * \param numcomp  Number of components.
+     */
+    template <typename F>
+    void CrseAdd (F const& f, const Real* dx, Real dt, int destcomp, int numcomp);
+
+    /**
+     * \brief Add fine-level fluxes computed by a function, for all fine boxes at once.
+     *
+     * \p f(box_no, dir, i, j, k, n) returns component \p n of the flux in
+     * direction \p dir on face (i,j,k) of the fine box with local index
+     * \p box_no (k is 0 in 2D). It is called only for the fine faces on the
+     * coarse/fine boundary. In GPU builds it runs on the device, so \p f
+     * must be callable there.
+     *
+     * \param f        Flux function.
+     * \param dx       Fine cell spacing array.
+     * \param dt       Fine timestep (per substep).
+     * \param destcomp Destination component in the register.
+     * \param numcomp  Number of components.
+     */
+    template <typename F>
+    void FineAdd (F const& f, const Real* dx, Real dt, int destcomp, int numcomp);
+
+    /**
      * \brief Apply the accumulated flux divergence to the coarse MultiFab \p state.
      *
      * \param state Coarse solution MultiFab to update.
@@ -180,6 +230,10 @@ protected:
     MF m_cfp_mask;
     Vector<Vector<FAB*> > m_cfp_fab;  //!< The size of this is (# of local fine grids (# of crse/fine patches for that grid))
     Vector<int> m_cfp_localindex;
+
+    Vector<detail::YAFluxRegWorkTag> m_cfp_tags;   //!< crse/fine patch slabs for the MultiFab-level FineAdd
+    TagVector<detail::YAFluxRegWorkTag> m_crse_tv; //!< GPU copies, built on first use
+    TagVector<detail::YAFluxRegWorkTag> m_cfp_tv;
 
     Geometry m_fine_geom;
     Geometry m_crse_geom;
@@ -352,6 +406,28 @@ YAFluxRegisterT<MF>::define (const BoxArray& fba, const BoxArray& cba,
         m_cfp_fab[flgi].push_back(&fab);
     }
 
+    {
+        Vector<Box> lcfba; // coarsened local fine boxes in local index order
+        for (int i = 0; i < n_cfba; ++i) {
+            if (fdm[i] == myproc) { lcfba.push_back(cfba[i]); }
+        }
+        for (MFIter mfi(m_cfpatch); mfi.isValid(); ++mfi) {
+            const int li = mfi.LocalIndex();
+            const int fli = m_cfp_localindex[li];
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                for (int side = 0; side < 2; ++side) {
+                    Box b = (side == 0) ? amrex::adjCellLo(lcfba[fli], idim)
+                                        : amrex::adjCellHi(lcfba[fli], idim);
+                    b &= mfi.validbox();
+                    if (b.ok()) {
+                        m_cfp_tags.push_back(detail::YAFluxRegWorkTag{.bx=b, .li=li, .fli=fli,
+                                                                      .dirside=idim*2+side});
+                    }
+                }
+            }
+        }
+    }
+
     bool is_periodic = m_fine_geom.isAnyPeriodic();
     if (is_periodic) {
         m_cfp_mask.define(cfp_ba, cfp_dm, 1, 0);
@@ -438,6 +514,9 @@ YAFluxRegisterT<MF>::clear ()
     m_crse_geom = Geometry();
     m_fine_geom = Geometry();
 
+    m_cfp_tv.undefine();
+    m_crse_tv.undefine();
+    m_cfp_tags.clear();
     m_cfp_localindex.clear();
     m_cfp_fab.clear();
     m_cfp_mask.clear();
@@ -615,6 +694,110 @@ YAFluxRegisterT<MF>::FineAdd (const MFIter& mfi,
 }
 
 template <typename MF>
+template <typename F>
+void
+YAFluxRegisterT<MF>::CrseAdd (F const& f, const Real* dx, Real dt, int destcomp, int numcomp)
+{
+    BL_ASSERT(m_crse_data.nComp() >= destcomp+numcomp);
+
+    AMREX_D_TERM(auto dtdx = static_cast<T>(dt/dx[0]);,
+                 auto dtdy = static_cast<T>(dt/dx[1]);,
+                 auto dtdz = static_cast<T>(dt/dx[2]););
+    if (m_cvol) {
+        AMREX_D_TERM(dtdx = T(dt);, dtdy = T(dt);, dtdz = T(dt););
+    }
+
+#ifdef AMREX_USE_GPU
+    if (!m_crse_tv.is_defined()) {
+        Vector<detail::YAFluxRegWorkTag> tags;
+        for (MFIter mfi(m_crse_data); mfi.isValid(); ++mfi) {
+            if (m_crse_fab_flag[mfi.LocalIndex()] != crse_cell) {
+                tags.push_back(detail::YAFluxRegWorkTag{.bx=mfi.validbox(), .li=mfi.LocalIndex(),
+                                                        .fli=-1, .dirside=-1});
+            }
+        }
+        m_crse_tv.define(tags);
+    }
+    auto const& dst = m_crse_data.arrays();
+    auto const& flag = m_crse_flag.const_arrays();
+    ParallelFor(m_crse_tv, [=] AMREX_GPU_DEVICE (int i, int j, int k, detail::YAFluxRegWorkTag const& tag) noexcept
+    {
+        const int li = tag.li;
+        auto fdir = [=] (int dir) {
+            return [=] (int ii, int jj, int kk, int n) { return f(li, dir, ii, jj, kk, n); };
+        };
+        yafluxreg_crseadd(i, j, k, Array4<T>(dst[li],destcomp), flag[li],
+                          AMREX_D_DECL(fdir(0),fdir(1),fdir(2)),
+                          AMREX_D_DECL(dtdx,dtdy,dtdz), numcomp);
+    });
+    if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+#else
+#ifdef AMREX_USE_OMP
+#pragma omp parallel
+#endif
+    for (MFIter mfi(m_crse_data, MFItInfo().EnableTiling().SetDynamic(true)); mfi.isValid(); ++mfi)
+    {
+        const int li = mfi.LocalIndex();
+        if (m_crse_fab_flag[li] != crse_cell) {
+            auto fdir = [&] (int dir) {
+                return [&,dir] (int ii, int jj, int kk, int n) { return f(li, dir, ii, jj, kk, n); };
+            };
+            yafluxreg_crseadd(mfi.tilebox(), m_crse_data.array(mfi,destcomp),
+                              m_crse_flag.const_array(mfi),
+                              AMREX_D_DECL(fdir(0),fdir(1),fdir(2)),
+                              AMREX_D_DECL(dtdx,dtdy,dtdz), numcomp);
+        }
+    }
+#endif
+}
+
+template <typename MF>
+template <typename F>
+void
+YAFluxRegisterT<MF>::FineAdd (F const& f, const Real* dx, Real dt, int destcomp, int numcomp)
+{
+    BL_ASSERT(m_cfpatch.nComp() >= destcomp+numcomp);
+
+    const T ratio = static_cast<T>(AMREX_D_TERM(m_ratio[0],*m_ratio[1],*m_ratio[2]));
+    GpuArray<T,AMREX_SPACEDIM> dtdx{AMREX_D_DECL(static_cast<T>(dt/(dx[0]*ratio)),
+                                                 static_cast<T>(dt/(dx[1]*ratio)),
+                                                 static_cast<T>(dt/(dx[2]*ratio)))};
+    const Dim3 rr = m_ratio.dim3();
+
+    if (m_cvol) {
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            dtdx[idim] = T(dt);
+        }
+    }
+
+#ifdef AMREX_USE_GPU
+    if (!m_cfp_tv.is_defined()) { m_cfp_tv.define(m_cfp_tags); }
+    auto const& dst = m_cfpatch.arrays();
+    ParallelFor(m_cfp_tv, [=] AMREX_GPU_DEVICE (int i, int j, int k, detail::YAFluxRegWorkTag const& tag) noexcept
+    {
+        const int fli = tag.fli;
+        const int dir = tag.dirside/2;
+        yafluxreg_fineadd(i, j, k, Array4<T>(dst[tag.li],destcomp),
+                          [=] (int ii, int jj, int kk, int n) { return f(fli, dir, ii, jj, kk, n); },
+                          dtdx[dir], numcomp, tag.dirside, rr);
+    });
+    if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+#else
+    const auto ntags = static_cast<int>(m_cfp_tags.size());
+#ifdef AMREX_USE_OMP
+#pragma omp parallel for
+#endif
+    for (int it = 0; it < ntags; ++it) {
+        detail::YAFluxRegWorkTag const& tag = m_cfp_tags[it];
+        const int dir = tag.dirside/2;
+        yafluxreg_fineadd(tag.bx, m_cfpatch.atLocalIdx(tag.li).array(destcomp),
+                          [&] (int ii, int jj, int kk, int n) { return f(tag.fli, dir, ii, jj, kk, n); },
+                          dtdx[dir], numcomp, tag.dirside, rr);
+    }
+#endif
+}
+
+template <typename MF>
 void
 YAFluxRegisterT<MF>::Reflux (MF& state, int dc)
 {
@@ -634,19 +817,14 @@ YAFluxRegisterT<MF>::Reflux (MF& state, int srccomp, int destcomp, int numcomp)
     //
     if (!m_cfp_mask.empty())
     {
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
-#endif
-        for (MFIter mfi(m_cfpatch); mfi.isValid(); ++mfi)
+        auto const& mask = m_cfp_mask.const_arrays();
+        auto const& cfp = m_cfpatch.arrays();
+        amrex::ParallelFor(m_cfpatch, IntVect(0), numcomp,
+        [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k, int n)
         {
-            const Box& bx = m_cfpatch[mfi].box();
-            auto const maskfab = m_cfp_mask.array(mfi);
-            auto       cfptfab = m_cfpatch.array(mfi,srccomp);
-            AMREX_HOST_DEVICE_PARALLEL_FOR_4D ( bx, numcomp, i, j, k, n,
-            {
-                cfptfab(i,j,k,n) *= maskfab(i,j,k);
-            });
-        }
+            cfp[bno](i,j,k,srccomp+n) *= mask[bno](i,j,k);
+        });
+        if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
     }
 
     m_crse_data.ParallelCopy(m_cfpatch, srccomp, srccomp, numcomp,

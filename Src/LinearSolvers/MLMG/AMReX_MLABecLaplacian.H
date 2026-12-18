@@ -210,6 +210,9 @@ public:
                 const FAB& sol, Location /* loc */,
                 int face_only=0) const override;
 
+    //! Add the coarse/fine boundary fluxes to the flux register in one pass per level.
+    void FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const override;
+
     //! Divide \p mf by the diagonal of the operator (used by CG-family bottom solvers).
     void normalize (int amrlev, int mglev, MF& mf) const override;
 
@@ -1600,6 +1603,66 @@ MLABecLaplacianT<MF>::FFlux (Box const& box, Real const* dxinv, RT bscalar,
             });
         }
 #endif
+    }
+}
+
+template <typename MF>
+void
+MLABecLaplacianT<MF>::FFluxReg (int crse_amrlev, const MF& crse_sol, const MF& fine_sol) const
+{
+    // Derived operators may override FFlux.
+    bool box_loops = typeid(*this) != typeid(MLABecLaplacianT<MF>);
+#ifdef AMREX_USE_GPU
+    box_loops = box_loops || Gpu::notInLaunchRegion();
+#endif
+    if (box_loops) {
+        MLCellLinOpT<MF>::FFluxReg(crse_amrlev, crse_sol, fine_sol);
+        return;
+    }
+
+    BL_PROFILE("MLABecLaplacian::FFluxReg()");
+
+    auto& fluxreg = this->m_fluxreg[crse_amrlev];
+    const int ncomp = this->getNComp();
+    const int hidden_dir = this->hiddenDirection();
+
+    for (int ilev = 0; ilev < 2; ++ilev) {
+        const int amrlev = crse_amrlev + ilev;
+        const Real* dxinv = this->m_geom[amrlev][0].InvCellSize();
+        GpuArray<RT,AMREX_SPACEDIM> fac{AMREX_D_DECL(m_b_scalar*static_cast<RT>(dxinv[0]),
+                                                     m_b_scalar*static_cast<RT>(dxinv[1]),
+                                                     m_b_scalar*static_cast<RT>(dxinv[2]))};
+        auto const& sol = (ilev == 0) ? crse_sol.const_arrays() : fine_sol.const_arrays();
+        AMREX_D_TERM(auto const& bx = m_b_coeffs[amrlev][0][0].const_arrays();,
+                     auto const& by = m_b_coeffs[amrlev][0][1].const_arrays();,
+                     auto const& bz = m_b_coeffs[amrlev][0][2].const_arrays(););
+        // Same kernels as FFlux, called on one face of component n. The flux
+        // is zero in the hidden direction.
+        auto f = [=] AMREX_GPU_DEVICE (int b, int dir, int i, int j, int k, int n)
+        {
+            RT r = 0;
+            if (dir == hidden_dir) { return r; }
+            Array4<RT> fa(&r, Dim3{.x=i, .y=j, .z=k},
+                          Dim3{.x=i+1, .y=j+1, .z=k+1}, 1);
+            const IntVect iv(AMREX_D_DECL(i,j,k));
+            Array4<RT const> s(sol[b], n, 1);
+            AMREX_D_TERM(if (dir == 0) {
+                             mlabeclap_flux_x(Box(iv,iv), fa, s, Array4<RT const>(bx[b],n,1), fac[0], 1);
+                         },
+                         else if (dir == 1) {
+                             mlabeclap_flux_y(Box(iv,iv), fa, s, Array4<RT const>(by[b],n,1), fac[1], 1);
+                         },
+                         else {
+                             mlabeclap_flux_z(Box(iv,iv), fa, s, Array4<RT const>(bz[b],n,1), fac[2], 1);
+                         })
+            return r;
+        };
+        const Real* dx = this->m_geom[amrlev][0].CellSize();
+        if (ilev == 0) {
+            fluxreg.CrseAdd(f, dx, Real(1.0), 0, ncomp);
+        } else {
+            fluxreg.FineAdd(f, dx, Real(1.0), 0, ncomp);
+        }
     }
 }
 
