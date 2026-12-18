@@ -1678,6 +1678,10 @@ AmrLevel::derive (const std::string& name, Real time, int ngrow)
         }
         else
         {
+#ifdef AMREX_USE_GPU
+        // The Fortran function reads srcMF on the host.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif
@@ -1798,6 +1802,10 @@ AmrLevel::derive (const std::string& name, Real time, MultiFab& mf, int dcomp)
         }
         else
         {
+#ifdef AMREX_USE_GPU
+        // The Fortran function reads srcMF on the host.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif

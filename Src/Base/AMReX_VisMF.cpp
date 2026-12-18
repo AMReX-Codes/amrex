@@ -998,6 +998,17 @@ VisMF::Write (const FabArray<FArrayBox>&    mf,
     auto whichRD = FArrayBox::getDataDescriptor();
     bool doConvert(*whichRD != FPC::NativeRealDescriptor());
 
+#ifdef AMREX_USE_GPU
+    // Same as in AsyncWriteDoit: in a no-sync region, wait for GPU work
+    // still writing mf unless the reads below are ordered after it.
+    if (Gpu::inNoSyncRegion()) {
+        const bool data_on_device = mf.arena()->isManaged() || mf.arena()->isDevice();
+        if (!data_on_device || !Gpu::inLaunchRegion() || !Gpu::inStreamOrderedRegion()) {
+            Gpu::streamSynchronizeAll();
+        }
+    }
+#endif
+
     if(set_ghost && mf.nGrowVect() != 0) {
         auto* the_mf = const_cast<FabArray<FArrayBox>*>(&mf);
 

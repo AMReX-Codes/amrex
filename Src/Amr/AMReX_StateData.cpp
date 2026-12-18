@@ -886,6 +886,11 @@ StateDataPhysBCFunct::operator() (MultiFab& mf, int dest_comp, int num_comp, Int
     bool run_on_gpu = statedata->desc->RunOnGPU() && Gpu::inLaunchRegion();
     amrex::ignore_unused(run_on_gpu);
 
+#ifdef AMREX_USE_GPU
+    // CPU boundary functions read mf on the host.
+    if (!run_on_gpu && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (!run_on_gpu)
 #endif

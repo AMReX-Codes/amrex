@@ -52,6 +52,12 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
 
     if (!work_to_do) { return; }
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
     const FB& TheFB = getFB(nghost, period, cross, enforce_periodicity_only, override_sync, sumboundary_src_nghost);
 
     if (ParallelContext::NProcsSub() == 1)
@@ -475,6 +481,12 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
     BL_ASSERT(    nGrowVect().allGE(dnghost));
 
     n_filled = dnghost;
+
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 
     if ((ParallelDescriptor::NProcs() == 1) &&
         (this->size() == 1) &&  (src.size() == 1) &&
