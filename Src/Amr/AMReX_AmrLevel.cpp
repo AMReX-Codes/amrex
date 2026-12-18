@@ -1005,7 +1005,8 @@ FillPatchIterator::Initialize (int  boxGrow,
     m_range = desc.sameInterps(scomp,ncomp);
 
     m_fabs.define(m_leveldata->boxArray(),m_leveldata->DistributionMap(),
-                  m_ncomp,boxGrow,MFInfo(),m_leveldata->Factory());
+                  m_ncomp,boxGrow,MFInfo().SetArena(The_Async_Arena()),
+                  m_leveldata->Factory());
 
     const Geometry& geom = m_amrlevel->Geom();
 

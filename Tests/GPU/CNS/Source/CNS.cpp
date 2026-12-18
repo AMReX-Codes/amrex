@@ -317,7 +317,8 @@ CNS::errorEst (TagBoxArray& tags, int, int, Real /*time*/, int, int)
     {
         const MultiFab& S_new = get_new_data(State_Type);
         const Real cur_time = state[State_Type].curTime();
-        MultiFab rho(S_new.boxArray(), S_new.DistributionMap(), 1, 1);
+        MultiFab rho(S_new.boxArray(), S_new.DistributionMap(), 1, 1,
+                     MFInfo().SetArena(The_Async_Arena()));
         FillPatch(*this, rho, rho.nGrow(), cur_time, State_Type, Density, 1, 0);
 
         const char   tagval = TagBox::SET;
