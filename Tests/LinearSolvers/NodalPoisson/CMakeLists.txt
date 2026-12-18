@@ -30,6 +30,26 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        CMDLINE_PARAMS_AFTER_INPUTS ${_ctest_params} multigrid_types=geometric
                                    mixed_precision=1 overset=1 max_error=${_mixed_max_error})
 
+    # Semicoarsening with four boxes along the direction that is not coarsened.
+    if (D EQUAL 2)
+        setup_test(${D} _sources _input_files
+           BASE_NAME LinearSolvers_NodalPoisson_semicoarsening
+           RUNTIME_SUBDIR semicoarsening
+           CMDLINE_PARAMS_AFTER_INPUTS n_cell=32 max_grid_size=8 multigrid_types=geometric
+                                       semicoarsening=1 semicoarsening_direction=1
+                                       max_semicoarsening_level=10 sigma_coarsening=1
+                                       max_iter=12 do_plots=0)
+    endif ()
+
+    # Semicoarsening with lines of 33 nodes in the CPU line smoother.
+    setup_test(${D} _sources _input_files
+       BASE_NAME LinearSolvers_NodalPoisson_semicoarsening_long
+       RUNTIME_SUBDIR semicoarsening_long
+       CMDLINE_PARAMS_AFTER_INPUTS n_cell=32 max_grid_size=32 multigrid_types=geometric
+                                   semicoarsening=1 semicoarsening_direction=1
+                                   max_semicoarsening_level=10 sigma_coarsening=1
+                                   max_iter=12 do_plots=0)
+
     set(_input_files inputs-sigma-update)
 
     setup_test(${D} _sources _input_files
