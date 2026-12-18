@@ -4,498 +4,16 @@
 
 namespace amrex {
 
-// Fills ghost point (i,j,k), a node or a cell, if it is outside gdomain, by
-// copying from inside the domain across the faces flagged in bflo and bfhi.
-// It reads only points in gdomain, so they can be filled in any order.
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_bc_node (int i, int j, int k, Array4<T> const& a, Box const& gdomain,
-                      Dim3 const& dlo, Dim3 const& dhi, int offset,
-                      GpuArray<bool,AMREX_SPACEDIM> const& bflo,
-                      GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
-{
-    if (! gdomain.contains(IntVect(i,j,k))) {
-        // xlo & ylo & zlo
-        if (i == dlo.x-1 && j == dlo.y-1 && k == dlo.z-1 && (bflo[0] || bflo[1] || bflo[2]))
-        {
-            if (bflo[0] && bflo[1] && bflo[2])
-            {
-                a(i,j,k) = a(i+1+offset, j+1+offset, k+1+offset);
-            }
-            else if (bflo[0] && bflo[1])
-            {
-                a(i,j,k) = a(i+1+offset, j+1+offset, k);
-            }
-            else if (bflo[0] && bflo[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k+1+offset);
-            }
-            else if (bflo[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k+1+offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xhi & ylo & zlo
-        else if (i == dhi.x+1 && j == dlo.y-1 && k == dlo.z-1 && (bfhi[0] || bflo[1] || bflo[2]))
-        {
-            if (bfhi[0] && bflo[1] && bflo[2])
-            {
-                a(i,j,k) = a(i-1-offset, j+1+offset, k+1+offset);
-            }
-            else if (bfhi[0] && bflo[1])
-            {
-                a(i,j,k) = a(i-1-offset, j+1+offset, k);
-            }
-            else if (bfhi[0] && bflo[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k+1+offset);
-            }
-            else if (bflo[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k+1+offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xlo & yhi & zlo
-        else if (i == dlo.x-1 && j == dhi.y+1 && k == dlo.z-1 && (bflo[0] || bfhi[1] || bflo[2]))
-        {
-            if (bflo[0] && bfhi[1] && bflo[2])
-            {
-                a(i,j,k) = a(i+1+offset, j-1-offset, k+1+offset);
-            }
-            else if (bflo[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i+1+offset, j-1-offset, k);
-            }
-            else if (bflo[0] && bflo[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k+1+offset);
-            }
-            else if (bfhi[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k+1+offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xhi & yhi & zlo
-        else if (i == dhi.x+1 && j == dhi.y+1 && k == dlo.z-1 && (bfhi[0] || bfhi[1] || bflo[2]))
-        {
-            if (bfhi[0] && bfhi[1] && bflo[2])
-            {
-                a(i,j,k) = a(i-1-offset, j-1-offset, k+1+offset);
-            }
-            else if (bfhi[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i-1-offset, j-1-offset, k);
-            }
-            else if (bfhi[0] && bflo[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k+1+offset);
-            }
-            else if (bfhi[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k+1+offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xlo & ylo & zhi
-        else if (i == dlo.x-1 && j == dlo.y-1 && k == dhi.z+1 && (bflo[0] || bflo[1] || bfhi[2]))
-        {
-            if (bflo[0] && bflo[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i+1+offset, j+1+offset, k-1-offset);
-            }
-            else if (bflo[0] && bflo[1])
-            {
-                a(i,j,k) = a(i+1+offset, j+1+offset, k);
-            }
-            else if (bflo[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k-1-offset);
-            }
-            else if (bflo[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k-1-offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // xhi & ylo & zhi
-        else if (i == dhi.x+1 && j == dlo.y-1 && k == dhi.z+1 && (bfhi[0] || bflo[1] || bfhi[2]))
-        {
-            if (bfhi[0] && bflo[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i-1-offset, j+1+offset, k-1-offset);
-            }
-            else if (bfhi[0] && bflo[1])
-            {
-                a(i,j,k) = a(i-1-offset, j+1+offset, k);
-            }
-            else if (bfhi[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k-1-offset);
-            }
-            else if (bflo[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k-1-offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // xlo & yhi & zhi
-        else if (i == dlo.x-1 && j == dhi.y+1 && k == dhi.z+1 && (bflo[0] || bfhi[1] || bfhi[2]))
-        {
-            if (bflo[0] && bfhi[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i+1+offset, j-1-offset, k-1-offset);
-            }
-            else if (bflo[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i+1+offset, j-1-offset, k);
-            }
-            else if (bflo[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k-1-offset);
-            }
-            else if (bfhi[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k-1-offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // xhi & yhi & zhi
-        else if (i == dhi.x+1 && j == dhi.y+1 && k == dhi.z+1 && (bfhi[0] || bfhi[1] || bfhi[2]))
-        {
-            if (bfhi[0] && bfhi[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i-1-offset, j-1-offset, k-1-offset);
-            }
-            else if (bfhi[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i-1-offset, j-1-offset, k);
-            }
-            else if (bfhi[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k-1-offset);
-            }
-            else if (bfhi[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k-1-offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // xlo & ylo
-        else if (i == dlo.x-1 && j == dlo.y-1 && (bflo[0] || bflo[1]))
-        {
-            if (bflo[0] && bflo[1])
-            {
-                a(i,j,k) = a(i+1+offset, j+1+offset, k);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-        }
-        // xhi & ylo
-        else if (i == dhi.x+1 && j == dlo.y-1 && (bfhi[0] || bflo[1]))
-        {
-            if (bfhi[0] && bflo[1])
-            {
-                a(i,j,k) = a(i-1-offset, j+1+offset, k);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-        }
-        // xlo & yhi
-        else if (i == dlo.x-1 && j == dhi.y+1 && (bflo[0] || bfhi[1]))
-        {
-            if (bflo[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i+1+offset, j-1-offset, k);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-        }
-        // xhi & yhi
-        else if (i == dhi.x+1 && j == dhi.y+1 && (bfhi[0] || bfhi[1]))
-        {
-            if (bfhi[0] && bfhi[1])
-            {
-                a(i,j,k) = a(i-1-offset, j-1-offset, k);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-        }
-        // xlo & zlo
-        else if (i == dlo.x-1 && k == dlo.z-1 && (bflo[0] || bflo[2]))
-        {
-            if (bflo[0] && bflo[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k+1+offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xhi & zlo
-        else if (i == dhi.x+1 && k == dlo.z-1 && (bfhi[0] || bflo[2]))
-        {
-            if (bfhi[0] && bflo[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k+1+offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // xlo & zhi
-        else if (i == dlo.x-1 && k == dhi.z+1 && (bflo[0] || bfhi[2]))
-        {
-            if (bflo[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i+1+offset, j, k-1-offset);
-            }
-            else if (bflo[0])
-            {
-                a(i,j,k) = a(i+1+offset, j, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // xhi & zhi
-        else if (i == dhi.x+1 && k == dhi.z+1 && (bfhi[0] || bfhi[2]))
-        {
-            if (bfhi[0] && bfhi[2])
-            {
-                a(i,j,k) = a(i-1-offset, j, k-1-offset);
-            }
-            else if (bfhi[0])
-            {
-                a(i,j,k) = a(i-1-offset, j, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // ylo & zlo
-        else if (j == dlo.y-1 && k == dlo.z-1 && (bflo[1] || bflo[2]))
-        {
-            if (bflo[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k+1+offset);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // yhi & zlo
-        else if (j == dhi.y+1 && k == dlo.z-1 && (bfhi[1] || bflo[2]))
-        {
-            if (bfhi[1] && bflo[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k+1+offset);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bflo[2])
-            {
-                a(i,j,k) = a(i, j, k+1+offset);
-            }
-        }
-        // ylo & zhi
-        else if (j == dlo.y-1 && k == dhi.z+1 && (bflo[1] || bfhi[2]))
-        {
-            if (bflo[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j+1+offset, k-1-offset);
-            }
-            else if (bflo[1])
-            {
-                a(i,j,k) = a(i, j+1+offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        // yhi & zhi
-        else if (j == dhi.y+1 && k == dhi.z+1 && (bfhi[1] || bfhi[2]))
-        {
-            if (bfhi[1] && bfhi[2])
-            {
-                a(i,j,k) = a(i, j-1-offset, k-1-offset);
-            }
-            else if (bfhi[1])
-            {
-                a(i,j,k) = a(i, j-1-offset, k);
-            }
-            else if (bfhi[2])
-            {
-                a(i,j,k) = a(i, j, k-1-offset);
-            }
-        }
-        else if (i == dlo.x-1 && bflo[0])
-        {
-            a(i,j,k) = a(i+1+offset, j, k);
-        }
-        else if (i == dhi.x+1 && bfhi[0])
-        {
-            a(i,j,k) = a(i-1-offset, j, k);
-        }
-        else if (j == dlo.y-1 && bflo[1])
-        {
-            a(i,j,k) = a(i, j+1+offset, k);
-        }
-        else if (j == dhi.y+1 && bfhi[1])
-        {
-            a(i,j,k) = a(i, j-1-offset, k);
-        }
-        else if (k == dlo.z-1 && bflo[2])
-        {
-            a(i,j,k) = a(i, j, k+1+offset);
-        }
-        else if (k == dhi.z+1 && bfhi[2])
-        {
-            a(i,j,k) = a(i, j, k-1-offset);
-        }
-    }
-}
-
 template <typename T>
 inline void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& domain,
                              GpuArray<bool,AMREX_SPACEDIM> const& bflo,
                              GpuArray<bool,AMREX_SPACEDIM> const& bfhi) noexcept
 {
-    Box const gdomain = mlndlap_bc_gdomain(domain, bflo, bfhi);
+    Box gdomain = domain;
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        if (! bflo[idim]) { gdomain.growLo(idim,1); }
+        if (! bfhi[idim]) { gdomain.growHi(idim,1); }
+    }
 
     if (gdomain.strictly_contains(vbx)) { return; }
 
@@ -507,7 +25,480 @@ inline void mlndlap_bc_doit (Box const& vbx, Array4<T> const& a, Box const& doma
     Box const& sbox = amrex::grow(vbx,1);
     AMREX_HOST_DEVICE_FOR_3D(sbox, i, j, k,
     {
-        mlndlap_bc_node(i, j, k, a, gdomain, dlo, dhi, offset, bflo, bfhi);
+        if (! gdomain.contains(IntVect(i,j,k))) {
+            // xlo & ylo & zlo
+            if (i == dlo.x-1 && j == dlo.y-1 && k == dlo.z-1 && (bflo[0] || bflo[1] || bflo[2]))
+            {
+                if (bflo[0] && bflo[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j+1+offset, k+1+offset);
+                }
+                else if (bflo[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j+1+offset, k);
+                }
+                else if (bflo[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k+1+offset);
+                }
+                else if (bflo[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k+1+offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xhi & ylo & zlo
+            else if (i == dhi.x+1 && j == dlo.y-1 && k == dlo.z-1 && (bfhi[0] || bflo[1] || bflo[2]))
+            {
+                if (bfhi[0] && bflo[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j+1+offset, k+1+offset);
+                }
+                else if (bfhi[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j+1+offset, k);
+                }
+                else if (bfhi[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k+1+offset);
+                }
+                else if (bflo[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k+1+offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xlo & yhi & zlo
+            else if (i == dlo.x-1 && j == dhi.y+1 && k == dlo.z-1 && (bflo[0] || bfhi[1] || bflo[2]))
+            {
+                if (bflo[0] && bfhi[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j-1-offset, k+1+offset);
+                }
+                else if (bflo[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j-1-offset, k);
+                }
+                else if (bflo[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k+1+offset);
+                }
+                else if (bfhi[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k+1+offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xhi & yhi & zlo
+            else if (i == dhi.x+1 && j == dhi.y+1 && k == dlo.z-1 && (bfhi[0] || bfhi[1] || bflo[2]))
+            {
+                if (bfhi[0] && bfhi[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j-1-offset, k+1+offset);
+                }
+                else if (bfhi[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j-1-offset, k);
+                }
+                else if (bfhi[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k+1+offset);
+                }
+                else if (bfhi[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k+1+offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xlo & ylo & zhi
+            else if (i == dlo.x-1 && j == dlo.y-1 && k == dhi.z+1 && (bflo[0] || bflo[1] || bfhi[2]))
+            {
+                if (bflo[0] && bflo[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j+1+offset, k-1-offset);
+                }
+                else if (bflo[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j+1+offset, k);
+                }
+                else if (bflo[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k-1-offset);
+                }
+                else if (bflo[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k-1-offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // xhi & ylo & zhi
+            else if (i == dhi.x+1 && j == dlo.y-1 && k == dhi.z+1 && (bfhi[0] || bflo[1] || bfhi[2]))
+            {
+                if (bfhi[0] && bflo[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j+1+offset, k-1-offset);
+                }
+                else if (bfhi[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j+1+offset, k);
+                }
+                else if (bfhi[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k-1-offset);
+                }
+                else if (bflo[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k-1-offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // xlo & yhi & zhi
+            else if (i == dlo.x-1 && j == dhi.y+1 && k == dhi.z+1 && (bflo[0] || bfhi[1] || bfhi[2]))
+            {
+                if (bflo[0] && bfhi[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j-1-offset, k-1-offset);
+                }
+                else if (bflo[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j-1-offset, k);
+                }
+                else if (bflo[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k-1-offset);
+                }
+                else if (bfhi[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k-1-offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // xhi & yhi & zhi
+            else if (i == dhi.x+1 && j == dhi.y+1 && k == dhi.z+1 && (bfhi[0] || bfhi[1] || bfhi[2]))
+            {
+                if (bfhi[0] && bfhi[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j-1-offset, k-1-offset);
+                }
+                else if (bfhi[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j-1-offset, k);
+                }
+                else if (bfhi[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k-1-offset);
+                }
+                else if (bfhi[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k-1-offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // xlo & ylo
+            else if (i == dlo.x-1 && j == dlo.y-1 && (bflo[0] || bflo[1]))
+            {
+                if (bflo[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j+1+offset, k);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+            }
+            // xhi & ylo
+            else if (i == dhi.x+1 && j == dlo.y-1 && (bfhi[0] || bflo[1]))
+            {
+                if (bfhi[0] && bflo[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j+1+offset, k);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+            }
+            // xlo & yhi
+            else if (i == dlo.x-1 && j == dhi.y+1 && (bflo[0] || bfhi[1]))
+            {
+                if (bflo[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i+1+offset, j-1-offset, k);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+            }
+            // xhi & yhi
+            else if (i == dhi.x+1 && j == dhi.y+1 && (bfhi[0] || bfhi[1]))
+            {
+                if (bfhi[0] && bfhi[1])
+                {
+                    a(i,j,k) = a(i-1-offset, j-1-offset, k);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+            }
+            // xlo & zlo
+            else if (i == dlo.x-1 && k == dlo.z-1 && (bflo[0] || bflo[2]))
+            {
+                if (bflo[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k+1+offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xhi & zlo
+            else if (i == dhi.x+1 && k == dlo.z-1 && (bfhi[0] || bflo[2]))
+            {
+                if (bfhi[0] && bflo[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k+1+offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // xlo & zhi
+            else if (i == dlo.x-1 && k == dhi.z+1 && (bflo[0] || bfhi[2]))
+            {
+                if (bflo[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k-1-offset);
+                }
+                else if (bflo[0])
+                {
+                    a(i,j,k) = a(i+1+offset, j, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // xhi & zhi
+            else if (i == dhi.x+1 && k == dhi.z+1 && (bfhi[0] || bfhi[2]))
+            {
+                if (bfhi[0] && bfhi[2])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k-1-offset);
+                }
+                else if (bfhi[0])
+                {
+                    a(i,j,k) = a(i-1-offset, j, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // ylo & zlo
+            else if (j == dlo.y-1 && k == dlo.z-1 && (bflo[1] || bflo[2]))
+            {
+                if (bflo[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k+1+offset);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // yhi & zlo
+            else if (j == dhi.y+1 && k == dlo.z-1 && (bfhi[1] || bflo[2]))
+            {
+                if (bfhi[1] && bflo[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k+1+offset);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bflo[2])
+                {
+                    a(i,j,k) = a(i, j, k+1+offset);
+                }
+            }
+            // ylo & zhi
+            else if (j == dlo.y-1 && k == dhi.z+1 && (bflo[1] || bfhi[2]))
+            {
+                if (bflo[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k-1-offset);
+                }
+                else if (bflo[1])
+                {
+                    a(i,j,k) = a(i, j+1+offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            // yhi & zhi
+            else if (j == dhi.y+1 && k == dhi.z+1 && (bfhi[1] || bfhi[2]))
+            {
+                if (bfhi[1] && bfhi[2])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k-1-offset);
+                }
+                else if (bfhi[1])
+                {
+                    a(i,j,k) = a(i, j-1-offset, k);
+                }
+                else if (bfhi[2])
+                {
+                    a(i,j,k) = a(i, j, k-1-offset);
+                }
+            }
+            else if (i == dlo.x-1 && bflo[0])
+            {
+                a(i,j,k) = a(i+1+offset, j, k);
+            }
+            else if (i == dhi.x+1 && bfhi[0])
+            {
+                a(i,j,k) = a(i-1-offset, j, k);
+            }
+            else if (j == dlo.y-1 && bflo[1])
+            {
+                a(i,j,k) = a(i, j+1+offset, k);
+            }
+            else if (j == dhi.y+1 && bfhi[1])
+            {
+                a(i,j,k) = a(i, j-1-offset, k);
+            }
+            else if (k == dlo.z-1 && bflo[2])
+            {
+                a(i,j,k) = a(i, j, k+1+offset);
+            }
+            else if (k == dhi.z+1 && bfhi[2])
+            {
+                a(i,j,k) = a(i, j, k-1-offset);
+            }
+        }
     });
 }
 

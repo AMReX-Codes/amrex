@@ -34,6 +34,14 @@ namespace nodelap_detail {
 }
 /// \endcond
 
+// A domain face that mlndlap_divu and mlndlap_scale_neumann_bc treat as a wall: Neumann or inflow.
+// The control volumes of its nodes are cut in half.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+bool mlndlap_wall_bc (LinOpBCType t) noexcept
+{
+    return t == LinOpBCType::Neumann || t == LinOpBCType::inflow;
+}
+
 template <typename T>
 inline void
 mlndlap_scale_neumann_bc (std::type_identity_t<T> s, Box const& bx, Array4<T> const& rhs, Box const& nddom,
