@@ -1,0 +1,9 @@
+n_cell = 64
+max_grid_size = 8
+
+# The EB is built on the finest level and the factory is made on the level
+# coarsened this many times by 2, which stores fewer cells outside the domain
+coarsening = 2
+
+# factory ghost cells beyond what the EB2::Level stores outside the domain
+extra_ghost = 4
