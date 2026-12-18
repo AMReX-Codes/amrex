@@ -730,6 +730,12 @@ FillPatchIterator::FillPatchIterator (AmrLevel& amrlevel,
 #endif
 }
 
+FillPatchIterator::~FillPatchIterator ()
+{
+    // Join the loop streams before m_fabs is freed.
+    MFIter::Finalize();
+}
+
 namespace {
 bool
 NeedToTouchUpPhysCorners (const Geometry& geom)
@@ -1005,7 +1011,8 @@ FillPatchIterator::Initialize (int  boxGrow,
     m_range = desc.sameInterps(scomp,ncomp);
 
     m_fabs.define(m_leveldata->boxArray(),m_leveldata->DistributionMap(),
-                  m_ncomp,boxGrow,MFInfo(),m_leveldata->Factory());
+                  m_ncomp,boxGrow,MFInfo().SetArena(The_Async_Arena()),
+                  m_leveldata->Factory());
 
     const Geometry& geom = m_amrlevel->Geom();
 
@@ -1577,11 +1584,11 @@ AmrLevel::FillCoarsePatch (MultiFab& mf,
 #ifdef AMREX_USE_EB
         if (EB2::TopIndexSpaceIfPresent()) {
             auto cfactory = makeEBFabFactory(cgeom, crseBA, mf_DM, {0,0,0}, EBSupport::basic);
-            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo(),*cfactory);
+            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo().SetArena(The_Async_Arena()),*cfactory);
         } else
 #endif
         {
-            crseMF.define(crseBA,mf_DM,NComp,0);
+            crseMF.define(crseBA,mf_DM,NComp,0,MFInfo().SetArena(The_Async_Arena()));
         }
 
         if ( level == 1
@@ -1648,7 +1655,8 @@ AmrLevel::derive (const std::string& name, Real time, int ngrow)
             ngrow_src += g;
         }
 
-        MultiFab srcMF(srcBA, dmap, rec->numState(), ngrow_src, MFInfo(), *m_factory);
+        MultiFab srcMF(srcBA, dmap, rec->numState(), ngrow_src,
+                       MFInfo().SetArena(The_Async_Arena()), *m_factory);
 
         for (int k = 0, dc = 0; k < rec->numRange(); k++, dc += ncomp)
         {
@@ -1678,6 +1686,10 @@ AmrLevel::derive (const std::string& name, Real time, int ngrow)
         }
         else
         {
+#ifdef AMREX_USE_GPU
+        // The Fortran function reads srcMF on the host.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif
@@ -1770,7 +1782,8 @@ AmrLevel::derive (const std::string& name, Real time, MultiFab& mf, int dcomp)
             ngrow_src += g;
         }
 
-        MultiFab srcMF(srcBA,dmap,rec->numState(),ngrow_src, MFInfo(), *m_factory);
+        MultiFab srcMF(srcBA,dmap,rec->numState(),ngrow_src,
+                       MFInfo().SetArena(The_Async_Arena()), *m_factory);
 
         for (int k = 0, dc = 0; k < rec->numRange(); k++, dc += ncomp)
         {
@@ -1798,6 +1811,10 @@ AmrLevel::derive (const std::string& name, Real time, MultiFab& mf, int dcomp)
         }
         else
         {
+#ifdef AMREX_USE_GPU
+        // The Fortran function reads srcMF on the host.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif

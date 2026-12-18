@@ -52,6 +52,12 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
 
     if (!work_to_do) { return; }
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
     const FB& TheFB = getFB(nghost, period, cross, enforce_periodicity_only, override_sync, sumboundary_src_nghost);
 
     if (ParallelContext::NProcsSub() == 1)
@@ -80,9 +86,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
                     }
                 } else {
                     FB_local_copy_gpu(TheFB, scomp, ncomp);
-                    if (!Gpu::inNoSyncRegion()) {
-                        Gpu::streamSynchronize();
-                    }
+                    Gpu::streamSyncUnlessNoSync();
                 }
             }
         }
@@ -478,6 +482,12 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
 
     n_filled = dnghost;
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
     if ((ParallelDescriptor::NProcs() == 1) &&
         (this->size() == 1) &&  (src.size() == 1) &&
         !period.isAnyPeriodic() && !to_ghost_cells_only && (offset == 0))
@@ -494,9 +504,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
                             [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
                                 da(i,j,k,n) = sa(i,j,k,n);
                             });
-                    if (!Gpu::inNoSyncRegion()) {
-                        Gpu::streamSynchronize();
-                    }
+                    Gpu::streamSyncUnlessNoSync();
                 } else
 #endif
                 {
@@ -520,9 +528,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
                             [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
                                 da(i,j,k,n) += sa(i,j,k,n);
                             });
-                    if (!Gpu::inNoSyncRegion()) {
-                        Gpu::streamSynchronize();
-                    }
+                    Gpu::streamSyncUnlessNoSync();
                 } else
 #endif
                 {
@@ -581,9 +587,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
         {
             PC_local_gpu(thecpc, src, scomp, dcomp, ncomp, op,
                          deterministic && (op == FabArrayBase::ADD));
-            if (!Gpu::inNoSyncRegion()) {
-                Gpu::streamSynchronize();
-            }
+            Gpu::streamSyncUnlessNoSync();
         }
         else
 #endif
@@ -1316,9 +1320,7 @@ FillBoundary (Vector<MF*> const& mf, Vector<int> const& scomp,
 
     if (ParallelContext::NProcsSub() == 1) {
         detail::fbv_copy(local_tags);
-        if (!Gpu::inNoSyncRegion()) {
-            Gpu::streamSynchronize();
-        }
+        Gpu::streamSyncUnlessNoSync();
         return;
     }
 

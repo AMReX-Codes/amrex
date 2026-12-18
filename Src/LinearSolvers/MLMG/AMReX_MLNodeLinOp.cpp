@@ -510,9 +510,7 @@ MLNodeLinOpT<MF>::setDirichletNodesToZero (int amrlev, int mglev, MF& mf) const
     {
         if (maskma[bno](i,j,k)) { ma[bno](i,j,k,n) = RT(0.0); }
     });
-    if (!Gpu::inNoSyncRegion()) {
-        Gpu::streamSynchronize();
-    }
+    Gpu::streamSyncUnlessNoSync();
 #ifdef AMREX_USE_EB
     if constexpr (std::is_same_v<MF,MultiFab>) {
         EB_set_covered(mf, 0, ncomp, 0, RT(0.0));
@@ -556,9 +554,7 @@ MLNodeLinOpT<MF>::applyOverset (int amrlev, MF& mf) const
             ma[box_no](i,j,k,n) = RT(0.0);
         }
     });
-    if (!Gpu::inNoSyncRegion()) {
-        Gpu::streamSynchronize();
-    }
+    Gpu::streamSyncUnlessNoSync();
 }
 
 template <typename MF>
@@ -622,8 +618,8 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
     {
         mlndlap_bc_node(i, j, k, tag.dfab, gdomain, dlo, dhi, offset, bflo, bfhi);
     });
-    if (run_on_gpu && !Gpu::inNoSyncRegion()) {
-        Gpu::streamSynchronize();
+    if (run_on_gpu) {
+        Gpu::streamSyncUnlessNoSync();
     }
 #endif
 }
