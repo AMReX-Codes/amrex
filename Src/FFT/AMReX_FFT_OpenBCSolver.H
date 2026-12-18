@@ -233,6 +233,9 @@ void OpenBCSolver<T>::setGreensFunction (F const& greens_function)
 {
     BL_PROFILE("OpenBCSolver::setGreensFunction");
 
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
+
     auto* infab = m_info.twod_mode ? detail::get_fab(m_r2c_green->m_rx)
         :                             detail::get_fab(m_r2c.m_rx);
     auto lo = m_domain.smallEnd();
@@ -374,6 +377,9 @@ template <typename T>
 void OpenBCSolver<T>::solve (MF& phi, MF const& rho)
 {
     BL_PROFILE("OpenBCSolver::solve");
+
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     // In 3D, the R2C keeps the lower half in z plus 2*nghost planes. The
     // right-hand side goes in shifted up by nghost, so that the solution

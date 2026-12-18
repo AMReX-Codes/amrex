@@ -682,6 +682,8 @@ void R2X<T>::forwardThenBackward_doit_0 (MF const& inmf, MF& outmf,
                                          Periodicity const& period)
 {
     BL_PROFILE("FFT::R2X::forwardbackward_0");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     if (m_r2x_sub) {
         bool inmf_safe = m_sub_helper.ghost_safe(inmf.nGrowVect());
@@ -689,7 +691,8 @@ void R2X<T>::forwardThenBackward_doit_0 (MF const& inmf, MF& outmf,
         if (inmf_safe) {
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
         }
@@ -700,7 +703,8 @@ void R2X<T>::forwardThenBackward_doit_0 (MF const& inmf, MF& outmf,
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
         } else {
             IntVect const& ngtmp = m_sub_helper.make_safe_ghost(outmf.nGrowVect());
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
         }
 
@@ -796,7 +800,8 @@ void R2X<T>::forward (MF const& inmf)
         if (m_sub_helper.ghost_safe(inmf.nGrowVect())) {
             m_r2x_sub->forward(m_sub_helper.make_alias_mf(inmf));
         } else {
-            MF tmp(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            MF tmp(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                   MFInfo().SetArena(The_Async_Arena()));
             tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             m_r2x_sub->forward(m_sub_helper.make_alias_mf(tmp));
         }
@@ -862,7 +867,8 @@ void R2X<T>::forward (MF const& inmf, MF& outmf)
         if (inmf_safe) {
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
         }
@@ -872,7 +878,8 @@ void R2X<T>::forward (MF const& inmf, MF& outmf)
         if (outmf_safe) {
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
         } else {
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, 0);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, 0,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
         }
 
@@ -914,7 +921,8 @@ void R2X<T>::forward (MF const& inmf, cMF& outmf)
         if (inmf_safe) {
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
         }
@@ -924,7 +932,8 @@ void R2X<T>::forward (MF const& inmf, cMF& outmf)
         if (outmf_safe) {
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
         } else {
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, 0);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, 0,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
         }
 
@@ -1027,7 +1036,8 @@ void R2X<T>::backward (MF const& inmf, MF& outmf, IntVect const& ngout,
         if (inmf_safe) {
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
         }
@@ -1038,7 +1048,8 @@ void R2X<T>::backward (MF const& inmf, MF& outmf, IntVect const& ngout,
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
         } else {
             IntVect const& ngtmp = m_sub_helper.make_safe_ghost(outmf.nGrowVect());
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
         }
 
@@ -1086,7 +1097,8 @@ void R2X<T>::backward (cMF const& inmf, MF& outmf, IntVect const& ngout,
         if (inmf_safe) {
             inmf_sub = m_sub_helper.make_alias_mf(inmf);
         } else {
-            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0);
+            inmf_tmp.define(inmf.boxArray(), inmf.DistributionMap(), 1, 0,
+                            MFInfo().SetArena(The_Async_Arena()));
             inmf_tmp.LocalCopy(inmf, 0, 0, 1, IntVect(0));
             inmf_sub = m_sub_helper.make_alias_mf(inmf_tmp);
         }
@@ -1097,7 +1109,8 @@ void R2X<T>::backward (cMF const& inmf, MF& outmf, IntVect const& ngout,
             outmf_sub = m_sub_helper.make_alias_mf(outmf);
         } else {
             IntVect const& ngtmp = m_sub_helper.make_safe_ghost(outmf.nGrowVect());
-            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp);
+            outmf_tmp.define(outmf.boxArray(), outmf.DistributionMap(), 1, ngtmp,
+                             MFInfo().SetArena(The_Async_Arena()));
             outmf_sub = m_sub_helper.make_alias_mf(outmf_tmp);
         }
 
