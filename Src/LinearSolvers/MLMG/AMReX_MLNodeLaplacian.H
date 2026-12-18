@@ -297,6 +297,10 @@ public :
      * \param rhs    RHS supplied to the smoother.
      */
     void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) const final;
+    //! The Gauss-Seidel smoother leaves the shared nodes out of sync; Jacobi does not.
+    [[nodiscard]] bool smoothNeedsNodalSync () const final {
+        return m_use_gauss_seidel;
+    }
     //! Divide \p mf by the diagonal of the operator (used by CG-family bottom solvers).
     void normalize (int amrlev, int mglev, MF& mf) const final;
 

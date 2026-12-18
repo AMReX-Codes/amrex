@@ -1328,7 +1328,6 @@ MLEBNodeFDLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiF
                               b, rz, dx0, dx1, xlo, alpha, redblack);
             }
         }
-        nodalSync(amrlev, mglev, sol);
         return;
     }
 #endif
@@ -1379,8 +1378,6 @@ MLEBNodeFDLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiF
             }
         }
     }
-
-    nodalSync(amrlev, mglev, sol);
 }
 
 void

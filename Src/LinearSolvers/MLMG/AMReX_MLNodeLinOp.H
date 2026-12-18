@@ -171,12 +171,29 @@ public:
     /**
      * \brief Low-level smoother invoked by the base class.
      *
+     * When smoothNeedsNodalSync() is true, \p sol can be left with different
+     * values in the boxes that share a node, and smooth() calls nodalSync
+     * after the last Fsmooth.
+     *
      * \param amrlev AMR level index.
      * \param mglev  Multigrid level index.
      * \param sol    Correction updated in place.
      * \param rhs    Right-hand side for the smoother.
      */
     virtual void Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) const = 0;
+
+    /**
+     * \brief Whether smooth() must synchronize the nodal data after Fsmooth.
+     *
+     * Return true from an Fsmooth that can leave a node shared by boxes with
+     * different values, and do not call nodalSync in that Fsmooth: smooth()
+     * calls it once, after the last Fsmooth. Before each other Fsmooth, the
+     * FillBoundaryAndSync in applyBC synchronizes the nodes in the same way.
+     * Return the same value on every MPI rank, because nodalSync communicates.
+     */
+    [[nodiscard]] virtual bool smoothNeedsNodalSync () const {
+        return false;
+    }
 
     //! Synchronize nodal values across box/partition boundaries on (\p amrlev,\p mglev).
     void nodalSync (int amrlev, int mglev, MF& mf) const;

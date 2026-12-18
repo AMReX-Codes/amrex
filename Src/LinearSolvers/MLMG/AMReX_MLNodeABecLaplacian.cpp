@@ -169,7 +169,6 @@ MLNodeABecLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiF
             }
         }
     }
-    nodalSync(amrlev, mglev, sol);
 }
 
 void

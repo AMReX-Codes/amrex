@@ -191,6 +191,9 @@ MLNodeLinOpT<MF>::smooth (int amrlev, int mglev, MF& sol, const MF& rhs,
         Fsmooth(amrlev, mglev, sol, rhs);
         skip_fillboundary = false;
     }
+    if (niter > 0 && smoothNeedsNodalSync()) {
+        nodalSync(amrlev, mglev, sol);
+    }
 }
 
 template <typename MF>

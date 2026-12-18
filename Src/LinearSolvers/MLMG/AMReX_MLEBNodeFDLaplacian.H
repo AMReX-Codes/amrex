@@ -179,6 +179,9 @@ public:
      * \param rhs    Right-hand side.
      */
     void Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs) const final;
+    [[nodiscard]] bool smoothNeedsNodalSync () const final {
+        return true;
+    }
     //! Divide \p mf by the diagonal of the operator (used by CG-family bottom solvers).
     void normalize (int amrlev, int mglev, MultiFab& mf) const final;
 

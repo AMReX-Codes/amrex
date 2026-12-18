@@ -251,16 +251,8 @@ MLNodeTensorLaplacian::smooth (int amrlev, int mglev, MultiFab& sol, const Multi
                                bool skip_fillboundary, int niter) const
 {
     BL_PROFILE("MLNodeTensorLaplacian::smooth()");
-    for (int i = 0; i < niter; ++i) {
-        for (int sweep = 0; sweep < 2; ++sweep) {
-            if (!skip_fillboundary) {
-                applyBC(amrlev, mglev, sol, BCMode::Homogeneous, StateMode::Correction);
-            }
-            Fsmooth(amrlev, mglev, sol, rhs);
-            skip_fillboundary = false;
-        }
-        nodalSync(amrlev, mglev, sol);
-    }
+    // Two sweeps per iteration.
+    MLNodeLinOpT<MultiFab>::smooth(amrlev, mglev, sol, rhs, skip_fillboundary, 2*niter);
 }
 
 void
