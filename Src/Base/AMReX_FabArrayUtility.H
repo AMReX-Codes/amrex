@@ -1729,8 +1729,6 @@ dtoh_memcpy (FabArray<FAB>& dst, FabArray<FAB> const& src,
         void const* psrc = src[mfi].dataPtr(scomp);
         Gpu::dtoh_memcpy_async(pdst, psrc, dst[mfi].nBytes(mfi.fabbox(), ncomp));
     }
-    // The loop above does not wait in a no-sync region.
-    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #else
     Copy(dst, src, scomp, dcomp, ncomp, dst.nGrowVect());
 #endif
@@ -1758,8 +1756,6 @@ htod_memcpy (FabArray<FAB>& dst, FabArray<FAB> const& src,
         void const* psrc = src[mfi].dataPtr(scomp);
         Gpu::htod_memcpy_async(pdst, psrc, dst[mfi].nBytes(mfi.fabbox(), ncomp));
     }
-    // The loop above does not wait in a no-sync region.
-    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #else
     Copy(dst, src, scomp, dcomp, ncomp, dst.nGrowVect());
 #endif
