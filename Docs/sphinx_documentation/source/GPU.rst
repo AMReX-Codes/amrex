@@ -2041,6 +2041,28 @@ released when an event recorded after their work has completed.
 The host then waits only if more than 16 such groups of frees are still
 pending on one stream, which keeps the memory they hold bounded.
 
+:cpp:`Gpu::DeferredSyncRegion` combines :cpp:`Gpu::SyncAtExitOnly` and
+:cpp:`Gpu::StreamOrderedRegion` in one object.  Inside its scope there is no
+implicit host synchronization and the GPU work stays in program order.  When
+the scope is exited, the GPU streams are synchronized, unless the enclosing
+code is already inside a no-sync region.  Use it in a function that should
+return with all its GPU work completed by default, and without waiting when
+it is called inside a no-sync region.
+
+.. highlight:: c++
+
+::
+
+   void advance (MultiFab& mf, Geometry const& geom)
+   {
+     Gpu::DeferredSyncRegion region{};
+
+     for (MFIter mfi(mf); mfi.isValid(); ++mfi) { ... } // several streams
+
+     mf.FillBoundary(geom.periodicity()); // ordered after the loop
+
+   } // The host waits here, unless the caller is in a no-sync region.
+
 Async output (``amrex.async_out=1``, see :ref:`sec:io:async`) started inside
 any no-sync region, including a :cpp:`Gpu::StreamOrderedRegion`, waits for
 all GPU streams to finish before handing the data to the output thread.

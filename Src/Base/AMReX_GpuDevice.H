@@ -667,6 +667,18 @@ struct [[nodiscard]] SyncAtExitOnly {};
 
 #endif
 
+/**
+ * A Gpu::SyncAtExitOnly and a Gpu::StreamOrderedRegion in one object. In its
+ * scope there is no implicit GPU synchronization and the GPU work stays in
+ * program order. Its end calls Gpu::streamSynchronizeActive, unless the
+ * enclosing code is already in a Gpu::NoSyncRegion. Use it in a function
+ * that returns with its GPU work completed by default and without waiting
+ * when called in a no-sync region.
+ */
+struct [[nodiscard]] DeferredSyncRegion
+    : private SyncAtExitOnly, private StreamOrderedRegion // in this order
+{};
+
 }
 
 #endif
