@@ -697,9 +697,29 @@ void transpose (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
         csrt_row_offset = cit.row_offset.data();
     }
 
+    // cuSPARSE before 12.8 (e.g., in CUDA 12.8 and 12.9) may return wrong
+    // row indices for a matrix with 32 rows and more than 32 columns. An
+    // empty row at the end avoids that and does not change the transpose.
+    int cusparse_nrows = int(nrows);
+    Gpu::AsyncVector<int> padded_row_offset;
+    if (nrows == 32 && ncols > 32) {
+        int cusparse_version;
+        AMREX_CUSPARSE_SAFE_CALL(cusparseGetVersion(handle, &cusparse_version));
+        if (cusparse_version < 12800) {
+            padded_row_offset.resize(nrows+2);
+            auto* p = padded_row_offset.data();
+            ParallelFor(nrows+2, [=] AMREX_GPU_DEVICE (Long i)
+            {
+                p[i] = csr_row_offset[amrex::min(i,nrows)];
+            });
+            csr_row_offset = p;
+            ++cusparse_nrows;
+        }
+    }
+
     std::size_t buffer_size;
     AMREX_CUSPARSE_SAFE_CALL(
-        cusparseCsr2cscEx2_bufferSize(handle, int(nrows), int(ncols), int(nnz),
+        cusparseCsr2cscEx2_bufferSize(handle, cusparse_nrows, int(ncols), int(nnz),
                                       csr.mat, csr_row_offset, csr_col_index,
                                       csrt.mat, csrt_row_offset, csrt_col_index,
                                       data_type, CUSPARSE_ACTION_NUMERIC,
@@ -710,7 +730,7 @@ void transpose (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
     auto* pbuffer = (void*)The_Async_Arena()->alloc(buffer_size);
 
     AMREX_CUSPARSE_SAFE_CALL(
-        cusparseCsr2cscEx2(handle, int(nrows), int(ncols), int(nnz),
+        cusparseCsr2cscEx2(handle, cusparse_nrows, int(ncols), int(nnz),
                            csr.mat, csr_row_offset, csr_col_index,
                            csrt.mat, csrt_row_offset, csrt_col_index,
                            data_type, CUSPARSE_ACTION_NUMERIC,
