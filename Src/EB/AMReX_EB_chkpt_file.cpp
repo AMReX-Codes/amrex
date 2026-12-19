@@ -181,12 +181,6 @@ ChkptFile::read_from_chkpt_file (BoxArray& cut_grids, BoxArray& covered_grids,
             ngrow_chkptfile[i++] = std::stoi(word);
         }
     }
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ngrow_finest[idim] > 0
-                                         ? ngrow_chkptfile[idim] >= ngrow_finest[idim]
-                                         : ngrow_chkptfile[idim] == ngrow_finest[idim],
-                                         "EB2::ChkptFile cannot read from a smaller or incompatible ngrow");
-    }
 
     bool edf_chkptfile;
     is >> edf_chkptfile;
@@ -208,6 +202,18 @@ ChkptFile::read_from_chkpt_file (BoxArray& cut_grids, BoxArray& covered_grids,
         if (amrex::Verbose()) { amrex::Print() << "Loading covered_grids\n"; }
         covered_grids.readFrom(is);
         gotoNextLine(is);
+    }
+
+    // No cut cells: there is no data and the header ngrow is not used.
+    if (cut_grids.empty()) {
+        return ngrow_chkptfile;
+    }
+
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ngrow_finest[idim] > 0
+                                         ? ngrow_chkptfile[idim] >= ngrow_finest[idim]
+                                         : ngrow_chkptfile[idim] == ngrow_finest[idim],
+                                         "EB2::ChkptFile cannot read from a smaller or incompatible ngrow");
     }
 
     dmap.define(cut_grids, ParallelDescriptor::NProcs());
@@ -330,6 +336,11 @@ ChkptFile::write_to_chkpt_file (const BoxArray& cut_grids,
     PreBuildDirectorHierarchy(m_restart_file, level_prefix, nlevels, true);
 
     writeHeader(cut_grids, covered_grids, geom, ngrow, extend_domain_face, max_grid_size);
+
+    // No cut cells: the data MultiFabs are not defined.
+    if (cut_grids.empty()) {
+        return;
+    }
 
     writeToFile(volfrac, m_volfrac_name);
     writeToFile(centroid, m_centroid_name);
