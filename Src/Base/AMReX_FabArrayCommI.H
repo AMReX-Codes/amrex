@@ -70,24 +70,15 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-            if (Gpu::inGraphRegion() && !sumboundary)
-            {
-                FB_local_copy_cuda_graph_1(TheFB, scomp, ncomp);
-            }
-            else
-#endif
-            {
-                if (sumboundary) {
-                    if constexpr (amrex::IsAddAssignable<value_type>::value) {
-                        FB_local_add_gpu(TheFB, scomp, ncomp, deterministic);
-                    } else {
-                        amrex::Abort("SumBoundary requires operator+=");
-                    }
+            if (sumboundary) {
+                if constexpr (amrex::IsAddAssignable<value_type>::value) {
+                    FB_local_add_gpu(TheFB, scomp, ncomp, deterministic);
                 } else {
-                    FB_local_copy_gpu(TheFB, scomp, ncomp);
-                    Gpu::streamSyncUnlessNoSync();
+                    amrex::Abort("SumBoundary requires operator+=");
                 }
+            } else {
+                FB_local_copy_gpu(TheFB, scomp, ncomp);
+                Gpu::streamSyncUnlessNoSync();
             }
         }
         else
@@ -125,11 +116,11 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
     }
 
 #ifdef AMREX_FB_UNPACK_ON_ARRIVAL
-    // Unpack on arrival: GPU-aware MPI, no CUDA graph, not deterministic.
+    // Unpack on arrival: GPU-aware MPI, not deterministic.
     // COPY needs thread-safe tags or atomic stores; ADD needs thread-safe
     // tags or atomic add. Other cases take the path below.
     if (!deterministic && ParallelDescriptor::UseGpuAwareMpi() &&
-        Gpu::inLaunchRegion() && !Gpu::inGraphRegion() &&
+        Gpu::inLaunchRegion() &&
         (sumboundary ? (amrex::IsAddAssignable<value_type>::value &&
                         (TheFB.m_threadsafe_rcv || amrex::HasAtomicAdd<value_type>::value))
                      : (TheFB.m_threadsafe_rcv || amrex::IsStoreAtomic<value_type>::value)))
@@ -175,15 +166,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-            if (std::is_same_v<BUF,value_type> && Gpu::inGraphRegion()) {
-                FB_pack_send_buffer_cuda_graph(TheFB, scomp, ncomp, send_data, send_size, send_cctc);
-            }
-            else
-#endif
-            {
-                pack_send_buffer_gpu<BUF>(*this, scomp, ncomp, send_data, send_size, send_cctc, TheFB.m_id);
-            }
+            pack_send_buffer_gpu<BUF>(*this, scomp, ncomp, send_data, send_size, send_cctc, TheFB.m_id);
         }
         else
 #endif
@@ -205,24 +188,16 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-            if (Gpu::inGraphRegion() && !sumboundary) {
-                FB_local_copy_cuda_graph_n(TheFB, scomp, ncomp);
-            }
-            else
-#endif
-            {
-                if (sumboundary) {
-                    if constexpr (amrex::IsAddAssignable<value_type>::value) {
-                        FB_local_add_gpu(TheFB, scomp, ncomp, deterministic);
-                    } else {
-                        amrex::Abort("SumBoundary requires operator+=");
-                    }
+            if (sumboundary) {
+                if constexpr (amrex::IsAddAssignable<value_type>::value) {
+                    FB_local_add_gpu(TheFB, scomp, ncomp, deterministic);
                 } else {
-                    FB_local_copy_gpu(TheFB, scomp, ncomp);
-                    if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
-                        Gpu::streamSynchronize();
-                    }
+                    amrex::Abort("SumBoundary requires operator+=");
+                }
+            } else {
+                FB_local_copy_gpu(TheFB, scomp, ncomp);
+                if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
+                    Gpu::streamSynchronize();
                 }
             }
         }
@@ -303,20 +278,9 @@ FabArray<FAB>::FillBoundary_finish ()
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-            if (std::is_same_v<BUF,value_type> && Gpu::inGraphRegion() && !sumboundary)
-            {
-                FB_unpack_recv_buffer_cuda_graph(*TheFB, fbd->scomp, fbd->ncomp,
-                                                 fbd->recv_data, fbd->recv_size,
-                                                 recv_cctc, is_thread_safe);
-            }
-            else
-#endif
-            {
-                bool deterministic = fbd->deterministic;
-                unpack_recv_buffer_gpu<BUF>(*this, fbd->scomp, fbd->ncomp, fbd->recv_data, fbd->recv_size,
-                                            recv_cctc, op, is_thread_safe, TheFB->m_id, deterministic);
-            }
+            bool deterministic = fbd->deterministic;
+            unpack_recv_buffer_gpu<BUF>(*this, fbd->scomp, fbd->ncomp, fbd->recv_data, fbd->recv_size,
+                                        recv_cctc, op, is_thread_safe, TheFB->m_id, deterministic);
         }
         else
 #endif

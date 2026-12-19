@@ -113,30 +113,11 @@ namespace Gpu {
         return r;
     }
 
-    extern bool in_graph_region;
-    [[nodiscard]] inline bool inGraphRegion() { return (in_graph_region && in_launch_region); }
-    [[nodiscard]] inline bool notInGraphRegion() { return (!in_graph_region || !in_launch_region); }
-
-    inline bool setGraphRegion (bool graph) {
-        bool r = in_graph_region;
-        in_graph_region = graph;
-        return r;
-    }
-
     struct [[nodiscard]] LaunchSafeGuard
     {
         explicit LaunchSafeGuard (bool flag) noexcept
             : m_old(setLaunchRegion(flag)) {}
         ~LaunchSafeGuard () { setLaunchRegion(m_old); }
-    private:
-        bool m_old;
-    };
-
-    struct [[nodiscard]] GraphSafeGuard
-    {
-        explicit GraphSafeGuard (bool flag) noexcept
-            : m_old(setGraphRegion(flag)) {}
-        ~GraphSafeGuard () { setGraphRegion(m_old); }
     private:
         bool m_old;
     };
@@ -232,18 +213,9 @@ namespace Gpu {
     [[nodiscard]] constexpr bool notInLaunchRegion () { return true; }
     [[nodiscard]] constexpr bool setLaunchRegion (bool) { return false; }
 
-    [[nodiscard]] constexpr bool inGraphRegion () { return false; }
-    [[nodiscard]] constexpr bool notInGraphRegion () { return true; }
-    [[nodiscard]] constexpr bool setGraphRegion (bool) { return false; }
-
     struct [[nodiscard]] LaunchSafeGuard
     {
         explicit LaunchSafeGuard (bool) {}
-    };
-
-    struct [[nodiscard]] GraphSafeGuard
-    {
-        explicit GraphSafeGuard (bool) {}
     };
 
     [[nodiscard]] constexpr bool inSingleStreamRegion () { return false; }
