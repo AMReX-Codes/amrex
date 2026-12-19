@@ -17,9 +17,9 @@
 // Backends that break one of the functions the sequencer relies on must be
 // detected, which shows that the checks can fail.
 //
-// The programs run with several pool streams and with one. With one pool
-// stream, a loop shared by an OpenMP team must not wait on the host at its
-// join; with several, it must.
+// The programs run with several pool streams and with one. A loop shared by
+// an OpenMP team starts only outside other loops. With one pool stream, such
+// a loop must not wait on the host at its join; with several, it must.
 //
 // The properties are checked for loops in a Gpu::StreamOrderedRegion (any mix
 // of host and GPU edges, nested), and for loops outside it that synchronize
@@ -76,16 +76,6 @@ public:
         if (m_sabotage == Sabotage::DropWait) { return; }
         m_barrier = node(stream);
         release(stream);
-    }
-
-    void waitAll () override {
-        ++m_nwaits;
-        if (m_sabotage == Sabotage::DropWait) { return; }
-        int n = node(0);
-        for (int s = 1; s < nstreams(); ++s) {
-            if (m_tail[s] >= 0) { m_deps[n].push_back(m_tail[s]); }
-        }
-        m_barrier = n;
     }
 
     [[nodiscard]] FreeList takeFrees (int stream) override {
@@ -250,14 +240,16 @@ private:
             .max_width = std::vector<int>{1,2,4,8}[pick(4)],
             .fork = pick(3) ? Gpu::detail::StreamEdge::Gpu : Gpu::detail::StreamEdge::Host,
             .join = pick(3) ? Gpu::detail::StreamEdge::Gpu : Gpu::detail::StreamEdge::Host,
-            .shared = (pick(8) == 0)};
+            // An OpenMP team starts only outside other loops.
+            .shared = (depth == 0 && pick(8) == 0)};
         if (m_mode != Mode::Ordered) {
-            // Like an MFIter outside a Gpu::StreamOrderedRegion: it waits on
-            // the host before the loop only if it uses more than one stream.
+            // Like an MFIter outside a Gpu::StreamOrderedRegion: its streams
+            // wait for the work before the loop on the GPU only if it uses
+            // more than one stream.
             const bool multi = std::min(niter, info.max_width) > 1;
             info.ordered = false;
             info.shared = false;
-            info.fork = (m_mode == Mode::Default && multi) ? Gpu::detail::StreamEdge::Host
+            info.fork = (m_mode == Mode::Default && multi) ? Gpu::detail::StreamEdge::Gpu
                                                            : Gpu::detail::StreamEdge::Unordered;
             info.join = (m_mode == Mode::Default) ? Gpu::detail::StreamEdge::Host
                                                   : Gpu::detail::StreamEdge::Unordered;

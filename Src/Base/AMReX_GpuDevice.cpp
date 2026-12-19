@@ -1437,8 +1437,6 @@ public:
 
     void wait (int stream) override { manager(stream).sync(); }
 
-    void waitAll () override { Device::synchronize(); }
-
     [[nodiscard]] FreeList takeFrees (int stream) override {
         return manager(stream).take_wait_list();
     }
