@@ -33,6 +33,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -259,7 +260,7 @@ void initialize() {
     if ((info.roles & roles) != roles || info.provisioned_queue_count == 0) continue;
     found = true;
     g_queue_family = family;
-    g_queue_family_acquirable = info.supports_acquisition;
+    g_queue_family_acquirable = info.maximum_queue_count > info.provisioned_queue_count;
     g_provisioned_users.assign(info.provisioned_queue_count, 0);
   }
   if (!found) {
@@ -303,8 +304,51 @@ hrx_stream_t resolve(hrx_stream_t stream) {
 // (AMREX_LOOM_FLUSH_EVERY != 1). Includes external streams (Gpu::setExternalGpuStream),
 // which are not in g_streams.
 std::unordered_map<hrx_stream_t, unsigned> g_unflushed;
-// Streams with immediate dispatches since their last completion point.
-std::unordered_map<hrx_stream_t, bool> g_unreleased;
+// Work submitted directly to a stream's queue (immediate dispatches and
+// copies, cross-stream waits) signals a timeline of this runtime's own: only
+// stream operations advance HRX's stream timeline. |value| is the last point
+// signaled. Until it is joined, that point follows everything on the stream,
+// and the stream's own timeline is not yet ordered after it.
+struct DirectTimeline {
+  hrx_semaphore_t semaphore = nullptr;
+  uint64_t value = 0;
+  bool joined = true;
+};
+std::unordered_map<hrx_stream_t, DirectTimeline> g_direct;
+
+// The point after all work queued on |s| so far. Submits |s|'s recording.
+hrx_timeline_point_t stream_tail(hrx_stream_t s) {
+  check(hrx_stream_flush(s), "hrx_stream_flush");
+  g_unflushed.erase(s);
+  if (auto it = g_direct.find(s); it != g_direct.end() && !it->second.joined) {
+    return {it->second.semaphore, it->second.value};
+  }
+  hrx_timeline_point_t point{};
+  check(hrx_stream_get_timeline_position(s, &point), "hrx_stream_get_timeline_position");
+  return point;
+}
+
+// The next point of |s|'s direct timeline, for work submitted directly to
+// |s|'s queue after waiting on stream_tail(s).
+hrx_timeline_point_t next_direct_point(hrx_stream_t s) {
+  DirectTimeline& direct = g_direct[s];
+  if (!direct.semaphore) {
+    check(hrx_semaphore_create(g_device, 0, &direct.semaphore), "hrx_semaphore_create");
+  }
+  direct.joined = false;
+  return {direct.semaphore, ++direct.value};
+}
+
+// Orders |s|'s own timeline after its direct work, before a stream operation,
+// host wait or query on |s|. HRX submits the join as a queue barrier with
+// system-scope visibility, which also publishes the direct work's writes,
+// including those cached in L2 for pinned host memory, to the host.
+void join_direct(hrx_stream_t s) {
+  auto it = g_direct.find(s);
+  if (it == g_direct.end() || it->second.joined) return;
+  check(hrx_stream_wait_on(s, {it->second.semaphore, it->second.value}), "hrx_stream_wait_on");
+  it->second.joined = true;
+}
 
 // Submits every stream's pending recording. Completion points call this before
 // waiting on or querying any one stream: HRX's query sees only submitted work,
@@ -314,15 +358,10 @@ std::unordered_map<hrx_stream_t, bool> g_unreleased;
 void flush_all() {
   initialize();
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
-  // Immediate dispatches carry no system-scope barriers. A stream recording
-  // begins with a system-scope acquire and ends with a system-scope release
-  // (hrx_stream_flush), so an empty one after them publishes their writes,
-  // including those cached in L2 for pinned host memory, before the stream's
-  // timeline point, and discards stale L2 lines before the host's next access.
-  for (auto& [s, pending] : g_unreleased) {
-    if (pending) check(hrx_stream_barrier(s, nullptr), "hrx_stream_barrier");
-  }
-  g_unreleased.clear();
+  // Direct work carries no system-scope barriers; joining it publishes its
+  // writes before the stream's timeline point and discards stale L2 lines
+  // before the host's next access.
+  for (auto& [s, direct] : g_direct) join_direct(s);
   check(hrx_stream_flush(g_default_stream), "hrx_stream_flush");
   for (auto& [s, q] : g_streams) check(hrx_stream_flush(s), "hrx_stream_flush");
   for (auto& [s, count] : g_unflushed) {
@@ -378,33 +417,28 @@ void release_staging(hrx_stream_t s) {
 }
 
 // Submits one kernel directly to |s|'s queue, ordered after everything already
-// on |s| and before everything later, by waiting on the stream's current
-// timeline point and signaling the next one (AMREX_LOOM_SUBMIT=immediate).
+// on |s| and before everything later, by waiting on the stream's tail and
+// signaling the next point of its direct timeline (AMREX_LOOM_SUBMIT=immediate).
 void dispatch_immediate(hrx_stream_t s, hrx_executable_t executable, uint32_t ordinal,
                         const hrx_dispatch_config_t& config, const void* kernarg,
                         std::size_t kernarg_size) {
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   // Copies or fills still recorded on |s| come first.
-  check(hrx_stream_flush(s), "hrx_stream_flush");
-  g_unflushed.erase(s);
-  hrx_timeline_point_t after{};
-  check(hrx_stream_get_timeline_position(s, &after), "hrx_stream_get_timeline_position");
-  hrx_semaphore_t timeline = nullptr;
-  check(hrx_stream_get_semaphore(s, &timeline), "hrx_stream_get_semaphore");
-  uint64_t done = 0;
-  check(hrx_stream_advance_timeline(s, &done), "hrx_stream_advance_timeline");
+  const hrx_timeline_point_t after = stream_tail(s);
+  const hrx_timeline_point_t done = next_direct_point(s);
   hrx_semaphore_t wait_semaphore = after.semaphore;
   uint64_t wait_value = after.value;
+  hrx_semaphore_t signal_semaphore = done.semaphore;
+  uint64_t signal_value = done.value;
   const hrx_semaphore_list_t waits{&wait_semaphore, &wait_value, after.value ? 1u : 0u};
-  const hrx_semaphore_list_t signals{&timeline, &done, 1};
+  const hrx_semaphore_list_t signals{&signal_semaphore, &signal_value, 1};
 
   // Empty barrier lists request no extra cache operations, which keeps the
   // dispatch eligible for HRX's agent-scope acquisition of its arguments.
   // Ordering on the queue comes from the timeline wait; host visibility comes
-  // from the next completion point (flush_all).
+  // from the join at the next completion point (flush_all).
   static const hrx_barrier_list_t no_barriers{0, nullptr};
   static const hrx_queue_barriers_t barriers{&no_barriers, &no_barriers};
-  g_unreleased[s] = true;
   check(hrx_queue_dispatch(hrx_stream_get_queue(s), &waits, &signals, executable, ordinal,
                            &config, kernarg, kernarg_size, nullptr, 0, &barriers,
                            HRX_DISPATCH_FLAG_CUSTOM_DIRECT_ARGUMENTS),
@@ -421,21 +455,16 @@ void copy_immediate(hrx_stream_t s, hrx_buffer_t src, std::size_t src_offset, hr
                     std::size_t dst_offset, std::size_t bytes) {
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   // Copies or fills still recorded on |s| come first.
-  check(hrx_stream_flush(s), "hrx_stream_flush");
-  g_unflushed.erase(s);
-  hrx_timeline_point_t after{};
-  check(hrx_stream_get_timeline_position(s, &after), "hrx_stream_get_timeline_position");
-  hrx_semaphore_t timeline = nullptr;
-  check(hrx_stream_get_semaphore(s, &timeline), "hrx_stream_get_semaphore");
-  uint64_t done = 0;
-  check(hrx_stream_advance_timeline(s, &done), "hrx_stream_advance_timeline");
+  const hrx_timeline_point_t after = stream_tail(s);
+  const hrx_timeline_point_t done = next_direct_point(s);
   hrx_semaphore_t wait_semaphore = after.semaphore;
   uint64_t wait_value = after.value;
+  hrx_semaphore_t signal_semaphore = done.semaphore;
+  uint64_t signal_value = done.value;
   const hrx_semaphore_list_t waits{&wait_semaphore, &wait_value, after.value ? 1u : 0u};
-  const hrx_semaphore_list_t signals{&timeline, &done, 1};
+  const hrx_semaphore_list_t signals{&signal_semaphore, &signal_value, 1};
   static const hrx_barrier_list_t no_barriers{0, nullptr};
   static const hrx_queue_barriers_t barriers{&no_barriers, &no_barriers};
-  g_unreleased[s] = true;
   check(hrx_queue_copy_linear(hrx_stream_get_queue(s), &waits, &signals, src, src_offset, dst,
                        dst_offset, bytes, &barriers),
         "hrx_queue_copy_linear");
@@ -511,10 +540,14 @@ void reap_pending_frees() {
 void forget_stream_points(hrx_stream_t s) {
   hrx_semaphore_t semaphore = nullptr;
   check(hrx_stream_get_semaphore(s, &semaphore), "hrx_stream_get_semaphore");
+  hrx_semaphore_t direct = nullptr;
+  if (auto it = g_direct.find(s); it != g_direct.end()) direct = it->second.semaphore;
   for (auto& pending : g_pending_frees) {
     auto& pts = pending.points;
     pts.erase(std::remove_if(pts.begin(), pts.end(),
-                             [&](auto const& p) { return p.first == semaphore; }),
+                             [&](auto const& p) {
+                               return p.first == semaphore || (direct && p.first == direct);
+                             }),
               pts.end());
   }
 }
@@ -530,8 +563,7 @@ void free_buffer(hrx_buffer_t buffer, bool pinned) {
   flush_all();  // submit pending recordings so their timeline points exist
   PendingFree pending{{}, buffer, pinned};
   auto add = [&](hrx_stream_t s) {
-    hrx_timeline_point_t point{};
-    check(hrx_stream_get_timeline_position(s, &point), "hrx_stream_get_timeline_position");
+    const hrx_timeline_point_t point = stream_tail(s);
     if (point.semaphore && point.value) pending.points.emplace_back(point.semaphore, point.value);
   };
   add(g_default_stream);
@@ -541,6 +573,10 @@ void free_buffer(hrx_buffer_t buffer, bool pinned) {
 }
 
 void wait_stream(hrx_stream_t s) {
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_mutex);
+    join_direct(s);
+  }
   check(hrx_stream_synchronize(s, sync_wait_flags()), "hrx_stream_synchronize");
   if (!g_pending_frees.empty()) reap_pending_frees();
 }
@@ -591,10 +627,27 @@ hrx_executable_t kernel_executable(const loom::kernel::descriptor& kernel) {
   auto found = g_executables.find(code_object);
   if (found != g_executables.end()) return found->second;
   initialize();
+  // Every stream's queue is of g_queue_family, so one executable serves all.
+  hrx_queue_t queue = hrx_device_get_queue(g_device, g_queue_family, 0);
+  const hrx_string_view_t family{code_object->target_family,
+                                 std::strlen(code_object->target_family)};
+  hrx_executable_target_info_t target{};
+  check(hrx_queue_select_executable_target(queue, family, HRX_EXECUTABLE_TARGET_KIND_FLAG_EXACT,
+                                           &target),
+        "hrx_queue_select_executable_target");
+  const std::string_view key(target.target_key.data, target.target_key.size);
+  if (key != code_object->target_key) {
+    std::fprintf(stderr, "amrex loom: code object of %s is for %s:%s, but the device is %s:%.*s\n",
+                 kernel.name, code_object->target_family, code_object->target_key,
+                 code_object->target_family, static_cast<int>(key.size()), key.data());
+    std::abort();
+  }
+  hrx_executable_load_options_t options{};
+  options.flags = HRX_EXECUTABLE_LOAD_FLAG_NONE;
   hrx_executable_t executable = nullptr;
-  check(hrx_executable_load_data(g_device, code_object->data, code_object->size,
-                                 code_object->target_family, code_object->target_key,
-                                 &executable),
+  check(hrx_executable_load_data(queue, target.target,
+                                 {code_object->data, static_cast<std::size_t>(code_object->size)},
+                                 &options, &executable),
         "hrx_executable_load_data");
   if (tracing()) {
     std::fprintf(stderr, "amrex loom: loaded code object %p (%s:%s, %zu bytes) for %s\n",
@@ -608,12 +661,13 @@ hrx_executable_t kernel_executable(const loom::kernel::descriptor& kernel) {
 
 // Checks, while tracing, that the export the descriptor numbers is its kernel.
 void check_export(hrx_executable_t executable, const loom::kernel::descriptor& kernel) {
-  hrx_executable_export_info_t info{};
+  const hrx_executable_export_info_t* info = nullptr;
   check(hrx_executable_export_info(executable, kernel.export_ordinal, &info),
         "hrx_executable_export_info");
-  if (std::strcmp(info.name, kernel.name) != 0) {
-    std::fprintf(stderr, "amrex loom: export %u of the code object of %s is %s\n",
-                 kernel.export_ordinal, kernel.name, info.name);
+  const std::string_view name(info->name.data, info->name.size);
+  if (name != kernel.name) {
+    std::fprintf(stderr, "amrex loom: export %u of the code object of %s is %.*s\n",
+                 kernel.export_ordinal, kernel.name, static_cast<int>(name.size()), name.data());
     std::abort();
   }
 }
@@ -656,6 +710,10 @@ void amrex_loom::dispatch(const loom::kernel::descriptor& descriptor, const void
       wait_stream(s);
     }
     return;
+  }
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_mutex);
+    join_direct(s);
   }
   check(hrx_stream_dispatch(s, executable, descriptor.export_ordinal, &config,
                             kernarg, descriptor.kernarg_size, nullptr, 0,
@@ -797,7 +855,10 @@ void stream_destroy(hrx_stream_t stream) {
   g_streams.erase(it);
   g_unflushed.erase(stream);
   g_staging.erase(stream);
-  g_unreleased.erase(stream);
+  if (auto direct = g_direct.find(stream); direct != g_direct.end()) {
+    if (direct->second.semaphore) hrx_semaphore_release(direct->second.semaphore);
+    g_direct.erase(direct);
+  }
   if (auto ring = g_rings.find(stream); ring != g_rings.end()) {
     pinned_free(ring->second.base);
     g_rings.erase(ring);
@@ -807,7 +868,7 @@ void stream_destroy(hrx_stream_t stream) {
 }
 
 // A cross-stream wait is a barrier on |waiter|'s queue that waits for both
-// streams' timeline points and advances |waiter|'s timeline, so the GPU orders
+// streams' tails and advances |waiter|'s direct timeline, so the GPU orders
 // the streams and the host does not wait. Visibility (AMREX_LOOM_JOIN_VISIBILITY):
 //   agent (default)  no extra cache operations: both queues run on one GPU,
 //                    whose L2 holds the writes, as for consecutive dispatches;
@@ -828,40 +889,30 @@ void stream_wait_streams(hrx_stream_t waiter, const hrx_stream_t* waited, int n)
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   std::vector<hrx_semaphore_t> wait_semaphores;
   std::vector<uint64_t> wait_values;
-  bool unreleased = false;
   for (int i = 0; i < n; ++i) {
     hrx_stream_t v = resolve(waited[i]);
     if (v == w) continue;
-    check(hrx_stream_flush(v), "hrx_stream_flush");
-    g_unflushed.erase(v);
-    hrx_timeline_point_t vp{};
-    check(hrx_stream_get_timeline_position(v, &vp), "hrx_stream_get_timeline_position");
+    const hrx_timeline_point_t vp = stream_tail(v);
     if (!vp.semaphore || !vp.value) continue;  // nothing has been queued on it
     wait_semaphores.push_back(vp.semaphore);
     wait_values.push_back(vp.value);
-    if (g_unreleased.count(v) && g_unreleased[v]) unreleased = true;
   }
   if (wait_semaphores.empty()) return;
-  check(hrx_stream_flush(w), "hrx_stream_flush");
-  g_unflushed.erase(w);
-  hrx_timeline_point_t wp{};
-  check(hrx_stream_get_timeline_position(w, &wp), "hrx_stream_get_timeline_position");
+  const hrx_timeline_point_t wp = stream_tail(w);
   if (wp.semaphore && wp.value) {
     wait_semaphores.push_back(wp.semaphore);
     wait_values.push_back(wp.value);
   }
-  hrx_semaphore_t timeline = nullptr;
-  check(hrx_stream_get_semaphore(w, &timeline), "hrx_stream_get_semaphore");
-  uint64_t done = 0;
-  check(hrx_stream_advance_timeline(w, &done), "hrx_stream_advance_timeline");
+  const hrx_timeline_point_t done = next_direct_point(w);
+  hrx_semaphore_t signal_semaphore = done.semaphore;
+  uint64_t signal_value = done.value;
   const hrx_semaphore_list_t waits{wait_semaphores.data(), wait_values.data(),
                                    static_cast<uint32_t>(wait_semaphores.size())};
-  const hrx_semaphore_list_t signals{&timeline, &done, 1};
+  const hrx_semaphore_list_t signals{&signal_semaphore, &signal_value, 1};
   static const hrx_barrier_list_t no_barriers{0, nullptr};
   static const hrx_queue_barriers_t agent{&no_barriers, &no_barriers};
-  // The waited streams' immediate work still needs its system-scope release at
-  // the next completion point, which now also covers |waiter|.
-  if (unreleased) g_unreleased[w] = true;
+  // The waited streams' direct work is published to the host when they are
+  // joined at the next completion point.
   check(hrx_queue_barrier(hrx_stream_get_queue(w), &waits, &signals,
                           join_system_visibility() ? nullptr : &agent),
         "hrx_queue_barrier");
@@ -940,6 +991,7 @@ namespace {
 // HRX cannot allocate.
 hrx_buffer_t allocate_buffer(std::size_t bytes, hrx_memory_type_t type, const char* what) {
   hrx_buffer_t buffer = nullptr;
+  join_direct(g_default_stream);
   hrx_status_t status = hrx_buffer_allocate(g_default_stream, bytes, type,
                                             HRX_BUFFER_USAGE_DEFAULT, &buffer);
   if (!hrx_status_is_ok(status)) {
@@ -1083,6 +1135,7 @@ void memcpy_async(void* dst, const void* src, std::size_t bytes, hrx_stream_t st
     return reinterpret_cast<uintptr_t>(p) - a->first;
   };
   if (d && r) {
+    join_direct(s);
     check(hrx_stream_copy_buffer_linear(s, r->second.buffer, offset(r, src), d->second.buffer,
                                  offset(d, dst), bytes),
           "hrx_stream_copy_buffer_linear");
@@ -1130,6 +1183,7 @@ void memcpy_async(void* dst, const void* src, std::size_t bytes, hrx_stream_t st
       staging.buffers.push_back(std::move(copy));
       staging.bytes += bytes;
     }
+    join_direct(s);
     check(hrx_stream_copy_h2d_linear(s, from, d->second.buffer, offset(d, dst), bytes),
           "hrx_stream_copy_h2d_linear");
   } else if (const auto* pin = find_pinned(dst);
@@ -1139,6 +1193,7 @@ void memcpy_async(void* dst, const void* src, std::size_t bytes, hrx_stream_t st
     // HRX writes the host range when the transfer executes. A pinned
     // destination stays asynchronous; a pageable one is complete on return, as
     // hipMemcpyAsync makes it.
+    join_direct(s);
     check(hrx_stream_copy_d2h_linear(s, r->second.buffer, offset(r, src), dst, bytes),
           "hrx_stream_copy_d2h_linear");
     if (pointer_kind(dst) != PointerKind::pinned) stream_synchronize(s);
@@ -1157,6 +1212,7 @@ void memset_async(void* dst, int value, std::size_t bytes, hrx_stream_t stream) 
     return;
   }
   uint8_t pattern = static_cast<uint8_t>(value);
+  join_direct(s);
   check(hrx_stream_fill_buffer_linear(s, d->second.buffer,
                                       reinterpret_cast<uintptr_t>(dst) - d->first, bytes, &pattern, 1),
         "hrx_stream_fill_buffer_linear");
@@ -1209,6 +1265,10 @@ void shutdown() {
   g_streams.clear();
   hrx_stream_release(g_default_stream);
   g_default_stream = nullptr;
+  for (auto& [s, direct] : g_direct) {
+    if (direct.semaphore) hrx_semaphore_release(direct.semaphore);
+  }
+  g_direct.clear();
   g_provisioned_users.clear();
   g_device = nullptr;
   hrx_device_group_release(g_group);
