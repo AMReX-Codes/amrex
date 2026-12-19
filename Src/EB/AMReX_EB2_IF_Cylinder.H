@@ -35,7 +35,7 @@ public:
           m_center(makeXDim3(a_center)),
           m_sign(a_inside ? 1.0_rt : -1.0_rt)
         {
-            AMREX_ASSERT(m_direction < AMREX_SPACEDIM);
+            AMREX_ASSERT(m_direction < 3); // direction 2 in 2D gives a disc
         }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
