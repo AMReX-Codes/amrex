@@ -112,6 +112,32 @@ MLNodeTensorLaplacian::restriction (int amrlev, int cmglev, MultiFab& crse, Mult
     MultiFab* pcrse = (need_parallel_copy) ? &cfine : &crse;
     const iMultiFab& dmsk = *m_dirichlet_mask[amrlev][cmglev-1];
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && pcrse->isFusingCandidate()) {
+        auto const& cma = pcrse->arrays();
+        auto const& fma = fine.const_arrays();
+        auto const& mma = dmsk.const_arrays();
+        if (ratio == 2) {
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndlap_restriction(i,j,k,cma[bno],fma[bno],mma[bno]);
+            });
+        } else {
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndlap_semi_restriction(i,j,k,cma[bno],fma[bno],mma[bno],semicoarsening_dir);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        if (need_parallel_copy) {
+            crse.ParallelCopy(cfine);
+        }
+        return;
+    }
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -171,6 +197,29 @@ MLNodeTensorLaplacian::interpolation (int amrlev, int fmglev, MultiFab& fine,
     }
 
     const iMultiFab& dmsk = *m_dirichlet_mask[amrlev][fmglev];
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate()) {
+        auto const& fma = fine.arrays();
+        auto const& cma = cmf->const_arrays();
+        auto const& mma = dmsk.const_arrays();
+        if (ratio == 2) {
+            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndtslap_interpadd(i,j,k,fma[bno],cma[bno],mma[bno]);
+            });
+        } else {
+            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndtslap_semi_interpadd(i,j,k,fma[bno],cma[bno],mma[bno],semicoarsening_dir);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())

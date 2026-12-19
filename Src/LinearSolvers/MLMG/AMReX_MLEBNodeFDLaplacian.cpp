@@ -202,7 +202,7 @@ void fsmooth_box (Box const& box, Array4<Real> const& sol, Array4<Real const> co
 }
 
 #ifdef AMREX_USE_GPU
-// Sigma of box b in a fused launch.
+// Sigma (or EB value) of box b in a fused launch.
 template <typename S>
 struct EBNodeFDSigmaAll
 {
@@ -217,6 +217,76 @@ struct EBNodeFDEdgeSigmaAll
         return EBNodeFDEdgeSigma{{AMREX_D_DECL(s[0][b], s[1][b], s[2][b])}};
     }
 };
+
+struct EBNodeFDPhiEBAll
+{
+    MultiArray4<Real const> a;
+    AMREX_GPU_DEVICE Array4<Real const> operator() (int b) const noexcept { return a[b]; }
+};
+
+// Fapply over all boxes in one launch.  has_eb is as in fsmooth_fused.
+template <typename SA, typename PA>
+void fapply_fused (MultiFab& out, MultiFab const& in, iMultiFab const& dmask, SA const& siga,
+                   [[maybe_unused]] int const* has_eb,
+                   [[maybe_unused]] MultiArray4<Real const> const& levset,
+                   [[maybe_unused]] GpuArray<MultiArray4<Real const>,AMREX_SPACEDIM> const& ebp,
+                   [[maybe_unused]] PA const& phieba,
+                   GpuArray<Real,AMREX_SPACEDIM> const& b,
+                   [[maybe_unused]] bool rz, [[maybe_unused]] Real dx0,
+                   [[maybe_unused]] Real dx1, [[maybe_unused]] Real xlo,
+                   [[maybe_unused]] Real alpha)
+{
+    auto const& yma = out.arrays();
+    auto const& xma = in.const_arrays();
+    auto const& dmskma = dmask.const_arrays();
+#if (AMREX_SPACEDIM == 2)
+    if (rz) {
+#ifdef AMREX_USE_EB
+        if (has_eb) {
+            ParallelFor(out, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                if (has_eb[bno]) {
+                    mlebndfdlap_adotx_rz_eb(i,j,k,yma[bno],xma[bno],levset[bno],dmskma[bno],
+                                            ebp[0][bno],ebp[1][bno],siga(bno),phieba(bno),
+                                            dx0,dx1,xlo,alpha);
+                } else {
+                    mlebndfdlap_adotx_rz(i,j,k,yma[bno],xma[bno],dmskma[bno],siga(bno),
+                                         dx0,dx1,xlo,alpha);
+                }
+            });
+            return;
+        }
+#endif
+        ParallelFor(out, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+        {
+            mlebndfdlap_adotx_rz(i,j,k,yma[bno],xma[bno],dmskma[bno],siga(bno),
+                                 dx0,dx1,xlo,alpha);
+        });
+        return;
+    }
+#endif
+#if defined(AMREX_USE_EB) && (AMREX_SPACEDIM > 1)
+    if (has_eb) {
+        ParallelFor(out, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+        {
+            if (has_eb[bno]) {
+                mlebndfdlap_adotx_eb(i,j,k,yma[bno],xma[bno],levset[bno],dmskma[bno],
+                                     AMREX_D_DECL(ebp[0][bno],ebp[1][bno],ebp[2][bno]),
+                                     siga(bno),phieba(bno),AMREX_D_DECL(b[0],b[1],b[2]));
+            } else {
+                mlebndfdlap_adotx(i,j,k,yma[bno],xma[bno],dmskma[bno],siga(bno),
+                                  AMREX_D_DECL(b[0],b[1],b[2]));
+            }
+        });
+        return;
+    }
+#endif
+    ParallelFor(out, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+    {
+        mlebndfdlap_adotx(i,j,k,yma[bno],xma[bno],dmskma[bno],siga(bno),
+                          AMREX_D_DECL(b[0],b[1],b[2]));
+    });
+}
 
 // One color of a red-black sweep over all boxes in one launch.  has_eb is
 // a device array of the per-box EB flags, or null if no box has EB.
@@ -887,6 +957,45 @@ MLEBNodeFDLaplacian::restriction (int amrlev, int cmglev, MultiFab& crse, MultiF
     MultiFab* pcrse = (need_parallel_copy) ? &cfine : &crse;
     const iMultiFab& dmsk = *m_dirichlet_mask[amrlev][cmglev-1];
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && pcrse->isFusingCandidate()) {
+        auto const& cma = pcrse->arrays();
+        auto const& fma = fine.const_arrays();
+        auto const& mma = dmsk.const_arrays();
+#if defined(AMREX_USE_EB) && (AMREX_SPACEDIM > 1)
+        if (!m_levset[amrlev].empty()) {
+            auto const& sfma = m_row_scale[amrlev][cmglev-1].const_arrays();
+            auto const& scma = need_parallel_copy ? m_row_scale_crse[amrlev][cmglev].const_arrays()
+                                                  : m_row_scale[amrlev][cmglev].const_arrays();
+            Dim3 const rr = ratio.dim3(1);
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlebndfdlap_eb_restriction(i,j,k,cma[bno],fma[bno],mma[bno],sfma[bno],
+                                           scma[bno](i,j,k),rr);
+            });
+        } else
+#endif
+        if (ratio == 2) {
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndlap_restriction(i,j,k,cma[bno],fma[bno],mma[bno]);
+            });
+        } else if (line_coarsening) {
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlebndfdlap_line_restriction(i,j,k,cma[bno],fma[bno],mma[bno],line_dir);
+            });
+        } else {
+            ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndlap_semi_restriction(i,j,k,cma[bno],fma[bno],mma[bno],semi_dir);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+    } else
+#endif
 #if defined(AMREX_USE_EB) && (AMREX_SPACEDIM > 1)
     // Rows next to the EB are scaled; see mlebndfdlap_eb_restriction.
     if (!m_levset[amrlev].empty()) {
@@ -982,6 +1091,34 @@ MLEBNodeFDLaplacian::interpolation (int amrlev, int fmglev, MultiFab& fine,
     }
 
     const iMultiFab& dmsk = *m_dirichlet_mask[amrlev][fmglev];
+
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && fine.isFusingCandidate()) {
+        auto const& fma = fine.arrays();
+        auto const& cma = cmf->const_arrays();
+        auto const& mma = dmsk.const_arrays();
+        if (ratio == 2) {
+            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndtslap_interpadd(i,j,k,fma[bno],cma[bno],mma[bno]);
+            });
+        } else if (line_coarsening) {
+            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlebndfdlap_line_interpadd(i,j,k,fma[bno],cma[bno],mma[bno],line_dir);
+            });
+        } else {
+            ParallelFor(fine, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k) noexcept
+            {
+                mlndtslap_semi_interpadd(i,j,k,fma[bno],cma[bno],mma[bno],semi_dir);
+            });
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -1202,6 +1339,66 @@ MLEBNodeFDLaplacian::Fapply (int amrlev, int mglev, MultiFab& out, const MultiFa
     bool const has_eb_level = !m_levset[amrlev].empty();
 #endif
 
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion() && out.isFusingCandidate()) {
+        int const* has_eb = nullptr;
+        MultiArray4<Real const> levset;
+        GpuArray<MultiArray4<Real const>,AMREX_SPACEDIM> ebp;
+        EBNodeFDPhiEBAll phieba{};
+#ifdef AMREX_USE_EB
+        // m_has_eb[amrlev] is empty if the level has no EB.
+        auto const* ld = has_eb_level ? &m_has_eb[amrlev][mglev] : nullptr;
+        if (ld && std::any_of(ld->data(), ld->data()+ld->local_size(), [] (int x) { return x; }))
+        {
+            has_eb = m_has_eb_d[amrlev][mglev].data();
+            levset = m_levset[amrlev][mglev].const_arrays();
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                ebp[idim] = m_eb_pos[amrlev][mglev][idim].const_arrays();
+            }
+            if (phieb == std::numeric_limits<Real>::lowest()) {
+                phieba.a = m_phi_eb[amrlev].const_arrays();
+            }
+        }
+#endif
+        EBNodeFDSigmaAll<Real> const phiebc{phieb};
+        if (m_has_sigma_mf) {
+            EBNodeFDEdgeSigmaAll siga;
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                siga.s[idim] = m_sigma_edge[amrlev][mglev][idim].const_arrays();
+            }
+            if (phieba.a) {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phieba,
+                             b, rz, dx0, dx1, xlo, alpha);
+            } else {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phiebc,
+                             b, rz, dx0, dx1, xlo, alpha);
+            }
+        } else if (rz) {
+            EBNodeFDSigmaAll<EBNodeFDRZConstSigma> const siga{{sig0}};
+            if (phieba.a) {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phieba,
+                             b, rz, dx0, dx1, xlo, alpha);
+            } else {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phiebc,
+                             b, rz, dx0, dx1, xlo, alpha);
+            }
+        } else {
+            EBNodeFDSigmaAll<EBNodeFDConstSigma> const siga{};
+            if (phieba.a) {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phieba,
+                             b, rz, dx0, dx1, xlo, alpha);
+            } else {
+                fapply_fused(out, in, dmask, siga, has_eb, levset, ebp, phiebc,
+                             b, rz, dx0, dx1, xlo, alpha);
+            }
+        }
+        if (!Gpu::inNoSyncRegion()) {
+            Gpu::streamSynchronize();
+        }
+        return;
+    }
+#endif
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -1296,9 +1493,9 @@ MLEBNodeFDLaplacian::Fsmooth (int amrlev, int mglev, MultiFab& sol, const MultiF
         MultiArray4<Real const> levset;
         GpuArray<MultiArray4<Real const>,AMREX_SPACEDIM> ebp;
 #ifdef AMREX_USE_EB
-        auto const& ld = m_has_eb[amrlev][mglev];
-        if (has_eb_level &&
-            std::any_of(ld.data(), ld.data()+ld.local_size(), [] (int x) { return x; }))
+        // m_has_eb[amrlev] is empty if the level has no EB.
+        auto const* ld = has_eb_level ? &m_has_eb[amrlev][mglev] : nullptr;
+        if (ld && std::any_of(ld->data(), ld->data()+ld->local_size(), [] (int x) { return x; }))
         {
             has_eb = m_has_eb_d[amrlev][mglev].data();
             levset = m_levset[amrlev][mglev].const_arrays();
