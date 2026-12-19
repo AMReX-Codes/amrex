@@ -173,6 +173,9 @@ public:
     void prepareForSolve () final;
     [[nodiscard]] bool isSingular (int /*armlev*/) const final { return false; }
     [[nodiscard]] bool isBottomSingular () const final { return false; }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLEBTensorOp);
+    }
 
     /**
      * \brief Apply the EB tensor operator at (\p amrlev,\p mglev).

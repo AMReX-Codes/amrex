@@ -344,6 +344,9 @@ public:
     [[nodiscard]] bool supportsAlgMG () const override {
         return m_phi_loc == Location::CellCenter && m_beta_loc == Location::FaceCenter;
     }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLEBABecLap);
+    }
 
 #if defined(AMREX_USE_HYPRE) && (AMREX_SPACEDIM > 1)
     //! Instantiate a Hypre backend using interface selector \p hypre_interface.

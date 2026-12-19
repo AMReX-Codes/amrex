@@ -115,6 +115,9 @@ public:
     void setZSplitSolver (ZSplitSolver a_solver);
 
     [[nodiscard]] std::string name () const override { return std::string("MLTerrainPoisson"); }
+    [[nodiscard]] bool supportsNoGpuSync () const override {
+        return typeid(*this) == typeid(MLTerrainPoisson);
+    }
 
     [[nodiscard]] bool isCrossStencil () const override { return false; }
 
