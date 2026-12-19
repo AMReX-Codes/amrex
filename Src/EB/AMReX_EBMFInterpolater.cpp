@@ -45,7 +45,7 @@ EBMFCellConsLinInterp::interp (MultiFab const& crsemf, int ccomp, MultiFab& fine
                 }
             }
         });
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {

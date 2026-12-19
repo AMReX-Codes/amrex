@@ -63,9 +63,9 @@ amrex_flux_redistribute (
     //
     // Working arrays
     //
-    FArrayBox  delm_fab(grown1_bx,ncomp);
-    FArrayBox  optmp_fab(grown2_bx,ncomp);
-    FArrayBox  mask_fab(grown2_bx);
+    FArrayBox  delm_fab(grown1_bx,ncomp,The_Async_Arena());
+    FArrayBox  optmp_fab(grown2_bx,ncomp,The_Async_Arena());
+    FArrayBox  mask_fab(grown2_bx,1,The_Async_Arena());
 
     Array4<Real> const& optmp = optmp_fab.array();
     Array4<Real> const& mask  = mask_fab.array();
@@ -287,9 +287,6 @@ amrex_flux_redistribute (
             dqdt(i,j,k,icomp+n) = divc(i,j,k,n) + optmp(i,j,k,n);
         }
     });
-
-
-    Gpu::streamSynchronize(); // because of FArrayBoxes defined in this function
 } // end amrex_flux_redistribute
 
 //

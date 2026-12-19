@@ -66,6 +66,10 @@ namespace amrex {
      * \param vfrac  Volume fractions.
      * \param geom   Geometry describing the coarse level.
      * \param use_wts_in_divnc Whether to weight the non-conservative term.
+     *
+     * \note With GPU, this function returns without waiting for its kernels to
+     * finish. The data behind the Array4 arguments must stay alive until then
+     * (e.g., temporaries from The_Async_Arena() or kept with a Gpu::Elixir).
      */
     void apply_flux_redistribution ( const amrex::Box& bx,
                                      amrex::Array4<amrex::Real      > const& div,
@@ -81,6 +85,10 @@ namespace amrex {
      * \brief Flux redistribution scheme for coarse/fine interfaces that cross the EB.
      *
      * Handles both coarse-as-fine and fine-as-coarse coupling along with neighbor masks.
+     *
+     * \note With GPU, this function returns without waiting for its kernels to
+     * finish. The data behind the Array4 arguments must stay alive until then
+     * (e.g., temporaries from The_Async_Arena() or kept with a Gpu::Elixir).
      */
     void amrex_flux_redistribute (const amrex::Box& bx,
                                   amrex::Array4<amrex::Real            > const& dqdt,
