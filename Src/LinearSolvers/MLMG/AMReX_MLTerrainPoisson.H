@@ -164,14 +164,6 @@ public:
                     const Vector<MultiFab*>& a_sol, Location a_loc) const override;
     using MLCellLinOpT<MultiFab>::getFluxes;
 
-    struct BCTag {
-        Box bx;
-        int local_index;
-
-        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        Box const& box () const noexcept { return bx; }
-    };
-
     [[nodiscard]] mlterrain::BCInfo bcInfo (int mglev) const;
     [[nodiscard]] IntVect coarsenRatio (int mglev) const;
     void fillZPhysGhost (MultiFab& zp, int mglev) const;
@@ -194,7 +186,7 @@ private:
     Vector<MultiFab> m_zf;
     MultiFab m_detJ;
 
-    mutable Vector<TagVector<BCTag>> m_bc_tags;
+    mutable Vector<TagVector<LocalIndexBoxTag>> m_bc_tags;
 
     // GPU smoother: residual scratch and unallocated column slabs.
     mutable Vector<MultiFab> m_smooth_res;

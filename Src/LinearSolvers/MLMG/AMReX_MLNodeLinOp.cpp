@@ -577,6 +577,44 @@ MLNodeLinOpT<MF>::applyBC (int amrlev, int mglev, MF& phi, BCMode/* bc_mode*/,
     {
         const auto lobc = this->LoBC();
         const auto hibc = this->HiBC();
+#ifdef AMREX_USE_GPU
+        if (Gpu::inLaunchRegion()) {
+            // One launch over the slabs outside gdomain of all boxes.
+            GpuArray<bool,AMREX_SPACEDIM> bflo, bfhi;
+            Box gdomain = nd_domain;
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                bflo[idim] = lobc[idim] == LinOpBCType::Neumann || lobc[idim] == LinOpBCType::inflow;
+                bfhi[idim] = hibc[idim] == LinOpBCType::Neumann || hibc[idim] == LinOpBCType::inflow;
+                if (! bflo[idim]) { gdomain.growLo(idim,1); }
+                if (! bfhi[idim]) { gdomain.growHi(idim,1); }
+            }
+            if (int(m_bc_tags.size()) <= amrlev) { m_bc_tags.resize(amrlev+1); }
+            if (int(m_bc_tags[amrlev].size()) <= mglev) { m_bc_tags[amrlev].resize(mglev+1); }
+            auto& cache = m_bc_tags[amrlev][mglev];
+            if (!cache.tags.is_defined() || (cache.gdomain != gdomain) ||
+                (cache.ba != phi.boxArray()) || (cache.dm != phi.DistributionMap()))
+            {
+                Vector<LocalIndexBoxTag> tags;
+                for (MFIter mfi(phi); mfi.isValid(); ++mfi) {
+                    for (Box const& b : amrex::boxDiff(amrex::grow(mfi.validbox(),1), gdomain)) {
+                        tags.push_back({mfi.LocalIndex(), b});
+                    }
+                }
+                cache.ba = phi.boxArray();
+                cache.dm = phi.DistributionMap();
+                cache.gdomain = gdomain;
+                cache.tags.define(tags);
+            }
+            auto const& ma = phi.arrays();
+            ParallelFor(cache.tags, [=] AMREX_GPU_DEVICE (int i, int j, int k,
+                                                          LocalIndexBoxTag const& tag) noexcept
+            {
+                mlndlap_bc_doit(i, j, k, ma[tag.local_index], nd_domain, gdomain, bflo, bfhi);
+            });
+            if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+            return;
+        }
+#endif
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

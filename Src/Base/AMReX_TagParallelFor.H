@@ -63,6 +63,17 @@ struct Array4BoxTag {
     Box const& box () const noexcept { return dbox; }
 };
 
+//! A box in the fab with the given local index, for use with FabArray::arrays().
+//! It holds no data pointer, so a TagVector of these can be reused for any
+//! FabArray with the same BoxArray and DistributionMapping.
+struct LocalIndexBoxTag {
+    int local_index;
+    Box bx;
+
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    Box const& box () const noexcept { return bx; }
+};
+
 template <class T>
 struct Array4BoxValTag {
     Array4<T> dfab;
