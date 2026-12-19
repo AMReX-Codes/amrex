@@ -101,11 +101,12 @@ public:
     /**
      * \brief Apply MLMG as a right-preconditioner with relaxed tolerances.
      *
-     * \param a_sol     Destination (acts like the correction).
+     * \param a_sol     Destination (acts like the correction); set to zero first.
      * \param a_rhs     Source residual that should be smoothed.
      * \param a_tol_rel Relative tolerance passed to the inner solve.
      * \param a_tol_abs Absolute tolerance passed to the inner solve.
-     * \return Residual norm reported by the inner V-cycle.
+     * \return Residual norm if converged before the last cycle, otherwise zero
+     * (the residual after the last cycle is not computed).
      */
     RT precond (Vector<MF*> const& a_sol, Vector<MF const*> const& a_rhs,
                 RT a_tol_rel, RT a_tol_abs);
@@ -1020,12 +1021,21 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
 
     prepareForSolve(a_sol, a_rhs);
 
-    computeMLResidual(finest_amr_lev);
+    // A one-cycle preconditioner on one cell-centered AMR level starts from
+    // zero, so res = rhs, and it needs no norms.
+    const bool precond_one_cycle = precond_mode && namrlevs == 1 && !mixed
+        && do_fixed_number_of_iters == 1 && linop.isCellCentered();
+
+    if (precond_one_cycle) {
+        LocalCopy(res[0][0], rhs[0], 0, 0, ncomp, IntVect(0));
+    } else {
+        computeMLResidual(finest_amr_lev);
+    }
 
     bool local = true;
-    RT resnorm0 = MLResNormInf(finest_amr_lev, local);
-    RT rhsnorm0 = MLRhsNormInf(local);
-    if (!is_nsolve) {
+    RT resnorm0 = precond_one_cycle ? RT(0.0) : MLResNormInf(finest_amr_lev, local);
+    RT rhsnorm0 = precond_one_cycle ? RT(0.0) : MLRhsNormInf(local);
+    if (!is_nsolve && !precond_one_cycle) {
         ParallelAllReduce::Max<RT>({resnorm0, rhsnorm0}, ParallelContext::CommunicatorSub());
 
         if (verbose >= 1)
@@ -1070,7 +1080,7 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
 
     const RT res_target = std::max(a_tol_abs, std::max(a_tol_rel,std::numeric_limits<RT>::epsilon())*max_norm);
 
-    if (!is_nsolve && resnorm0 <= res_target) {
+    if (!is_nsolve && !precond_one_cycle && resnorm0 <= res_target) {
         composite_norminf = resnorm0;
         if (verbose >= 1) {
             amrex::Print() << print_ident << "MLMG: No iterations needed\n";
@@ -1113,6 +1123,12 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
                 spIter(iter);
             } else {
                 oneIter(iter);
+            }
+
+            // A preconditioner does not need the residual after its last cycle.
+            if (precond_mode && iter+1 == do_fixed_number_of_iters) {
+                composite_norminf = RT(0.0);
+                break;
             }
 
             converged = false;
@@ -1286,6 +1302,7 @@ MLMGT<MF>::precond (const Vector<MF*>& a_sol, const Vector<MF const*>& a_rhs,
     std::swap(max_precond_iters, do_fixed_number_of_iters);
     linop.beginPrecondBC();
 
+    for (auto* mf : a_sol) { setVal(*mf, RT(0.0)); }
     auto r = solve(a_sol, a_rhs, a_tol_rel, a_tol_abs);
 
     linop.endPrecondBC();
@@ -1700,7 +1717,17 @@ MLMGT<MF>::applyPrecond (const Vector<MF*>& out, const Vector<MF*>& in)
 {
     precond_mode = true;
     linop.beginPrecondBC();
-    apply(out, in);
+    if (namrlevs == 1 && linop.isCellCentered() && nGrowVect(*in[0]) == ngSol()) {
+        // The boundary data are zero, so out = L(in) with homogeneous BCs.
+        prepareLinOp();
+        linop.apply(0, 0, *out[0], *in[0], BCMode::Homogeneous,
+                    LinOpEnumType::StateMode::Correction);
+#if (AMREX_SPACEDIM != 3)
+        linop.unapplyMetricTerm(0, 0, *out[0]);
+#endif
+    } else {
+        apply(out, in);
+    }
     linop.endPrecondBC();
     precond_mode = false;
 }
@@ -1827,7 +1854,10 @@ MLMGT<MF>::prepareWorkArrays ()
         linop.make(res, ng);
         if (!mixed) { linop.make(rescor, ng); }
     }
-    for (int alev = 0; alev <= finest_amr_lev; ++alev)
+    // As a preconditioner on one cell-centered AMR level, res and rescor (no
+    // ghost cells) are written before they are read.
+    const bool zero_res = !solve_called || !precond_mode || namrlevs > 1 || !linop.isCellCentered();
+    for (int alev = 0; alev <= finest_amr_lev && zero_res; ++alev)
     {
         const int nmglevs = linop.NMGLevels(alev);
         for (int mglev = 0; mglev < nmglevs; ++mglev)
