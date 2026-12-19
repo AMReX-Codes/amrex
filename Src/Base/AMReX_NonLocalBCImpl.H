@@ -333,6 +333,103 @@ struct Array4Array4Box {
     Box const& box () const noexcept { return dbox; }
 };
 
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+namespace detail {
+// Copy for an index mapping whose source unit-stride direction is the
+// destination direction w (y or z), not x. Each block moves a 32x32 tile of
+// the destination (x,w) plane through shared memory, so both the reads and
+// the writes are coalesced.
+template <class T, class DTOS, class Proj>
+void gpu_transpose_copy (Vector<Array4Array4Box<T> > const& tags, int dcomp, int scomp,
+                         int ncomp, DTOS const& dtos, Proj const& proj)
+{
+    constexpr Dim3 e = DTOS::Inverse(Dim3{.x=1,.y=0,.z=0});
+    static_assert(e.x == 0 && (e.y == 1 || e.z == 1), "src x must be dest y or z");
+    constexpr bool wz = (e.z == 1);
+
+    constexpr int tile = 32;
+    constexpr int nty = 8;
+    constexpr int nthreads = tile*nty;
+    using TagType = Array4Array4Box<T>;
+
+    int const ntags = tags.size();
+    Vector<int> boff(ntags+1);
+    Long nblocks = 0;
+    for (int i = 0; i < ntags; ++i) {
+        boff[i] = static_cast<int>(nblocks);
+        auto const len = amrex::length(tags[i].dbox);
+        int const lw = wz ? len.z : len.y;
+        int const lo3 = wz ? len.y : len.z;
+        nblocks += Long((len.x+tile-1)/tile) * lo3 * ((lw+tile-1)/tile);
+    }
+    boff[ntags] = static_cast<int>(nblocks);
+    AMREX_ALWAYS_ASSERT(nblocks < Long(std::numeric_limits<int>::max()));
+    if (nblocks == 0) { return; }
+
+    std::size_t const sz_tags = ntags*sizeof(TagType);
+    std::size_t const off_boff = Arena::align(sz_tags);
+    std::size_t const sz_tot = off_boff + (ntags+1)*sizeof(int);
+    auto* h_buf = (char*)The_Pinned_Arena()->alloc(sz_tot);
+    auto* d_buf = (char*)The_Arena()->alloc(sz_tot);
+    std::memcpy(h_buf, tags.data(), sz_tags);
+    std::memcpy(h_buf+off_boff, boff.data(), (ntags+1)*sizeof(int));
+    Gpu::htod_memcpy_async(d_buf, h_buf, sz_tot);
+    auto const* d_tags = reinterpret_cast<TagType const*>(d_buf);
+    auto const* d_boff = reinterpret_cast<int const*>(d_buf+off_boff);
+
+    amrex::launch<nthreads>(static_cast<int>(nblocks), Gpu::gpuStream(),
+    [=] AMREX_GPU_DEVICE () noexcept
+    {
+        alignas(T) __shared__ char sm_buf[sizeof(T)*tile*(tile+1)];
+        T* sm = reinterpret_cast<T*>(sm_buf);
+
+        int const ib = blockIdx.x;
+        int const itag = amrex::bisect(d_boff, 0, ntags, ib);
+        auto const& tag = d_tags[itag];
+        auto const lo = amrex::lbound(tag.dbox);
+        auto const len = amrex::length(tag.dbox);
+        int const low = wz ? lo.z : lo.y;
+        int const lw = wz ? len.z : len.y;
+        int const lo3 = wz ? lo.y : lo.z;
+        int const nbx = (len.x+tile-1)/tile;
+        int const nbw = (lw+tile-1)/tile;
+        int r = ib - d_boff[itag];
+        int const x0 = lo.x + (r % nbx)*tile;
+        r /= nbx;
+        int const w0 = low + (r % nbw)*tile;
+        int const o = lo3 + r / nbw;
+        int const nx = amrex::min(tile, lo.x+len.x-x0);
+        int const nw = amrex::min(tile, low+lw-w0);
+        int const tx = threadIdx.x % tile;
+        int const ty = threadIdx.x / tile;
+        auto dindex = [=] (int x, int w) {
+            return wz ? Dim3{.x = x, .y = o, .z = w} : Dim3{.x = x, .y = w, .z = o};
+        };
+
+        for (int n = 0; n < ncomp; ++n) {
+            if (n > 0) { __syncthreads(); }
+            if (tx < nw) { // neighboring threads read along src x
+                for (int ix = ty; ix < nx; ix += nty) {
+                    Dim3 const di = dindex(x0+ix, w0+tx);
+                    sm[ix*(tile+1)+tx] = call_projection(proj, tag.sfab, dtos(di), scomp+n, di);
+                }
+            }
+            __syncthreads();
+            if (tx < nx) { // neighboring threads write along dest x
+                for (int iw = ty; iw < nw; iw += nty) {
+                    Dim3 const di = dindex(x0+tx, w0+iw);
+                    tag.dfab(di.x, di.y, di.z, dcomp+n) = sm[tx*(tile+1)+iw];
+                }
+            }
+        }
+    });
+
+    Gpu::freeAsync(The_Pinned_Arena(), h_buf);
+    Gpu::freeAsync(The_Arena(), d_buf);
+}
+}
+#endif
+
 template <BaseFabType FAB, class DTOS, class Proj>
 requires (IsCallableR<Dim3, DTOS, Dim3>::value && IsFabProjection<Proj, FAB>::value)
 void
@@ -351,13 +448,20 @@ local_copy_gpu (FabArray<FAB>& dest, const FabArray<FAB>& src, int dcomp, int sc
                                                    .dbox = tag.dbox});
     }
 
-    ParallelFor(loc_copy_tags, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n,
-                                                            Array4Array4Box<T> const& tag) noexcept
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    if constexpr (requires { DTOS::GpuCopyTranspose(); }) {
+        detail::gpu_transpose_copy(loc_copy_tags, dcomp, scomp, ncomp, dtos, proj);
+    } else
+#endif
     {
-        Dim3 const di{.x = i, .y = j, .z = k};
-        auto const si = dtos(di);
-        tag.dfab(i,j,k,dcomp+n) = detail::call_projection(proj, tag.sfab, si, scomp+n, di);
-    });
+        ParallelFor(loc_copy_tags, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n,
+                                                                Array4Array4Box<T> const& tag) noexcept
+        {
+            Dim3 const di{.x = i, .y = j, .z = k};
+            auto const si = dtos(di);
+            tag.dfab(i,j,k,dcomp+n) = detail::call_projection(proj, tag.sfab, si, scomp+n, di);
+        });
+    }
     Gpu::streamSyncUnlessNoSync();
 }
 
@@ -409,13 +513,20 @@ unpack_recv_buffer_gpu (FabArray<FAB>& mf, int scomp, int ncomp,
         }
     }
 
-    ParallelFor(tags, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n,
-                                                   Array4Array4Box<T> const& tag) noexcept
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    if constexpr (requires { DTOS::GpuCopyTranspose(); }) {
+        detail::gpu_transpose_copy(tags, scomp, 0, ncomp, dtos, proj);
+    } else
+#endif
     {
-        Dim3 const di{.x = i, .y = j, .z = k};
-        auto const si = dtos(di);
-        tag.dfab(i,j,k,scomp+n) = detail::call_projection(proj, tag.sfab, si, n, di);
-    });
+        ParallelFor(tags, ncomp, [=] AMREX_GPU_DEVICE (int i, int j, int k, int n,
+                                                       Array4Array4Box<T> const& tag) noexcept
+        {
+            Dim3 const di{.x = i, .y = j, .z = k};
+            auto const si = dtos(di);
+            tag.dfab(i,j,k,scomp+n) = detail::call_projection(proj, tag.sfab, si, n, di);
+        });
+    }
 
     Gpu::streamSynchronize(); // recv buffer is freed by the caller
 
