@@ -40,11 +40,14 @@ StreamIter::init () noexcept // NOLINT
 {
     amrex::ignore_unused(m_threadsafe, m_sync);
 #if defined(AMREX_USE_GPU)
-    // In a Gpu::StreamOrderedRegion, a loop that does not synchronize is
-    // ordered on the GPU instead. Outside it, such a loop is not ordered. A
+    // The streams of a loop wait on the GPU for the work queued before it. A
+    // loop that synchronizes makes the host wait for it at its end. In a
+    // Gpu::StreamOrderedRegion, a loop that does not synchronize is ordered
+    // on the GPU at its end too; outside it, such a loop is not ordered. A
     // loop that is not thread-safe uses one stream.
     const bool ordered = Gpu::inStreamOrderedRegion();
-    const auto edge = m_sync ? detail::StreamEdge::Host
+    const auto fork = (m_sync || ordered) ? detail::StreamEdge::Gpu : detail::StreamEdge::Unordered;
+    const auto join = m_sync ? detail::StreamEdge::Host
                              : (ordered ? detail::StreamEdge::Gpu : detail::StreamEdge::Unordered);
 #ifdef AMREX_USE_OMP
     const bool in_team = omp_in_parallel() && omp_get_num_threads() > 1;
@@ -53,7 +56,7 @@ StreamIter::init () noexcept // NOLINT
 #endif
     detail::theStreamSequencer().fork(m_loop_streams, {.nitems = m_n,
                                         .max_width = m_threadsafe ? Gpu::numGpuStreams() : 1,
-                                        .fork = edge, .join = edge, .shared = in_team,
+                                        .fork = fork, .join = join, .shared = in_team,
                                         .ordered = ordered});
     if (m_n > 0) { detail::theStreamSequencer().lane(m_loop_streams, m_i); }
 #elif defined(AMREX_USE_OMP)
