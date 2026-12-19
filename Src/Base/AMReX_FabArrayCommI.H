@@ -86,8 +86,8 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
                     }
                 } else {
                     FB_local_copy_gpu(TheFB, scomp, ncomp);
-                    Gpu::streamSyncUnlessNoSync();
                 }
+                Gpu::streamSyncUnlessNoSync();
             }
         }
         else
@@ -220,9 +220,9 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
                     }
                 } else {
                     FB_local_copy_gpu(TheFB, scomp, ncomp);
-                    if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
-                        Gpu::streamSynchronize();
-                    }
+                }
+                if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
+                    Gpu::streamSynchronize();
                 }
             }
         }
@@ -841,8 +841,12 @@ FabArray<FAB>::copyTo (FAB& dest, int scomp, int dcomp, int ncomp, int nghost) c
 #ifdef AMREX_USE_GPU
         if (pb != p0) {
             Gpu::htod_memcpy_async(p0, pb, sizeof(T)*count);
-            Gpu::streamSynchronize();
-            The_Pinned_Arena()->free(pb);
+            if (Gpu::inNoSyncRegion()) {
+                Gpu::freeAsync(The_Pinned_Arena(), pb);
+            } else {
+                Gpu::streamSynchronize();
+                The_Pinned_Arena()->free(pb);
+            }
         }
 #endif
     }
@@ -1515,9 +1519,12 @@ FillBoundary (Vector<MF*> const& mf, Vector<int> const& scomp,
 #endif
 
         detail::fbv_copy(recv_tags);
-        Gpu::streamSynchronize();
-
-        amrex::The_Comms_Arena()->free(the_recv_data);
+        if (Gpu::inNoSyncRegion()) {
+            Gpu::freeAsync(amrex::The_Comms_Arena(), the_recv_data);
+        } else {
+            Gpu::streamSynchronize();
+            amrex::The_Comms_Arena()->free(the_recv_data);
+        }
     }
 
     if (N_snds > 0) {

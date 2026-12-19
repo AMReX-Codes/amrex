@@ -139,7 +139,7 @@ FabArray<FAB>::PC_local_gpu (const CPC& thecpc, FabArray<FAB> const& src,
 
             if (maskfabs.size() > 0) {
                 if (!maskfabs[li].isAllocated()) {
-                    maskfabs[li].resize(this->atLocalIdx(li).box());
+                    maskfabs[li] = BaseFab<int>(this->atLocalIdx(li).box(), 1, The_Async_Arena());
                     masks_unique.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});
                 }
                 masks.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});

@@ -528,7 +528,8 @@ unpack_recv_buffer_gpu (FabArray<FAB>& mf, int scomp, int ncomp,
         });
     }
 
-    Gpu::streamSynchronize(); // recv buffer is freed by the caller
+    // In a no-sync region the caller frees the recv buffer in stream order.
+    Gpu::streamSyncUnlessNoSync();
 
     if (pbuffer != recv_data[0]) {
         The_Arena()->free(pbuffer);
@@ -788,6 +789,10 @@ Comm_finish (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData
         {
             unpack_recv_buffer_cpu(mf, scomp, ncomp, handler.recv.data,
                                    handler.recv.size, handler.recv.cctc, dtos, proj);
+        }
+        // In a no-sync region the unpack kernel may still read the buffer.
+        if (Gpu::inNoSyncRegion()) {
+            Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
         }
     }
 

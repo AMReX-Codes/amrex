@@ -931,6 +931,10 @@ ParallelCopy_finish (FabArray<FAB>& dest, CommHandler handler,
         }
 #endif
         UnpackRecvBuffers(data_packing, dest, handler.recv);
+        // In a no-sync region the unpack kernel may still read the buffer.
+        if (Gpu::inNoSyncRegion()) {
+            Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
+        }
     }
 
     // Wait for all sends to be done
@@ -1048,6 +1052,10 @@ ParallelCopy_alltoallv (FabArray<FAB>& dest, const FabArray<FAB>& src,
 
         if (!rcv_tags.empty()) {
             UnpackRecvBuffers(data_packing, dest, handler.recv);
+            // In a no-sync region the unpack kernel may still read the buffer.
+            if (Gpu::inNoSyncRegion()) {
+                Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
+            }
         }
         if (cached) {
             ReleaseCommBuffer(handler.send);
@@ -1142,6 +1150,10 @@ ParallelCopy_alltoall (FabArray<FAB>& dest, const FabArray<FAB>& src,
 
         if (!rcv_tags.empty()) {
             UnpackRecvBuffers(data_packing, dest, handler.recv);
+            // In a no-sync region the unpack kernel may still read the buffer.
+            if (Gpu::inNoSyncRegion()) {
+                Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
+            }
         }
         if (cached) {
             ReleaseCommBuffer(handler.send);
