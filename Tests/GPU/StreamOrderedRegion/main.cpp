@@ -448,6 +448,63 @@ int test_streamiter_sync_turned_on (Long iters_per_ms, bool warmup = false)
     return 0;
 }
 
+// A Gpu::DeferredSyncRegion outside a no-sync region synchronizes at its
+// end: the host reads the results of device-to-host copies queued in an
+// MFIter loop right after it, without waiting. Both region modes are on
+// inside it and restored at its end, also when it is nested.
+int test_deferred_sync_region (MultiFab const& mf, Long iters_per_ms, bool warmup = false)
+{
+    const int n = std::min(4, mf.local_size());
+    Gpu::DeviceVector<int> d(n, 0);
+    Gpu::DeviceVector<unsigned> sink(n, 0);
+    auto* pd = d.data();
+    auto* pk = sink.data();
+    auto* h = static_cast<int*>(The_Pinned_Arena()->alloc(n * sizeof(int)));
+    for (int i = 0; i < n; ++i) { h[i] = 0; }
+    const Long long_wait = warmup ? 0 : 50 * iters_per_ms;
+    Gpu::synchronize();
+
+    bool flags_ok = !Gpu::inNoSyncRegion() && !Gpu::inStreamOrderedRegion();
+    {
+        Gpu::DeferredSyncRegion region;
+        flags_ok = flags_ok && Gpu::inNoSyncRegion() && Gpu::inStreamOrderedRegion();
+        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+            const int i = mfi.LocalIndex();
+            if (i >= n) { continue; }
+            amrex::single_task([=] AMREX_GPU_DEVICE () {
+                pk[i] = spin(long_wait);
+                pd[i] = i + 1;
+            });
+            Gpu::dtoh_memcpy_async(h + i, pd + i, sizeof(int));
+        }
+    }
+    Vector<int> seen(n, -1);
+    for (int i = 0; i < n; ++i) { seen[i] = h[i]; }  // no explicit wait
+    flags_ok = flags_ok && !Gpu::inNoSyncRegion() && !Gpu::inStreamOrderedRegion();
+    {
+        Gpu::NoSyncRegion outer;
+        {
+            Gpu::DeferredSyncRegion inner;
+            flags_ok = flags_ok && Gpu::inNoSyncRegion() && Gpu::inStreamOrderedRegion();
+        }
+        flags_ok = flags_ok && Gpu::inNoSyncRegion() && !Gpu::inStreamOrderedRegion();
+    }
+    Gpu::synchronize();
+    The_Pinned_Arena()->free(h);
+    if (warmup) { return 0; }
+
+    int nstale = 0;
+    for (int i = 0; i < n; ++i) { if (seen[i] != i + 1) { ++nstale; } }
+    if (nstale > 0 || !flags_ok) {
+        amrex::Print() << "FAIL DeferredSyncRegion: " << nstale << " of " << n
+                       << " results read before the region's work finished"
+                       << (flags_ok ? "" : "; wrong region flags") << "\n";
+        return 1;
+    }
+    amrex::Print() << "PASS DeferredSyncRegion\n";
+    return 0;
+}
+
 // Forwards to The_Arena and counts frees of watched memory whose kernel has
 // not finished yet.
 class WatchingArena final : public Arena
@@ -739,6 +796,8 @@ int main (int argc, char* argv[])
 #endif
             test_streamiter_sync_turned_on(iters_per_ms, true);
             nfail += test_streamiter_sync_turned_on(iters_per_ms);
+            test_deferred_sync_region(mf, iters_per_ms, true);
+            nfail += test_deferred_sync_region(mf, iters_per_ms);
 #ifdef AMREX_USE_CUDA
             test_graph_capture_arrays(nullptr, false, true);
             nfail += test_graph_capture_arrays();
