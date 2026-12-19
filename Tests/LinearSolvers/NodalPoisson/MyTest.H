@@ -60,6 +60,9 @@ private:
     amrex::Real max_error = -1.0;
     int max_coarsening_level = 30;
     int max_semicoarsening_level = 0;
+    int semicoarsening_direction = -1;
+    // CoarseningStrategy::Sigma (the default without EB); composite solve only
+    bool sigma_coarsening = false;
     //int smooth_num_sweeps = 4;
 
     bool use_hypre = false;
