@@ -22,8 +22,6 @@ struct MFItInfo
     bool do_tiling{false};
     bool dynamic{false};
     bool device_sync = true;
-    bool device_sync_pre = true;
-    bool device_sync_post = true;
     int  num_streams = 1;
     IntVect tilesize;
     MFItInfo () noexcept
@@ -51,22 +49,6 @@ struct MFItInfo
     }
     MFItInfo& SetDeviceSync (bool f) noexcept {
         device_sync = f;
-        return *this;
-    }
-    MFItInfo& DisableDeviceSyncPre () noexcept {
-        device_sync_pre = false;
-        return *this;
-    }
-    MFItInfo& SetDeviceSyncPre (bool f) noexcept {
-        device_sync_pre = f;
-        return *this;
-    }
-    MFItInfo& DisableDeviceSyncPost () noexcept {
-        device_sync_post = false;
-        return *this;
-    }
-    MFItInfo& SetDeviceSyncPost (bool f) noexcept {
-        device_sync_post = f;
         return *this;
     }
     MFItInfo& SetNumStreams (int n) noexcept {
@@ -246,8 +228,6 @@ protected:
         bool flag = true;
     };
     DeviceSync device_sync;
-    DeviceSync device_sync_pre{true};
-    DeviceSync device_sync_post{true};
 
 #ifdef AMREX_USE_GPU
     //! The loop on its GPU streams (Gpu::detail::StreamSequencer), opened by
