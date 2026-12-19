@@ -231,6 +231,9 @@ void comparison_sort (K* keys, V* values, Long n, Comp const& comp)
         oneapi::dpl::stable_sort(policy, keys, keys+n, comp);
     }
     Gpu::streamSynchronize();
+#elif defined(AMREX_USE_LOOM)
+    amrex::ignore_unused(keys, values, n, comp, with_values);
+    static_assert(sizeof(K) == 0, "Gpu::sort's comparison sort is not implemented for LOOM");
 #endif
     AMREX_GPU_ERROR_CHECK();
 }

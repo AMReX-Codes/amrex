@@ -173,11 +173,10 @@ ParallelForIndexType_doit (MF const& mf, IndexType typ, IntVect const& nghost, i
         const BoxIndexer* dp_boxes = parforinfo.getBoxes();
         const Math::FastDivmodU32 fdm_box(nblocks_per_box);
 
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP) || defined(AMREX_USE_LOOM)
 
-        amrex::launch_global<MT>
-            <<<nblocks, MT, 0, Gpu::gpuStream()>>>
-            ([=] AMREX_GPU_DEVICE () noexcept
+        amrex::detail::launch_kernel_fn<MT>(nblocks, MT, 0, Gpu::gpuStream(),
+                [=] AMREX_GPU_DEVICE () noexcept
              {
                  std::uint32_t ibox, iblock;
                  fdm_box(ibox, iblock, blockIdx.x);
