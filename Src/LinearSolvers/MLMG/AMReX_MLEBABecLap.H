@@ -273,6 +273,9 @@ public:
                         const FArrayBox& sol, Location loc,
                         int face_only=0) const final;
 
+    //! Add the coarse/fine boundary fluxes to the flux register in one pass per level.
+    void FFluxReg (int crse_amrlev, const MultiFab& crse_sol, const MultiFab& fine_sol) const final;
+
     //! Divide \p mf by the diagonal of the operator (used by CG-family bottom solvers).
     void normalize (int amrlev, int mglev, MultiFab& mf) const final;
 
