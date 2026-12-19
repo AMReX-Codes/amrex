@@ -284,6 +284,7 @@ int test_async_write (BoxArray const& ba)
         VisMF::AsyncWrite(mf, name);
     }
     AsyncOut::Finish();
+    ParallelDescriptor::Barrier();  // the last rank writes the header
 
     MultiFab in;
     VisMF::Read(in, name);
