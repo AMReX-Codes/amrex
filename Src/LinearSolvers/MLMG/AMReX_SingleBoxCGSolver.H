@@ -125,16 +125,17 @@ int bicgstab_solve (Box const& box, BaseFab<T>& x, BaseFab<T> const& b, LP const
                 scalar[s_omega] = 0;
                 scalar[s_beta] = 0;
                 resd->ret = 0;
+                resd->niters = 0;
                 *active = !((rnorm == 0) || (rnorm < eps_abs));
             }
         });
 
-        int iter = 1;
-        for (; iter <= maxiter; ++iter) {
+        for (int iter = 1; iter <= maxiter; ++iter) {
             // rho = dot(rh,r), with one partial sum per block.
             amrex::launch<MT>(nblocks, Gpu::gpuStream(), [=] AMREX_GPU_DEVICE ()
             {
                 if (*active == 0) { return; }
+                if (blockIdx.x == 0 && threadIdx.x == 0) { resd->niters = iter; }
                 auto const ipt = BoxIndexer::UInt(blockIdx.x)*blockDim.x + threadIdx.x;
                 T rho = 0;
                 if (ipt < npts) {
@@ -382,7 +383,9 @@ int bicgstab_solve (Box const& box, BaseFab<T>& x, BaseFab<T> const& b, LP const
                 }
             });
 
-            if (res_buf.copyToHost()->active == 0) {
+            // Once stopped, the kernels do nothing, so checking only every
+            // few iterations gives the same result with fewer syncs.
+            if (iter % 4 == 0 && res_buf.copyToHost()->active == 0) {
                 break;
             }
         }
@@ -394,6 +397,8 @@ int bicgstab_solve (Box const& box, BaseFab<T>& x, BaseFab<T> const& b, LP const
                 T const rnorm = scalar[s_rnorm];
                 T const rnorm0 = scalar[s_rnorm0];
                 int ret = resd->ret;
+                // Like MLCGSolver, niters is maxiter+1 if the loop was exhausted.
+                if (*active != 0) { resd->niters = maxiter+1; }
                 bool keep_solution = (rnorm0 == 0 || rnorm0 < eps_abs);
                 if (!keep_solution) {
                     if (*active != 0 && ret == 0 &&
@@ -423,10 +428,6 @@ int bicgstab_solve (Box const& box, BaseFab<T>& x, BaseFab<T> const& b, LP const
                 }
             }
         });
-
-        // Like MLCGSolver, iter is maxiter+1 if the loop was exhausted.  The
-        // no-iteration case is fixed up below once the norms are on the host.
-        niters = iter;
     }
     else
     {
@@ -625,11 +626,7 @@ int bicgstab_solve (Box const& box, BaseFab<T>& x, BaseFab<T> const& b, LP const
     int const ret = resh->ret;
     T const rnorm0 = resh->rnorm0;
     T const rnorm = resh->rnorm;
-    if (is_big) {
-        if (rnorm0 == 0 || rnorm0 < eps_abs) { niters = 0; }
-    } else {
-        niters = resh->niters;
-    }
+    niters = resh->niters;
 
     // Host-side output only, mirroring MLCGSolver.  Only the rank that owns
     // the box gets here, so AllPrint is used instead of Print.

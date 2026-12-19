@@ -1517,17 +1517,17 @@ MLEBNodeFDLaplacian::fillIJMatrix (MFIter const& mfi,
 }
 #endif
 
-void
+Long
 MLEBNodeFDLaplacian::fillAlgMatrix (int mglev, MFIter const& mfi,
                                     Array4<Long const> const& gid,
                                     Array4<int const> const& lid,
                                     Long* ncols, Long* cols, Real* mat) const
 {
-    fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
+    return fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
 }
 
 template <typename AlgInt, typename AlgGid>
-void
+Long
 MLEBNodeFDLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
                                       Array4<AlgGid const> const& gid,
                                       Array4<int const> const& lid,
@@ -1616,7 +1616,7 @@ MLEBNodeFDLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
         const auto blo = amrex::lbound(ndbx);
         const auto blen = amrex::length(ndbx);
         const int npts = static_cast<int>(ndbx.numPts());
-        Scan::PrefixSum<int>
+        return Scan::PrefixSum<int>
             (npts,
              [=] AMREX_GPU_DEVICE (int offset) noexcept -> int
              {
@@ -1661,6 +1661,7 @@ MLEBNodeFDLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
                 }
             }
         });
+        return nelems;
     }
 }
 

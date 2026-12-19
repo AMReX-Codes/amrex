@@ -337,17 +337,17 @@ MLNodeTensorLaplacian::fillIJMatrix (MFIter const& mfi,
 }
 #endif
 
-void
+Long
 MLNodeTensorLaplacian::fillAlgMatrix (int mglev, MFIter const& mfi,
                                       Array4<Long const> const& gid,
                                       Array4<int const> const& lid,
                                       Long* ncols, Long* cols, Real* mat) const
 {
-    fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
+    return fillMatrix_doit(mglev, mfi, gid, lid, ncols, cols, mat);
 }
 
 template <typename AlgInt, typename AlgGid>
-void
+Long
 MLNodeTensorLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
                                         Array4<AlgGid const> const& gid,
                                         Array4<int const> const& lid,
@@ -367,7 +367,7 @@ MLNodeTensorLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
         const int nmax = ndbx.numPts() * AMREX_D_TERM(3,*3,*3);
         const auto ndlo = amrex::lbound(ndbx);
         const auto ndlen = amrex::length(ndbx);
-        amrex::Scan::PrefixSum<int>
+        return amrex::Scan::PrefixSum<int>
             (nmax,
              [=] AMREX_GPU_DEVICE (int offset) noexcept
              {
@@ -388,6 +388,12 @@ MLNodeTensorLaplacian::fillMatrix_doit (int mglev, MFIter const& mfi,
 #endif
     {
         mlndtslap_fill_ijmatrix_cpu(ndbx, gid, lid, ncols, cols, mat, s);
+        Long nentries = 0;
+        amrex::LoopOnCpu(ndbx, [&] (int i, int j, int k) noexcept
+        {
+            if (lid(i,j,k) >= 0) { nentries += ncols[lid(i,j,k)]; }
+        });
+        return nentries;
     }
 }
 
