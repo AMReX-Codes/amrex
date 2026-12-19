@@ -1382,7 +1382,13 @@ namespace {
 void streams_wait_stream (gpuStream_t const* waiters, int nwaiters, gpuStream_t waited,
                           bool cache) noexcept
 {
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+#if defined(AMREX_USE_LOOM)
+    // A queue barrier on each waiter's stream timeline; no event to cache.
+    amrex::ignore_unused(cache);
+    for (int i = 0; i < nwaiters; ++i) {
+        amrex_loom::stream_wait_stream(waiters[i], waited);
+    }
+#elif defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     bool recorded = false;
     bool temporary = false;
     AMREX_HIP_OR_CUDA(hipEvent_t, cudaEvent_t) event{};
