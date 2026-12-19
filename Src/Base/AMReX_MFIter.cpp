@@ -169,8 +169,6 @@ MFIter::MFIter (const BoxArray& ba, const DistributionMapping& dm, const MFItInf
     streams(std::max(1,std::min(Gpu::numGpuStreams(),info.num_streams))),
     dynamic(info.dynamic && (OpenMP::get_num_threads() > 1)),
     device_sync(info.device_sync),
-    device_sync_pre(info.device_sync_pre),
-    device_sync_post(info.device_sync_post),
     index_map(nullptr),
     local_index_map(nullptr),
     tile_array(nullptr),
@@ -203,8 +201,6 @@ MFIter::MFIter (const FabArrayBase& fabarray_, const MFItInfo& info)
     streams(std::max(1,std::min(Gpu::numGpuStreams(),info.num_streams))),
     dynamic(info.dynamic && (OpenMP::get_num_threads() > 1)),
     device_sync(info.device_sync),
-    device_sync_pre(info.device_sync_pre),
-    device_sync_post(info.device_sync_post),
     index_map(nullptr),
     local_index_map(nullptr),
     tile_array(nullptr),
@@ -250,7 +246,7 @@ MFIter::Finalize ()
     // before the loop current again.
     if (m_loop_streams.isOpen()) {
         Gpu::detail::theStreamSequencer().join(m_loop_streams);
-    } else if (!m_loop_streams_tried && device_sync && device_sync_post && beginIndex < endIndex) {
+    } else if (!m_loop_streams_tried && device_sync && beginIndex < endIndex) {
         // An iterator with local boxes that was never iterated (e.g., one
         // used only to index a FabArray, or a FillPatchIterator used only for
         // its data) still returns with the GPU work queued so far completed.
@@ -396,23 +392,25 @@ MFIter::openLoopStreams () const
     Gpu::detail::StreamSequencer::ForkInfo info{.nitems = nitems, .shared = in_team};
     info.ordered = Gpu::inStreamOrderedRegion();
     if (info.ordered) {
-        // The loop is kept in program order. If it does not synchronize the
-        // host, its streams wait on the GPU for the work queued before the
-        // loop, and the work queued after it waits for them. Outside the
-        // launch region the loop stays on the current stream, and the host
-        // waits for it because the body accesses the data on the host.
+        // The loop is kept in program order: its streams wait on the GPU for
+        // the work queued before the loop. If the loop synchronizes, the host
+        // waits for it at its end; otherwise the work queued after it waits
+        // for it on the GPU. Outside the launch region the loop stays on the
+        // current stream, and the host waits for it because the body accesses
+        // the data on the host.
         if (!launch) { Gpu::detail::theStreamSequencer().await(); }
         info.max_width = launch ? streams : 1;
-        info.fork = (device_sync && device_sync_pre) ? Edge::Host : Edge::Gpu;
-        info.join = (device_sync && device_sync_post) ? Edge::Host : Edge::Gpu;
+        info.fork = Edge::Gpu;
+        info.join = device_sync ? Edge::Host : Edge::Gpu;
     } else {
-        // Outside a Gpu::StreamOrderedRegion, a loop that synchronizes waits
-        // on the host before (if it uses more than one stream) and after. A
-        // loop that does not synchronize is not ordered.
+        // Outside a Gpu::StreamOrderedRegion, the streams of a loop that
+        // synchronizes wait on the GPU for the work queued before the loop,
+        // and the host waits for them at its end. A loop that does not
+        // synchronize is not ordered.
         info.max_width = streams;
-        info.fork = (launch && device_sync && device_sync_pre && !all_boxes &&
-                     streams > 1 && nitems > 1) ? Edge::Host : Edge::Unordered;
-        info.join = (device_sync && device_sync_post) ? Edge::Host : Edge::Unordered;
+        info.fork = (launch && device_sync && !all_boxes && streams > 1 && nitems > 1)
+            ? Edge::Gpu : Edge::Unordered;
+        info.join = device_sync ? Edge::Host : Edge::Unordered;
     }
     Gpu::detail::theStreamSequencer().fork(m_loop_streams, info);
     // Outside a Gpu::StreamOrderedRegion, an AllBoxes loop starts on the

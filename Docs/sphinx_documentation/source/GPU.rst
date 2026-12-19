@@ -1931,9 +1931,9 @@ functions such as :cpp:`FillBoundary`. Since MPI has no notion of GPU
 streams, the data must be synchronized before being passed to MPI calls.
 
 Other synchronizations are introduced for safety. A notable example is
-:cpp:`MFIter`, which performs implicit synchronizations at both the
-beginning and end of the loop (as a whole, not on each iteration). These
-synchronizations can be disabled using :cpp:`MFItInfo`. For example,
+:cpp:`MFIter`, which performs an implicit synchronization at the end of
+the loop (as a whole, not on each iteration). This synchronization can be
+disabled using :cpp:`MFItInfo`. For example,
 
 .. highlight:: c++
 
@@ -1997,24 +1997,17 @@ HYPRE).
 concurrency of multiple streams.  Inside it, every :cpp:`MFIter` or
 :cpp:`Gpu::StreamIter` loop, whatever its number of streams, orders its
 streams on the GPU instead of synchronizing the host: before the loop, the
-streams it uses wait for the work already queued on the current stream
-(stream 0, or the stream of an enclosing :cpp:`MFIter` iteration), and after
-the loop, that stream waits for all of them and is current again.  Work
-queued after the loop is therefore ordered after the whole loop, and the
-host waits only where it reads results or synchronizes explicitly.  An
-:cpp:`MFIter` loop inside an iteration of another :cpp:`MFIter` loop is not
-supported.
+streams it uses wait for the work already queued on stream 0, and after the
+loop, stream 0 waits for all of them.  Work queued after the loop is
+therefore ordered after the whole loop, and the host waits only where it
+reads results or synchronizes explicitly (see :ref:`sec:gpu:ordering`).
 
-Inside the region, :cpp:`Gpu::streamSynchronize()` on the current stream
-waits for all the GPU work that AMReX queued before it in the program,
-whatever the number of streams.  Only the iterations of one loop have no
-order among them.  If an iteration queues GPU work that the other iterations
-depend on (e.g., it fills a cache they share), call
-:cpp:`Gpu::orderLoopStreamsAfterCurrent()` after queuing it.  Code that
-selects streams itself with :cpp:`Gpu::Device::setStreamIndex` has to order
-them itself, and so does code that hands data to a library that runs on its
-own stream or that uses an external stream (see
-:ref:`sec:gpu:external-streams`).
+Only the iterations of one loop have no order among them.  If an iteration
+queues GPU work that the other iterations depend on (e.g., it fills a cache
+they share), call :cpp:`Gpu::orderLoopStreamsAfterCurrent()` after queuing
+it.  Code that hands data to a library that runs on its own stream, or that
+uses an external stream (see :ref:`sec:gpu:external-streams`), has to order
+that work itself.
 
 .. highlight:: c++
 
@@ -2086,6 +2079,39 @@ all GPU streams to finish before handing the data to the output thread.
    this happens more often, so per-timer numbers from the two
    configurations are not comparable.  Compare total run times, or use
    synchronized timers (see :ref:`sec:gpu:profiling`).
+
+.. _sec:gpu:ordering:
+
+Ordering of GPU work between AMReX functions
+--------------------------------------------
+
+AMReX's :cpp:`MultiFab`-level functions (e.g., :cpp:`setVal`,
+:cpp:`MultiFab::Copy`, :cpp:`FillBoundary`, :cpp:`ParallelCopy`) and
+:cpp:`MFIter` loops follow one rule: when they return, all their GPU work
+is complete or ordered before the work queued afterward on stream 0.
+
+* By default, work that ran on other streams has completed when the
+  function returns. Only work on stream 0 may still be running.
+* Inside a :cpp:`Gpu::StreamOrderedRegion`, work on other streams may still
+  be running, but stream 0 waits for it on the GPU.
+
+So GPU work you queue afterward, including the next AMReX function or loop,
+sees the results, and :cpp:`Gpu::streamSynchronize()` is enough before the
+host reads them. The rule does not hold in a plain :cpp:`Gpu::NoSyncRegion`
+that uses more than one stream. Code that queues work on other streams
+itself (with :cpp:`Gpu::Device::setStreamIndex` or a library's own stream)
+must order that work before stream 0, or wait for it, to keep the rule.
+
+Do not start an :cpp:`MFIter` loop, or call a :cpp:`MultiFab`-level function,
+inside an iteration of another :cpp:`MFIter` loop. Nested :cpp:`MFIter`
+loops are not supported.
+
+For simplicity, do not run GPU code in an OpenMP parallel region; there is
+usually no reason to. Write
+:cpp:`#pragma omp parallel if (Gpu::notInLaunchRegion())`, so that OpenMP
+threads are used only when the loop runs on the CPU. An :cpp:`MFIter` loop
+that does run on the GPU inside an OpenMP parallel region still follows the
+rule above.
 
 .. _sec:gpu:external-streams:
 

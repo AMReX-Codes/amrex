@@ -59,9 +59,6 @@ public:
     //! was deferred to the stream is then released.
     virtual void wait (int stream) = 0;
 
-    //! The host waits for all work queued on the device.
-    virtual void waitAll () = 0;
-
     //! Removes and returns the frees deferred to \p stream.
     [[nodiscard]] virtual FreeList takeFrees (int stream) = 0;
 
@@ -174,13 +171,14 @@ public:
         StreamEdge join = StreamEdge::Host; //!< how the origin follows the lanes
         /**
          * The calling thread shares the loop with other threads that each
-         * fork and join for themselves (an OpenMP team). Such a thread's
-         * current stream need not be the one the work before the team was
-         * queued on, so a StreamEdge::Gpu is replaced by waiting on the host:
-         * for all work on the device at the fork, and for the lanes at the
-         * join. With one pool stream, every thread's current stream is the
-         * same (the pool stream or the external stream), so nothing is
-         * replaced.
+         * fork and join for themselves (an OpenMP team). The work queued
+         * before the team is ordered before stream 0 (or the external
+         * stream, if one is set), but the thread's current stream may be
+         * another one. So a StreamEdge::Gpu fork orders the lanes after
+         * stream 0 (or the external stream) instead of the current stream,
+         * and a StreamEdge::Gpu join is replaced by the host waiting for the
+         * lanes. With one pool stream, every thread's current stream is the
+         * same, so the join is not replaced.
          */
         bool shared = false;
         /**

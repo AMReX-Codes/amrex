@@ -42,13 +42,13 @@ StreamSequencer::fork (LoopStreams& streams, ForkInfo const& info)
     if (info.fork == StreamEdge::Host) {
         be.wait(origin);
     } else if (info.fork == StreamEdge::Gpu) {
-        if (info.shared) {
-            be.waitAll();
-        } else {
-            std::array<int, max_lanes> lanes{};
-            for (int s = 0; s < width; ++s) { lanes[s] = s; }
-            be.order(lanes.data(), width, origin);
-        }
+        // The work queued before an OpenMP team is ordered before stream 0
+        // (or the external stream), not necessarily before this thread's
+        // current stream.
+        const int waited = (info.shared && origin < npool) ? 0 : origin;
+        std::array<int, max_lanes> lanes{};
+        for (int s = 0; s < width; ++s) { lanes[s] = s; }
+        be.order(lanes.data(), width, waited);
     }
 }
 

@@ -18,6 +18,7 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 using namespace amrex;
@@ -59,6 +60,11 @@ using namespace amrex;
  *
  * 7. An MFIter loop run outside the launch region in a
  *    Gpu::StreamOrderedRegion must see the GPU work queued before it.
+ *
+ * 8. (With OpenMP.) An MFIter loop shared by an OpenMP team must see the GPU
+ *    work queued before the team, and a loop after the team must see the
+ *    team's work, inside and outside a Gpu::StreamOrderedRegion. Also when
+ *    the worker threads' current stream is not the master's.
  */
 
 namespace {
@@ -278,6 +284,7 @@ int test_async_write (BoxArray const& ba)
         VisMF::AsyncWrite(mf, name);
     }
     AsyncOut::Finish();
+    ParallelDescriptor::Barrier();  // the last rank writes the header
 
     MultiFab in;
     VisMF::Read(in, name);
@@ -727,6 +734,75 @@ int test_host_loop (Long iters_per_ms, bool warmup = false)
     return 0;
 }
 
+#ifdef AMREX_USE_OMP
+// Queues a slow kernel and then a write of a on the current stream, then in an
+// OpenMP team computes b = a + 1 in an MFIter loop, then c = 2 b after the
+// team. Checks c, and so the order of the three, on the host.
+int test_team_loop (BoxArray const& ba, Long iters_per_ms, bool ordered, bool stale_workers,
+                    bool warmup = false)
+{
+    DistributionMapping dm(ba);
+    MultiFab a(ba, dm, 1, 0), b(ba, dm, 1, 0), c(ba, dm, 1, 0);
+    a.setVal(0.0);
+    b.setVal(0.0);
+    c.setVal(0.0);
+    auto const& ma = a.arrays();  // built here: building them may wait for the device
+    Gpu::DeviceVector<unsigned> sink(1, 0);
+    auto* pk = sink.data();
+    const Long long_wait = warmup ? 0 : 50 * iters_per_ms;
+    const int nthreads = std::min(4, OpenMP::get_max_threads());
+    if (stale_workers) {
+#pragma omp parallel num_threads(nthreads)
+        if (OpenMP::get_thread_num() > 0) { Gpu::Device::setStreamIndex(1); }
+    }
+    Gpu::synchronize();
+
+    {
+        std::optional<Gpu::StreamOrderedRegion> stream_ordered;
+        if (ordered) { stream_ordered.emplace(); }
+        amrex::single_task([=] AMREX_GPU_DEVICE () { pk[0] = spin(long_wait); });
+        ParallelFor(a, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        {
+            ma[bno](i,j,k) = 1.0;
+        });
+#pragma omp parallel num_threads(nthreads)
+        for (MFIter mfi(b); mfi.isValid(); ++mfi) {
+            auto const& aa = a.const_array(mfi);
+            auto const& bb = b.array(mfi);
+            ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                bb(i,j,k) = aa(i,j,k) + 1.0;
+            });
+        }
+        for (MFIter mfi(c); mfi.isValid(); ++mfi) {
+            auto const& bb = b.const_array(mfi);
+            auto const& cc = c.array(mfi);
+            ParallelFor(mfi.validbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k)
+            {
+                cc(i,j,k) = 2.0 * bb(i,j,k);
+            });
+        }
+    }
+    Gpu::synchronize();
+#pragma omp parallel num_threads(nthreads)
+    Gpu::Device::setStreamIndex(0);
+    if (warmup) { return 0; }
+
+    const Real cmin = c.min(0);
+    const Real cmax = c.max(0);
+    std::string name = std::string("MFIter loop in an OpenMP team (") + std::to_string(nthreads)
+        + " threads" + (ordered ? ", in a StreamOrderedRegion" : "")
+        + (stale_workers ? ", workers on another stream" : "") + ")";
+    if (cmin != 4.0 || cmax != 4.0) {
+        amrex::Print() << "FAIL " << name << ": c in [" << cmin << ", " << cmax
+                       << "], expected 4\n";
+        return 1;
+    }
+    amrex::Print() << "PASS " << name << "\n";
+    return 0;
+}
+#endif
+
 int main (int argc, char* argv[])
 {
     int nfail = 0;
@@ -793,6 +869,18 @@ int main (int argc, char* argv[])
             }
 #else
             amrex::Print() << "SKIP join with concurrent freeAsync: needs OpenMP\n";
+#endif
+#ifdef AMREX_USE_OMP
+            if (OpenMP::get_max_threads() < 2) {
+                amrex::Print() << "SKIP MFIter loop in an OpenMP team: needs 2 OpenMP threads\n";
+            } else {
+                test_team_loop(ba, iters_per_ms, true, false, true);
+                for (bool ordered : {false, true}) {
+                    for (bool stale : {false, true}) {
+                        nfail += test_team_loop(ba, iters_per_ms, ordered, stale);
+                    }
+                }
+            }
 #endif
             test_streamiter_sync_turned_on(iters_per_ms, true);
             nfail += test_streamiter_sync_turned_on(iters_per_ms);
