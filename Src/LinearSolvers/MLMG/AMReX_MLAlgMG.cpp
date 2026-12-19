@@ -596,7 +596,7 @@ MLAlgMG::Impl::loadRHS (MultiFab const& rhs)
             nodelinop->fillRHS(m_mglev, mfi, m_lid.const_array(mfi),
                                m_b.data() + m_row_begin[mfi], rhs.const_array(mfi));
         }
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     } else {
         // Cut-cell rows are weighted by the volume fraction like the matrix
         // rows; zero rhs for overset and covered cells.
@@ -624,7 +624,7 @@ MLAlgMG::Impl::loadRHS (MultiFab const& rhs)
                 bp[bx.index(IntVect{AMREX_D_DECL(i,j,k)})] = norow ? Real(0.0) : rhs_a(i,j,k) * w;
             });
         }
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     }
 }
 
@@ -666,7 +666,7 @@ MLAlgMG::Impl::getSolution (MultiFab& soln)
                 });
             }
         }
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     }
 }
 
