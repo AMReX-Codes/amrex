@@ -188,6 +188,8 @@ void Stokes<MF>::solve (MF& U,
                         typename MF::value_type eta)
 {
     BL_PROFILE("FFT::Stokes::solve");
+    [[maybe_unused]] Gpu::SingleStreamRegion single_stream{};
+    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
 
     using T = typename MF::value_type;
 
@@ -245,16 +247,17 @@ void Stokes<MF>::solve (MF& U,
     auto const scaling = r2c.scalingFactor();
     auto const& [cba, cdm] = r2c.getSpectralDataLayout();
 
-    cMF phat(cba, cdm, 1, 0);
+    MFInfo const info = MFInfo().SetArena(The_Async_Arena());
+    cMF phat(cba, cdm, 1, 0, info);
 
-    cMF rxhat(cba,cdm,1,0);
+    cMF rxhat(cba,cdm,1,0,info);
     r2c.forward(*rhsxmf, rxhat);
 
-    cMF ryhat(cba,cdm,1,0);
+    cMF ryhat(cba,cdm,1,0,info);
     r2c.forward(*rhsymf, ryhat);
 
 #if (BL_SPACEDIM == 3)
-    cMF rzhat(cba,cdm,1,0);
+    cMF rzhat(cba,cdm,1,0,info);
     r2c.forward(*rhszmf, rzhat);
 #endif
 
