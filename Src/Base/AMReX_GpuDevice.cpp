@@ -103,11 +103,9 @@ std::map<gpuStream_t, AMREX_HIP_OR_CUDA(hipEvent_t, cudaEvent_t)> g_stream_event
 namespace {
 // A stream's wait list longer than this is released (by event or host wait).
 constexpr std::size_t max_wait_list_size = 100;
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
 // More retired wait lists than this on one stream make the host wait for
 // the oldest, so that the memory they hold stays bounded.
 constexpr std::size_t max_event_frees = 16;
-#endif
 }
 #endif
 
@@ -187,17 +185,13 @@ StreamManager::getStream () const {
 void
 StreamManager::sync () {
     decltype(m_free_wait_list) new_empty_wait_list{};
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     decltype(m_event_frees) event_frees{};
-#endif
 
     {
         // lock mutex before accessing and modifying member variables
         std::lock_guard<std::mutex> lock(m_mutex);
         m_free_wait_list.swap(new_empty_wait_list);
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         m_event_frees.swap(event_frees);
-#endif
     }
     // unlock mutex before stream sync and memory free
     // to avoid deadlocks from the CArena mutex
@@ -211,6 +205,12 @@ StreamManager::sync () {
             arena->free(mem);
         }
         new_empty_wait_list.clear();
+        for (auto& ef : event_frees) {
+            for (auto [arena, mem] : ef.frees) {
+                arena->free(mem);
+            }
+        }
+        event_frees.clear();
         amrex::Abort(std::string("streamSynchronize: ")+ex.what()+"!!!!!");
     }
 #else
@@ -225,7 +225,6 @@ StreamManager::sync () {
     for (auto [arena, mem] : new_empty_wait_list) {
         arena->free(mem);
     }
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     // Their events were recorded on this stream, before the sync.
     for (auto& ef : event_frees) {
         AMREX_HIP_OR_CUDA( AMREX_HIP_SAFE_CALL(hipEventDestroy(ef.event));,
@@ -234,7 +233,6 @@ StreamManager::sync () {
             arena->free(mem);
         }
     }
-#endif
 }
 
 void
@@ -243,11 +241,14 @@ StreamManager::limit_wait_list (std::size_t size)
     // Limit the number of memory allocations in m_free_wait_list
     // in case the stream is never synchronized
     if (size <= max_wait_list_size) { return; }
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     // Inside a Gpu::StreamOrderedRegion nothing else waits for the stream,
     // so a host wait here would be the only one: release the list once an
     // event recorded after its work has completed instead.
     if (Gpu::inStreamOrderedRegion()) {
+#ifdef AMREX_USE_SYCL
+        retire_wait_list();
+        return;
+#else
         // An event recorded during graph capture cannot be queried.
         AMREX_HIP_OR_CUDA(hipStreamCaptureStatus, cudaStreamCaptureStatus) status{};
         AMREX_HIP_OR_CUDA(
@@ -258,12 +259,11 @@ StreamManager::limit_wait_list (std::size_t size)
             retire_wait_list();
             return;
         }
-    }
 #endif
+    }
     sync();
 }
 
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
 void
 StreamManager::retire_wait_list ()
 {
@@ -282,11 +282,16 @@ StreamManager::retire_wait_list ()
         // Every free in the list was deferred after the work that uses it
         // was queued on this stream, so an event recorded now follows that
         // work.
-        AMREX_HIP_OR_CUDA(
+        AMREX_HIP_OR_CUDA_OR_SYCL(
             AMREX_HIP_SAFE_CALL(hipEventCreateWithFlags(&ef.event, hipEventDisableTiming));
             AMREX_HIP_SAFE_CALL(hipEventRecord(ef.event, m_stream));,
             AMREX_CUDA_SAFE_CALL(cudaEventCreateWithFlags(&ef.event, cudaEventDisableTiming));
-            AMREX_CUDA_SAFE_CALL(cudaEventRecord(ef.event, m_stream)); )
+            AMREX_CUDA_SAFE_CALL(cudaEventRecord(ef.event, m_stream));,
+            try {
+                ef.event = m_stream.queue->ext_oneapi_submit_barrier();
+            } catch (sycl::exception const& ex) {
+                amrex::Abort(std::string("retire_wait_list: ")+ex.what()+"!!!!!");
+            } )
         pending.push_back(std::move(ef));
     }
 
@@ -295,6 +300,10 @@ StreamManager::retire_wait_list ()
     // order, which only delays their release.)
     std::deque<EventFrees> released;
     while (!pending.empty()) {
+#ifdef AMREX_USE_SYCL
+        if (pending.front().event.get_info<sycl::info::event::command_execution_status>()
+            != sycl::info::event_command_status::complete) { break; }
+#else
         auto err = AMREX_HIP_OR_CUDA(hipEventQuery, cudaEventQuery)(pending.front().event);
         if (err == AMREX_HIP_OR_CUDA(hipErrorNotReady, cudaErrorNotReady)) {
 #if defined(AMREX_USE_HIP) && defined(HIP_VERSION_MAJOR) && (HIP_VERSION_MAJOR <= 6)
@@ -305,12 +314,21 @@ StreamManager::retire_wait_list ()
             break;
         }
         AMREX_HIP_OR_CUDA( AMREX_HIP_SAFE_CALL(err);, AMREX_CUDA_SAFE_CALL(err); )
+#endif
         released.push_back(std::move(pending.front()));
         pending.pop_front();
     }
     if (pending.size() > max_event_frees) {
+#ifdef AMREX_USE_SYCL
+        try {
+            pending.front().event.wait_and_throw();
+        } catch (sycl::exception const& ex) {
+            amrex::Abort(std::string("retire_wait_list: ")+ex.what()+"!!!!!");
+        }
+#else
         AMREX_HIP_OR_CUDA( AMREX_HIP_SAFE_CALL(hipEventSynchronize(pending.front().event));,
                            AMREX_CUDA_SAFE_CALL(cudaEventSynchronize(pending.front().event)); )
+#endif
         released.push_back(std::move(pending.front()));
         pending.pop_front();
     }
@@ -332,7 +350,6 @@ StreamManager::retire_wait_list ()
         }
     }
 }
-#endif
 
 void
 StreamManager::free_async (Arena* arena, void* mem) {
@@ -353,17 +370,12 @@ StreamManager::free_async (Arena* arena, void* mem) {
 Vector<std::pair<Arena*, void*>>
 StreamManager::take_wait_list () {
     decltype(m_free_wait_list) taken{};
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     decltype(m_event_frees) event_frees{};
-#endif
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_free_wait_list.swap(taken);
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         m_event_frees.swap(event_frees);
-#endif
     }
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     // The lists retired behind an event go with the rest: the stream that
     // takes them is ordered after this one.
     for (auto& ef : event_frees) {
@@ -371,7 +383,6 @@ StreamManager::take_wait_list () {
                            AMREX_CUDA_SAFE_CALL(cudaEventDestroy(ef.event)); )
         taken.insert(taken.end(), ef.frees.begin(), ef.frees.end());
     }
-#endif
     return taken;
 }
 
@@ -392,9 +403,7 @@ StreamManager::wait_list_size () {
     // lock mutex before accessing member variables
     std::lock_guard<std::mutex> lock(m_mutex);
     std::size_t n = m_free_wait_list.size();
-#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
     for (auto const& ef : m_event_frees) { n += ef.frees.size(); }
-#endif
     return n;
 }
 
@@ -1312,7 +1321,7 @@ Device::isPoolStream (gpuStream_t s) noexcept
 namespace {
 // Makes work queued on each of the \p nwaiters streams \p waiters after this
 // call wait for the work queued on \p waited before it, with one event
-// record for all of them. The host does not wait (except on SYCL). The event
+// record for all of them. The host does not wait. The event
 // is cached only if \p waited is one of AMReX's pool streams (\p cache), so
 // that streams created and destroyed by the application do not accumulate
 // events. It is also not cached while \p waited is being captured into a
@@ -1366,13 +1375,22 @@ void streams_wait_stream (gpuStream_t const* waiters, int nwaiters, gpuStream_t 
                            AMREX_CUDA_SAFE_CALL(cudaEventDestroy(event)); )
     }
 #else
-    // SYCL: order on the host.
+    // SYCL: the queues are in-order, so a barrier on waited completes after
+    // the work queued on it so far.
     amrex::ignore_unused(cache);
-    for (int i = 0; i < nwaiters; ++i) {
-        if (!(waiters[i] == waited)) {
-            Device::streamSynchronize(waited);
-            return;
+    sycl::event event;
+    bool recorded = false;
+    try {
+        for (int i = 0; i < nwaiters; ++i) {
+            if (waiters[i] == waited) { continue; }
+            if (!recorded) {
+                event = waited.queue->ext_oneapi_submit_barrier();
+                recorded = true;
+            }
+            waiters[i].queue->ext_oneapi_submit_barrier({event});
         }
+    } catch (sycl::exception const& ex) {
+        amrex::Abort(std::string("streamWaitStream: ")+ex.what()+"!!!!!");
     }
 #endif
 }

@@ -806,8 +806,8 @@ namespace amrex {
             Long offset = iv.vect[0] - begin.vect[0];
             // If M == N and we have a component at the end, we only loop up to N-1 for spatial.
             // Otherwise, we loop up to M.
-            constexpr int idx = (last_dim_component && M == N) ? N - 1 : M;
             if constexpr (N > 1) {
+                constexpr int idx = (last_dim_component && M == N) ? N - 1 : M;
                 constexpr_for<1, idx>([&](int d) {
                     offset += Long(iv.vect[d] - begin.vect[d]) * stride.a[d-1];
                 });
