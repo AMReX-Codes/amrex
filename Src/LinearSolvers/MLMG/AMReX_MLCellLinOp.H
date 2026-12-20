@@ -750,6 +750,8 @@ setLOBndryConds (const Geometry& geom, const Real* dx,
                  const Array<Real,AMREX_SPACEDIM>& domain_bloc_hi,
                  LinOpBCType crse_fine_bc_type)
 {
+    [[maybe_unused]] Gpu::SyncAtExitOnly sync_at_exit{};
+
     const Box& domain = geom.Domain();
 
 #ifdef AMREX_USE_OMP
@@ -784,7 +786,7 @@ setLOBndryConds (const Geometry& geom, const Real* dx,
         }
     }
     Gpu::copyAsync(Gpu::hostToDevice, hv.begin(), hv.end(), bctl_dv.begin());
-    Gpu::streamSynchronize();
+    hv.free_async(); // the copy may still read it
 }
 
 /// \endcond
