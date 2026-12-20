@@ -2270,6 +2270,7 @@ norminf (MF const& mf, int scomp, int ncomp, IntVect const& nghost,
 template <MultiFabLike MF, std::size_t N>
 void setVal (Array<MF,N>& dst, typename MF::value_type val)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (auto& mf: dst) {
         mf.setVal(val);
     }
@@ -2279,6 +2280,7 @@ void setVal (Array<MF,N>& dst, typename MF::value_type val)
 template <MultiFabLike MF, std::size_t N>
 void setBndry (Array<MF,N>& dst, typename MF::value_type val, int scomp, int ncomp)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (auto& mf : dst) {
         mf.setBndry(val, scomp, ncomp);
     }
@@ -2289,6 +2291,7 @@ template <MultiFabLike MF, std::size_t N>
 void Scale (Array<MF,N>& dst, typename MF::value_type val, int scomp, int ncomp,
             int nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (auto& mf : dst) {
         mf.mult(val, scomp, ncomp, nghost);
     }
@@ -2299,6 +2302,7 @@ template <MultiFabLike DMF, MultiFabLike SMF, std::size_t N>
 void LocalCopy (Array<DMF,N>& dst, Array<SMF,N> const& src, int scomp, int dcomp,
                 int ncomp, IntVect const& nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         amrex::Copy(dst[i], src[i], scomp, dcomp, ncomp, nghost);
     }
@@ -2309,6 +2313,7 @@ template <MultiFabLike MF, std::size_t N>
 void LocalAdd (Array<MF,N>& dst, Array<MF,N> const& src, int scomp, int dcomp,
                int ncomp, IntVect const& nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         amrex::Add(dst[i], src[i], scomp, dcomp, ncomp, nghost);
     }
@@ -2320,6 +2325,7 @@ void Saxpy (Array<MF,N>& dst, typename MF::value_type a,
             Array<MF,N> const& src, int scomp, int dcomp, int ncomp,
             IntVect const& nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         MF::Saxpy(dst[i], a, src[i], scomp, dcomp, ncomp, nghost);
     }
@@ -2331,6 +2337,7 @@ void Xpay (Array<MF,N>& dst, typename MF::value_type a,
            Array<MF,N> const& src, int scomp, int dcomp, int ncomp,
            IntVect const& nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         MF::Xpay(dst[i], a, src[i], scomp, dcomp, ncomp, nghost);
     }
@@ -2343,6 +2350,7 @@ void LinComb (Array<MF,N>& dst,
               typename MF::value_type b, Array<MF,N> const& src_b, int bcomp,
               int dcomp, int ncomp, IntVect const& nghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         MF::LinComb(dst[i], a, src_a[i], acomp, b, src_b[i], bcomp, dcomp, ncomp, nghost);
     }
@@ -2425,6 +2433,8 @@ OverlapMask (FabArray<FAB> const& fa, IntVect const& nghost, Periodicity const& 
 {
     BL_PROFILE("OverlapMask()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const BoxArray& ba = fa.boxArray();
     const DistributionMapping& dm = fa.DistributionMap();
 
@@ -2477,7 +2487,6 @@ OverlapMask (FabArray<FAB> const& fa, IntVect const& nghost, Periodicity const& 
     {
         Gpu::Atomic::AddNoRet(tag.dfab.ptr(i,j,k,n), 1);
     });
-    Gpu::streamSyncUnlessNoSync();
 #endif
 
     return mask;

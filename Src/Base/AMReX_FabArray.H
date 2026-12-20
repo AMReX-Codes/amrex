@@ -2865,7 +2865,7 @@ FabArray<FAB>::setBndry (value_type val,
             } else {
                 using Tag = Array4BoxTag<value_type>;
                 Vector<Tag> tags;
-                for (MFIter mfi(*this); mfi.isValid(); ++mfi) {
+                for (MFIter mfi(*this, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                     Box const& vbx = mfi.validbox();
                     auto const& a = this->array(mfi);
 
@@ -4084,6 +4084,8 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
 {
     BL_PROFILE("FabArray::BuildMask()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     int ncomp = this->nComp();
     const IntVect& ngrow = this->nGrowVect();
 
@@ -4111,7 +4113,6 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
                 fab(i,j,k,n) = physbnd;
             }
         });
-        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {

@@ -1,5 +1,6 @@
 
 #include <AMReX_FabArrayBase.H>
+#include <AMReX_BackgroundThread.H>
 #include <AMReX_ParmParse.H>
 #include <AMReX_Utility.H>
 #include <AMReX_Geometry.H>
@@ -3450,7 +3451,16 @@ namespace detail {
     SingleChunkArena::~SingleChunkArena ()
     {
         if (m_root) {
-            m_dallocator.free(m_root);
+#ifdef AMREX_USE_GPU
+            if (!BackgroundThread::isWorkThread() && Gpu::inNoSyncRegion() &&
+                !m_dallocator.arena()->isStreamOrderedArena()) {
+                // Kernels that use the chunk may still be queued.
+                Gpu::freeAsync(m_dallocator.arena(), m_root);
+            } else
+#endif
+            {
+                m_dallocator.free(m_root);
+            }
         }
     }
 
@@ -3464,6 +3474,11 @@ namespace detail {
     }
 
     void SingleChunkArena::free (void* /*pt*/) {}
+
+#ifdef AMREX_USE_GPU
+    // The chunk is released by the destructor.
+    void SingleChunkArena::streamOrderedFree (void* /*pt*/, gpuStream_t /*stream*/) {}
+#endif
 
     bool SingleChunkArena::isDeviceAccessible () const {
         return m_dallocator.arena()->isDeviceAccessible();

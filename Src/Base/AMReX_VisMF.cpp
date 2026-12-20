@@ -998,16 +998,9 @@ VisMF::Write (const FabArray<FArrayBox>&    mf,
     auto whichRD = FArrayBox::getDataDescriptor();
     bool doConvert(*whichRD != FPC::NativeRealDescriptor());
 
-#ifdef AMREX_USE_GPU
-    // Same as in AsyncWriteDoit: in a no-sync region, wait for GPU work
-    // still writing mf unless the reads below are ordered after it.
-    if (Gpu::inNoSyncRegion()) {
-        const bool data_on_device = mf.arena()->isManaged() || mf.arena()->isDevice();
-        if (!data_on_device || !Gpu::inLaunchRegion() || !Gpu::inStreamOrderedRegion()) {
-            Gpu::streamSynchronizeAll();
-        }
-    }
-#endif
+    // GPU work queued earlier may still be writing mf. For simplicity, we
+    // always wait for it here; the cost is negligible next to the I/O.
+    Gpu::streamSynchronizeAll();
 
     if(set_ghost && mf.nGrowVect() != 0) {
         auto* the_mf = const_cast<FabArray<FArrayBox>*>(&mf);
@@ -2421,15 +2414,9 @@ VisMF::AsyncWriteDoit (const FabArray<FArrayBox>& mf, const std::string& mf_name
     bool run_on_device = data_on_device && Gpu::inLaunchRegion();
     amrex::ignore_unused(run_on_device);
 
-#ifdef AMREX_USE_GPU
-    // In a no-sync region, GPU work queued earlier may still be writing mf.
-    // Below, the host reads it (min/max, copies) unless the work runs on the
-    // device; and the device copies are ordered after that work only in a
-    // Gpu::StreamOrderedRegion.
-    if (Gpu::inNoSyncRegion() && (!run_on_device || !Gpu::inStreamOrderedRegion())) {
-        Gpu::streamSynchronizeAll();
-    }
-#endif
+    // GPU work queued earlier may still be writing mf. For simplicity, we
+    // always wait for it here; the cost is negligible next to the I/O.
+    Gpu::streamSynchronizeAll();
 
     bool strip_ghost = valid_cells_only && mf.nGrowVect() != 0;
 

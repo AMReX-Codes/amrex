@@ -330,6 +330,7 @@ mapPeriodicRemoveDuplicatesOverlapping (TagBoxArray& tags, const Geometry& geom)
 
     if (Gpu::inLaunchRegion())
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         // There is not atomicAdd for char.  So we have to use int.
         auto itag = amrex::cast<iMultiFab>(tags);
         iMultiFab tmp(tags.boxArray(),tags.DistributionMap(),1,ngrow);
@@ -356,10 +357,6 @@ mapPeriodicRemoveDuplicatesOverlapping (TagBoxArray& tags, const Geometry& geom)
             });
         }
         std::swap(tags, result);
-#ifdef AMREX_USE_GPU
-        // The temporaries are about to be freed
-        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
-#endif
     }
     else
     {
@@ -399,6 +396,7 @@ TagBoxArray::mapPeriodicRemoveDuplicates (const Geometry& geom)
 
     if (Gpu::inLaunchRegion())
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         // There is not atomicAdd for char.  So we have to use int.
         auto itag = amrex::cast<iMultiFab>(*this);
         iMultiFab tmp(boxArray(),DistributionMap(),1,nGrowVect());
@@ -422,10 +420,6 @@ TagBoxArray::mapPeriodicRemoveDuplicates (const Geometry& geom)
                 }
             });
         }
-#ifdef AMREX_USE_GPU
-        // The temporaries are about to be freed
-        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
-#endif
     }
     else
     {

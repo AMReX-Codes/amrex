@@ -707,6 +707,8 @@ OwnerMask (FabArrayBase const& mf, const Periodicity& period, const IntVect& ngr
 {
     BL_PROFILE("OwnerMask()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const BoxArray& ba = mf.boxArray();
     const DistributionMapping& dm = mf.DistributionMap();
 
@@ -774,7 +776,6 @@ OwnerMask (FabArrayBase const& mf, const Periodicity& period, const IntVect& ngr
     {
         tag.dfab(i,j,k,n) = nonowner;
     });
-    Gpu::streamSyncUnlessNoSync();
 #endif
 
     return p;

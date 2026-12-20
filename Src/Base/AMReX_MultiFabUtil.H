@@ -642,6 +642,7 @@ makeFineMask (const FabArray<FAB>& cmf, const FabArray<FAB>& fmf,
               Periodicity const& period, int crse_value, int fine_value,
               MFInfo const& info)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     iMultiFab mask(cmf.boxArray(), cmf.DistributionMap(), 1, cnghost, info);
     mask.setVal(crse_value);
 
@@ -660,6 +661,7 @@ makeFineMask (const FabArray<FAB>& cmf, const FabArray<FAB>& fmf,
               Periodicity const& period, int crse_value, int fine_value,
               LayoutData<int>& has_cf, MFInfo const& info)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     iMultiFab mask(cmf.boxArray(), cmf.DistributionMap(), 1, cnghost, info);
     mask.setVal(crse_value);
 
@@ -705,6 +707,7 @@ void average_down_nodal (const FabArray<FAB>& fine, FabArray<FAB>& crse,
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         FabArray<FAB> ctmp(amrex::coarsen(fine.boxArray(),ratio), fine.DistributionMap(),
                            ncomp, ngcrse, MFInfo().SetArena(The_Async_Arena()));
         average_down_nodal(fine, ctmp, ratio, ngcrse);
@@ -790,6 +793,7 @@ void average_down (const FabArray<FAB>& S_fine, FabArray<FAB>& S_crse,
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         FabArray<FAB> crse_S_fine(crse_S_fine_BA, S_fine.DistributionMap(), ncomp, 0,
                                   MFInfo().SetArena(The_Async_Arena()), DefaultFabFactory<FAB>());
 
@@ -810,7 +814,6 @@ void average_down (const FabArray<FAB>& S_fine, FabArray<FAB>& S_crse,
                                 amrex_avgdown_nodes(i,j,k,n,crsema[box_no],finema[box_no],0,scomp,ratio);
                             });
             }
-            Gpu::streamSyncUnlessNoSync();
         } else
 #endif
         {
@@ -1084,6 +1087,7 @@ void average_down_faces (const Array<const MF*,AMREX_SPACEDIM>& fine,
                          const Array<MF*,AMREX_SPACEDIM>& crse,
                          const IntVect& ratio, int ngcrse)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         average_down_faces(*fine[idim], *crse[idim], ratio, ngcrse);
     }
@@ -1140,6 +1144,7 @@ void average_down_faces (const FabArray<FAB>& fine, FabArray<FAB>& crse,
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         FabArray<FAB> ctmp(amrex::coarsen(fine.boxArray(),ratio), fine.DistributionMap(),
                       ncomp, ngcrse, MFInfo().SetArena(The_Async_Arena()), DefaultFabFactory<FAB>());
         average_down_faces(fine, ctmp, ratio, ngcrse);
@@ -1152,6 +1157,7 @@ void average_down_faces (const Array<const MF*,AMREX_SPACEDIM>& fine,
                          const Array<MF*,AMREX_SPACEDIM>& crse,
                          const IntVect& ratio, const Geometry& crse_geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         average_down_faces(*fine[idim], *crse[idim], ratio, crse_geom);
     }
@@ -1161,6 +1167,7 @@ template <BaseFabType FAB>
 void average_down_faces (const FabArray<FAB>& fine, FabArray<FAB>& crse,
                          const IntVect& ratio, const Geometry& crse_geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     FabArray<FAB> ctmp(amrex::coarsen(fine.boxArray(),ratio), fine.DistributionMap(),
                   crse.nComp(), 0, MFInfo().SetArena(The_Async_Arena()));
     average_down_faces(fine, ctmp, ratio, 0);
@@ -1440,12 +1447,9 @@ requires (IsCallableR<typename FA::value_type,
 #endif
 FA ReduceToPlaneMF (int direction, Box const& domain, FA const& mf, F const& f)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     auto [fa3, fa2] = ReduceToPlaneMF2<Op>(direction, domain, mf, f);
     fa3.ParallelCopy(fa2);
-#ifdef AMREX_USE_GPU
-    // fa2 is about to be freed
-    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
-#endif
     return std::move(fa3);
 }
 
@@ -1458,6 +1462,7 @@ std::pair<FA,FA>
 ReduceToPlaneMF2 (int direction, Box const& domain, FA const& mf, F const& f,
                   IntVect const& nghost, Periodicity const& period)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     using T = typename FA::value_type;
 
     T initval;
@@ -1504,6 +1509,7 @@ std::pair<FA,FA>
 ReduceToPlaneMF2Patchy (int direction, Box const& domain, FA const& mf,
                         IntVect const& plane_max_grid_size, F const& f)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(mf.is_cell_centered(),
         "ReduceToPlaneMF2Patchy: only cell-centered data is supported.");
 
