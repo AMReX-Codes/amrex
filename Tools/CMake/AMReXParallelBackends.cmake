@@ -341,17 +341,20 @@ if (AMReX_HIP)
 
    # ROCm 5.5: hipcc now relies on clang to offload code objects from (.a) archive files,
    # so we need to tell the offload-linker to include all code objects in archives.
-   include(CheckLinkerFlag)
-   check_linker_flag(
-       CXX
-       "SHELL:-Xoffload-linker --whole-archive"
-       LINKER_HAS_WHOLE_ARCHIVE_OFFLOAD)
-   if(LINKER_HAS_WHOLE_ARCHIVE_OFFLOAD)
-       foreach(D IN LISTS AMReX_SPACEDIM)
-           target_link_options(amrex_${D}d PUBLIC
-               "$<$<LINK_LANGUAGE:HIP>:SHELL:-Xoffload-linker --whole-archive>"
-               "$<$<LINK_LANGUAGE:CXX>:SHELL:-Xoffload-linker --whole-archive>")
-       endforeach()
+   # Only RDC links have a device link step; without RDC the flag is unused.
+   if(AMReX_GPU_RDC)
+       include(CheckLinkerFlag)
+       check_linker_flag(
+           CXX
+           "SHELL:-Xoffload-linker --whole-archive"
+           LINKER_HAS_WHOLE_ARCHIVE_OFFLOAD)
+       if(LINKER_HAS_WHOLE_ARCHIVE_OFFLOAD)
+           foreach(D IN LISTS AMReX_SPACEDIM)
+               target_link_options(amrex_${D}d PUBLIC
+                   "$<$<LINK_LANGUAGE:HIP>:SHELL:-Xoffload-linker --whole-archive>"
+                   "$<$<LINK_LANGUAGE:CXX>:SHELL:-Xoffload-linker --whole-archive>")
+           endforeach()
+       endif()
    endif()
 
    foreach(D IN LISTS AMReX_SPACEDIM)
