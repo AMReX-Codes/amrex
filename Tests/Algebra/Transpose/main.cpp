@@ -3,7 +3,65 @@
 #include <AMReX.H>
 #include <AMReX_Random.H>
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <random>
+#include <vector>
+
 using namespace amrex;
+
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+// The low-memory transpose, used when the vendor library runs out of memory,
+// must give the same result as the vendor library.
+template <typename IO, typename II>
+void check_lowmem_transpose (Long nrows, Long ncols, int max_row_len)
+{
+    std::mt19937 gen(std::uint32_t(nrows*7919+ncols));
+    std::uniform_int_distribution<int> len_dist(0, max_row_len);
+    std::uniform_int_distribution<Long> col_dist(0, ncols-1);
+    std::vector<double> hmat;
+    std::vector<II> hcol;
+    std::vector<II> hrow{0};
+    for (Long i = 0; i < nrows; ++i) {
+        std::vector<II> cols;
+        if (i % 7 != 3) { // some empty rows
+            cols.push_back(0); // a long row in the transpose
+            int n = len_dist(gen);
+            for (int k = 0; k < n; ++k) { cols.push_back(II(col_dist(gen))); }
+            std::sort(cols.begin(), cols.end());
+            cols.erase(std::unique(cols.begin(), cols.end()), cols.end());
+        }
+        for (auto c : cols) {
+            hcol.push_back(c);
+            hmat.push_back(double(i*ncols + c));
+        }
+        hrow.push_back(II(hcol.size()));
+    }
+    Long const nnz = Long(hcol.size());
+
+    CSR<double,Gpu::DeviceVector,II> a;
+    a.resize(nrows, nnz);
+    Gpu::copyAsync(Gpu::hostToDevice, hmat.begin(), hmat.end(), a.mat.begin());
+    Gpu::copyAsync(Gpu::hostToDevice, hcol.begin(), hcol.end(), a.col_index.begin());
+    Gpu::copyAsync(Gpu::hostToDevice, hrow.begin(), hrow.end(), a.row_offset.begin());
+
+    auto t1 = amrex::transpose<IO>(a, ncols);
+    CSR<double,Gpu::DeviceVector,IO> t2;
+    t2.resize(ncols, nnz);
+    amrex::detail::transpose_lowmem(t2.view(), a.const_view());
+
+    auto to_host = [] (auto const& dv) {
+        std::vector<typename std::decay_t<decltype(dv)>::value_type> hv(dv.size());
+        Gpu::copyAsync(Gpu::deviceToHost, dv.begin(), dv.end(), hv.begin());
+        Gpu::streamSynchronize();
+        return hv;
+    };
+    AMREX_ALWAYS_ASSERT(to_host(t1.row_offset) == to_host(t2.row_offset));
+    AMREX_ALWAYS_ASSERT(to_host(t1.col_index) == to_host(t2.col_index));
+    AMREX_ALWAYS_ASSERT(to_host(t1.mat) == to_host(t2.mat));
+}
+#endif
 
 int main (int argc, char *argv[])
 {
@@ -164,6 +222,17 @@ int main (int argc, char *argv[])
             AMREX_ALWAYS_ASSERT(total_nnz == nrows*nnz);
         }
     }
+
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    for (auto [nrows, ncols, len] : {std::array<Long,3>{1000, 800, 20},
+                                     std::array<Long,3>{800, 1000, 20},
+                                     std::array<Long,3>{32, 100, 5},
+                                     std::array<Long,3>{5000, 300, 40}}) {
+        check_lowmem_transpose<int,Long>(nrows, ncols, int(len));
+        check_lowmem_transpose<Long,Long>(nrows, ncols, int(len));
+        check_lowmem_transpose<int,int>(nrows, ncols, int(len));
+    }
+#endif
 
     amrex::Finalize();
 }
