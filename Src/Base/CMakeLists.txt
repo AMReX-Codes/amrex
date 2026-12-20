@@ -255,8 +255,6 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_TagParallelFor.H
        AMReX_CTOParallelForImpl.H
        AMReX_ParReduce.H
-       # CUDA --------------------------------------------------------------------
-       AMReX_CudaGraph.H
        # Machine model -----------------------------------------------------------
        AMReX_Machine.H
        AMReX_Machine.cpp

@@ -375,6 +375,8 @@ namespace amrex
         AMREX_ASSERT(S_crse.nComp() == S_fine.nComp() &&
                      S_fine.is_cell_centered() && S_crse.is_cell_centered());
 
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         //
         // Coarsen() the fine stuff on processors owning the fine data.
         //
@@ -400,7 +402,6 @@ namespace amrex
                 amrex_avgdown_with_vol(i,j,k,n,crsema[box_no],finema[box_no],finevolma[box_no],
                                        0,scomp,ratio);
             });
-            Gpu::streamSyncUnlessNoSync();
         } else
 #endif
         {
@@ -426,14 +427,16 @@ namespace amrex
 #endif
    }
 
-    void sum_fine_to_coarse(const MultiFab& S_fine, MultiFab& S_crse,
-                            int scomp, int ncomp, const IntVect& ratio,
-                            const Geometry& cgeom, const Geometry& /*fgeom*/)
+    void sum_fine_to_coarse (const MultiFab& S_fine, MultiFab& S_crse,
+                             int scomp, int ncomp, const IntVect& ratio,
+                             const Geometry& cgeom, const Geometry& /*fgeom*/)
     {
         AMREX_ASSERT(S_crse.nComp() == S_fine.nComp());
 
         const IntVect nGrow = S_fine.nGrowVect() / ratio;
         AMREX_ASSERT((nGrow*ratio) == S_fine.nGrowVect());
+
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
         //
         // Coarsen() the fine stuff on processors owning the fine data.
@@ -452,7 +455,6 @@ namespace amrex
             {
                 amrex_avgdown(i,j,k,n,crsema[box_no],finema[box_no],0,scomp,ratio);
             });
-            Gpu::streamSyncUnlessNoSync();
         } else
 #endif
         {
@@ -482,6 +484,7 @@ namespace amrex
     void average_down_edges (const Vector<const MultiFab*>& fine, const Vector<MultiFab*>& crse,
                              const IntVect& ratio, int ngcrse)
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim)
         {
             average_down_edges(*fine[idim], *crse[idim], ratio, ngcrse);
@@ -492,6 +495,7 @@ namespace amrex
                              const Array<MultiFab*,AMREX_SPACEDIM>& crse,
                              const IntVect& ratio, int ngcrse)
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim)
         {
             average_down_edges(*fine[idim], *crse[idim], ratio, ngcrse);
@@ -547,6 +551,7 @@ namespace amrex
         }
         else
         {
+            [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
             MultiFab ctmp(amrex::coarsen(fine.boxArray(),ratio), fine.DistributionMap(),
                           ncomp, ngcrse, MFInfo().SetArena(The_Async_Arena()), FArrayBoxFactory());
             average_down_edges(fine, ctmp, ratio, ngcrse);
@@ -652,6 +657,7 @@ namespace amrex
                             typename FAB::value_type crse_value,
                             typename FAB::value_type fine_value)
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         using value_type = typename FAB::value_type;
 
         Vector<Array4BoxTag<value_type> > tags;
@@ -701,7 +707,6 @@ namespace amrex
         {
             tag.dfab(i,j,k,n) = fine_value;
         });
-        Gpu::streamSyncUnlessNoSync();
 #endif
     }
     }
@@ -734,6 +739,7 @@ namespace amrex
                      AMREX_ASSERT(divu.nComp()==umac[2]->nComp()));
 
 #if (AMREX_SPACEDIM < 3)
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         const auto& ba = divu.boxArray();
         const auto& dm = divu.DistributionMap();
         MultiFab volume, areax;
@@ -822,7 +828,7 @@ namespace amrex
         BoxArray nba(std::move(bl));
         MultiFab nmf(nba, mf.DistributionMap(), mf.nComp(), 0, MFInfo().SetAlloc(false));
 
-        for (MFIter mfi(r); mfi.isValid(); ++mfi) {
+        for (MFIter mfi(r, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
             auto const& rfab = r[mfi];
             nmf.setFab(mfi, FArrayBox(amrex::shift(rfab.box(),offset), rfab.nComp(),
                                       rfab.dataPtr()));
@@ -993,6 +999,8 @@ namespace amrex
                             Vector<IntVect> const& ratio,
                             bool local)
     {
+        // No sync at the end: reduce_data.value() below waits for the GPU.
+        [[maybe_unused]] Gpu::StreamOrderedRegion stream_ordered{};
         ReduceOps<ReduceOpSum> reduce_op;
         ReduceData<Real> reduce_data(reduce_op);
 
@@ -1215,6 +1223,8 @@ namespace amrex
         AMREX_D_TERM(int const xoff = ratio[0]/2 - 1;,
                      int const yoff = ratio[1]/2 - 1;,
                      int const zoff = ratio[2]/2 - 1;)
+
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
         MultiFab tmp(amrex::coarsen(fmf.boxArray(), ratio), fmf.DistributionMap(),
                      ncomp, 0, MFInfo().SetArena(The_Async_Arena()));

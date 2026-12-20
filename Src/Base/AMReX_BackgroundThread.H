@@ -53,6 +53,11 @@ public:
      */
     void Finish ();
 
+    /**
+     * \brief Whether the calling thread is a BackgroundThread worker.
+     */
+    [[nodiscard]] static bool isWorkThread () noexcept;
+
 private:
     void do_job ();
 

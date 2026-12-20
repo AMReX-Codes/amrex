@@ -1668,32 +1668,11 @@ public:
     void CMD_local_setVal_gpu (value_type x, const CommMetaData& thecmd, int scomp, int ncomp);
     void CMD_remote_setVal_gpu (value_type x, const CommMetaData& thecmd, int scomp, int ncomp);
 
-#if defined(__CUDACC__)
-
-    void FB_local_copy_cuda_graph_1 (const FB& TheFB, int scomp, int ncomp);
-    void FB_local_copy_cuda_graph_n (const FB& TheFB, int scomp, int ncomp);
-
-#endif
 #endif
 
 #ifdef AMREX_USE_MPI
 
 #ifdef AMREX_USE_GPU
-#if defined(__CUDACC__)
-
-    void FB_pack_send_buffer_cuda_graph (const FB& TheFB, int scomp, int ncomp,
-                                         Vector<char*>& send_data,
-                                         Vector<std::size_t> const& send_size,
-                                         Vector<const CopyComTagsContainer*> const& send_cctc);
-
-    void FB_unpack_recv_buffer_cuda_graph (const FB& TheFB, int dcomp, int ncomp,
-                                           Vector<char*> const& recv_data,
-                                           Vector<std::size_t> const& recv_size,
-                                           Vector<const CopyComTagsContainer*> const& recv_cctc,
-                                           bool is_thread_safe);
-
-#endif
-
     template <typename BUF = value_type>
     static void pack_send_buffer_gpu (FabArray<FAB> const& src, int scomp, int ncomp,
                                       Vector<char*> const& send_data,
@@ -2885,7 +2864,7 @@ FabArray<FAB>::setBndry (value_type val,
             } else {
                 using Tag = Array4BoxTag<value_type>;
                 Vector<Tag> tags;
-                for (MFIter mfi(*this); mfi.isValid(); ++mfi) {
+                for (MFIter mfi(*this, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                     Box const& vbx = mfi.validbox();
                     auto const& a = this->array(mfi);
 
@@ -4104,6 +4083,8 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
 {
     BL_PROFILE("FabArray::BuildMask()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     int ncomp = this->nComp();
     const IntVect& ngrow = this->nGrowVect();
 
@@ -4131,7 +4112,6 @@ FabArray<FAB>::BuildMask (const Box& phys_domain, const Periodicity& period,
                 fab(i,j,k,n) = physbnd;
             }
         });
-        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {

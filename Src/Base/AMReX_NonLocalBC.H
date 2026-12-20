@@ -822,6 +822,11 @@ requires (IsDataPacking<DataPacking, FAB>::value)
 ParallelCopy_nowait (NoLocalCopy, FabArray<FAB>& dest, const FabArray<FAB>& src,
                      const FabArrayBase::CommMetaData& cmd, const DataPacking& data_packing)
 {
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
     CommHandler handler{};
     if (ParallelContext::NProcsSub() == 1) {
         return handler;
@@ -847,6 +852,11 @@ ParallelCopy_nowait (NoLocalCopy, FabArray<FAB>& dest, const FabArray<FAB>& src,
 #else
 CommHandler ParallelCopy_nowait (NoLocalCopy, FabArray<FAB>&, const FabArray<FAB>&,
                                  const FabArrayBase::CommMetaData&, const DataPacking&) {
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the caller's host copies wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
     return CommHandler{};
 }
 #endif
@@ -1012,6 +1022,12 @@ ParallelCopy_alltoallv (FabArray<FAB>& dest, const FabArray<FAB>& src,
 {
     if (dest.empty()) { return; }
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
 #ifdef AMREX_USE_MPI
     if (comm == MPI_COMM_NULL) { comm = ParallelContext::CommunicatorSub(); }
     int nprocs_comm;
@@ -1112,6 +1128,12 @@ ParallelCopy_alltoall (FabArray<FAB>& dest, const FabArray<FAB>& src,
                        MPI_Comm comm = MPI_COMM_NULL)
 {
     if (dest.empty()) { return; }
+
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
 
 #ifdef AMREX_USE_MPI
     if (comm == MPI_COMM_NULL) { comm = ParallelContext::CommunicatorSub(); }

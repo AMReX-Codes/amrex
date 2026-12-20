@@ -644,12 +644,6 @@ public:
         bool         m_multi_ghost = false;
         Array<bool,AMREX_SPACEDIM> m_face_ghost_src{};
         //
-#if defined(__CUDACC__) && defined (AMREX_USE_CUDA)
-        CudaGraph<CopyMemory> m_localCopy;
-        CudaGraph<CopyMemory> m_copyToBuffer;
-        CudaGraph<CopyMemory> m_copyFromBuffer;
-#endif
-        //
         [[nodiscard]] Long bytes () const;
     private:
         void define_fb (const FabArrayBase& fa);
@@ -981,6 +975,9 @@ namespace detail {
 
         [[nodiscard]] void* alloc (std::size_t sz) override;
         void free (void* pt) override;
+#ifdef AMREX_USE_GPU
+        void streamOrderedFree (void* pt, gpuStream_t stream) override;
+#endif
 
         // isDeviceAccessible and isHostAccessible can both be true.
         [[nodiscard]] bool isDeviceAccessible () const override;

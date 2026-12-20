@@ -5,6 +5,7 @@
 #include <AMReX_SArena.H>
 
 #include <AMReX.H>
+#include <AMReX_BackgroundThread.H>
 #include <AMReX_BLProfiler.H>
 #include <AMReX_IParser.H>
 #include <AMReX_Print.H>
@@ -141,7 +142,14 @@ Arena::streamOrderedFree (void* pt, gpuStream_t stream)
     amrex::ignore_unused(stream);
 
     if (!isStreamOrderedArena()) {
-        free(pt);
+        // A background thread is not part of the main thread's no-sync
+        // region, and must not read that thread's flag.
+        if (!BackgroundThread::isWorkThread() && Gpu::inNoSyncRegion()) {
+            // Kernels that use the data may still be queued.
+            Gpu::freeAsync(this, pt);
+        } else {
+            free(pt);
+        }
     } else {
         amrex::Abort("Arena::streamOrderedFree: arena reports stream-ordered semantics "
                      "but does not override streamOrderedFree.");

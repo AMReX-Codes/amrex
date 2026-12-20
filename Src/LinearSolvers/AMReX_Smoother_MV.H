@@ -94,7 +94,7 @@ public:
                         });
             }
         }
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     }
 
 private:
@@ -265,7 +265,7 @@ public:
                 rho_old = rho;
             }
         }
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     }
 
 private:

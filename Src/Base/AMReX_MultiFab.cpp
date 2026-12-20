@@ -1243,6 +1243,8 @@ MultiFab::norm2 (int comp, const Periodicity& period) const
 
     Real nm2 = Real(0.0);
 
+    // No sync at the end: the reduction below waits for the GPU.
+    [[maybe_unused]] Gpu::StreamOrderedRegion stream_ordered{};
     auto mask = OverlapMask(period);
 
 #ifdef AMREX_USE_GPU
@@ -1326,6 +1328,8 @@ MultiFab::norm1 (int comp, const Periodicity& period, bool ignore_covered ) cons
 {
     amrex::ignore_unused(ignore_covered);
 
+    // No sync at the end: the reduction below waits for the GPU.
+    [[maybe_unused]] Gpu::StreamOrderedRegion stream_ordered{};
     MultiFab tmpmf(this->boxArray(), this->DistributionMap(), 1, 0,
                    MFInfo(), this->Factory());
 
@@ -1484,6 +1488,8 @@ MultiFab::sum_unique (int comp,
         return this->sum(comp, local);
     }
 
+    // No sync at the end: the reduction below waits for the GPU.
+    [[maybe_unused]] Gpu::StreamOrderedRegion stream_ordered{};
     // Owner is the grid with the lowest grid number containing the data
     std::unique_ptr<iMultiFab> owner_mask = OwnerMask(period);
 
@@ -1543,6 +1549,8 @@ MultiFab::sum_unique (Box const& region, int comp, bool local) const
         return this->sum(region, comp, local);
     }
 
+    // No sync at the end: the reduction below waits for the GPU.
+    [[maybe_unused]] Gpu::StreamOrderedRegion stream_ordered{};
     // Owner is the grid with the lowest grid number containing the data
     std::unique_ptr<iMultiFab> owner_mask = OwnerMask();
 
@@ -1689,6 +1697,8 @@ MultiFab::OverlapMask (const Periodicity& period) const
 {
     BL_PROFILE("MultiFab::OverlapMask()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const BoxArray& ba = boxArray();
     const DistributionMapping& dm = DistributionMap();
 
@@ -1745,7 +1755,6 @@ MultiFab::OverlapMask (const Periodicity& period) const
         Real* ptr = tag.dfab.ptr(i,j,k,n);
         Gpu::Atomic::AddNoRet(ptr, Real(1.0));
     });
-    Gpu::streamSyncUnlessNoSync();
 #endif
 
     return p;
@@ -1763,13 +1772,10 @@ MultiFab::AverageSync (const Periodicity& period)
     BL_PROFILE("MultiFab::AverageSync()");
 
     if (ixType().cellCentered()) { return; }
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     auto wgt = this->OverlapMask(period);
     wgt->invert(1.0, 0, 1);
     this->WeightedSync(*wgt, period);
-#ifdef AMREX_USE_GPU
-    // wgt is about to be freed
-    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
-#endif
 }
 
 void
@@ -1778,6 +1784,8 @@ MultiFab::WeightedSync (const MultiFab& wgt, const Periodicity& period)
     BL_PROFILE("MultiFab::WeightedSync()");
 
     if (ixType().cellCentered()) { return; }
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     const int ncomp = nComp();
     for (int comp = 0; comp < ncomp; ++comp)

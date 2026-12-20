@@ -1966,17 +1966,21 @@ exiting.  A variant, :cpp:`Gpu::SyncAtExitOnly`, additionally synchronizes
 the GPU streams when the scope is exited, unless the enclosing code is
 already inside a :cpp:`Gpu::NoSyncRegion`.  This is convenient for functions
 that want to skip the implicit synchronizations internally but return with
-all their GPU work completed.  For example, :cpp:`MLMG::solve` uses it
-together with :cpp:`Gpu::StreamOrderedRegion` (described below) by default
-for AMReX's own linear operators (see :cpp:`MLMG::setNoGpuSync`).
+all their GPU work completed.  For example, :cpp:`MLMG::solve` uses
+:cpp:`Gpu::DeferredSyncRegion` (described below), which combines it with
+:cpp:`Gpu::StreamOrderedRegion`, by default for AMReX's own linear operators
+(see :cpp:`MLMG::setNoGpuSync`).
 
 Inside a no-sync region, all GPU work should be launched on a single stream
 (e.g., by also using :cpp:`Gpu::SingleStreamRegion`) unless the ordering
-between streams is managed explicitly.  Temporary :cpp:`MultiFab`\ s and
-:cpp:`FArrayBox`\ es that are created and destroyed inside the region should
-be allocated from :cpp:`The_Async_Arena()` (e.g., with
-:cpp:`MFInfo().SetArena(The_Async_Arena())`), which releases their device
-memory in a stream-ordered fashion.  Memory freed to an ordinary arena, such
+between streams is managed explicitly.  When a :cpp:`MultiFab` or
+:cpp:`FArrayBox` is destroyed inside the region, its data are released in a
+stream-ordered fashion, whatever arena they were allocated from.  Such a
+temporary can therefore go out of scope while kernels using it are still
+queued on the current stream.  Other device memory that is allocated and
+freed inside the region should come from :cpp:`The_Async_Arena()` or be
+released with :cpp:`Gpu::freeAsync`.  Memory freed directly to an ordinary
+arena, such
 as :cpp:`The_Arena()`, may be returned to the system (e.g., when the arena
 is under pressure or :cpp:`amrex.the_arena_release_threshold` is small)
 while kernels using it are still queued on the stream.  Whether that is
@@ -2024,10 +2028,9 @@ that work itself.
      Real s = mf2.sum(0); // the host waits here, for the reduction's result
    }
 
-The memory rules above still apply: temporaries created and destroyed
-inside the region should come from :cpp:`The_Async_Arena()` or be released
-with :cpp:`Gpu::freeAsync` (e.g., through an :cpp:`Elixir`).  Such memory
-is released once the GPU work queued before the free has completed.
+The memory rules above still apply.  Memory that is freed in a
+stream-ordered fashion is released once the GPU work queued before the free
+has completed.
 Outside the region, a stream with more than 100 pending frees makes the
 host wait for it; inside the region, the pending frees are instead
 released when an event recorded after their work has completed.
