@@ -430,6 +430,7 @@ requires (std::is_convertible_v<typename AMF::value_type, typename MF::value_typ
 void
 MLABecLaplacianT<MF>::setACoeffs (int amrlev, const AMF& alpha)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     AMREX_ASSERT_WITH_MESSAGE(alpha.nComp() == 1,
                               "MLABecLaplacian::setACoeffs: alpha is supposed to be single component.");
     m_a_coeffs[amrlev][0].LocalCopy(alpha, 0, 0, 1, IntVect(0));
@@ -445,6 +446,7 @@ requires (std::is_convertible_v<T, typename MF::value_type>)
 void
 MLABecLaplacianT<MF>::setACoeffs (int amrlev, T alpha)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     m_a_coeffs[amrlev][0].setVal(RT(alpha));
     m_a_metric_applied[amrlev] = 0;
     m_needs_update = true;
@@ -460,6 +462,7 @@ void
 MLABecLaplacianT<MF>::setBCoeffs (int amrlev,
                                   const Array<AMF const*,AMREX_SPACEDIM>& beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = this->getNComp();
     AMREX_ASSERT(beta[0]->nComp() == 1 || beta[0]->nComp() == ncomp);
     if (beta[0]->nComp() == ncomp) {
@@ -486,7 +489,7 @@ requires (std::is_convertible_v<T, typename MF::value_type>)
 void
 MLABecLaplacianT<MF>::setBCoeffs (int amrlev, T beta)
 {
-    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         m_b_coeffs[amrlev][0][idim].setVal(RT(beta));
     }
@@ -501,7 +504,7 @@ requires (std::is_convertible_v<T, typename MF::value_type>)
 void
 MLABecLaplacianT<MF>::setBCoeffs (int amrlev, Vector<T> const& beta)
 {
-    [[maybe_unused]] Gpu::SyncAtExitOnly no_sync{};
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = this->getNComp();
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         for (int icomp = 0; icomp < ncomp; ++icomp) {

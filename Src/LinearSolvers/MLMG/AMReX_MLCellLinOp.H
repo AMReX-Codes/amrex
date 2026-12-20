@@ -964,6 +964,7 @@ void
 MLCellLinOpT<MF>::setLevelBC (int amrlev, const MF* a_levelbcdata, const MF* robinbc_a,
                               const MF* robinbc_b, const MF* robinbc_f)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     BL_PROFILE("MLCellLinOp::setLevelBC()");
 
     AMREX_ALWAYS_ASSERT(amrlev >= 0 && amrlev < this->m_num_amr_levels);

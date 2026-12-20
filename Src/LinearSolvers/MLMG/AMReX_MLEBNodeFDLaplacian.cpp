@@ -408,6 +408,7 @@ MLEBNodeFDLaplacian::anisotropicCoarseningCellSize (Geometry const& geom) const
 void
 MLEBNodeFDLaplacian::setSigma (int amrlev, MultiFab const& a_sigma)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     m_needs_update = true;
     m_has_sigma_mf = true;
     m_sigma_mf[amrlev] = std::make_unique<MultiFab>

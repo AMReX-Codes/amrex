@@ -446,14 +446,16 @@ public:
     void setNSolveGridSize (int s) noexcept { nsolve_grid_size = s; }
 
     /**
-     * \brief Control implicit GPU synchronization inside solve().
+     * \brief Control implicit GPU synchronization inside solve() and the
+     * other functions that run the operator (apply(), applyPrecond(),
+     * compResidual(), getFluxes(), getGradSolution(), getEBFluxes()).
      *
      * When enabled and the operator supports it
-     * (MLLinOp::supportsNoGpuSync(), true for AMReX's operators), solve()
-     * runs in a Gpu::StreamOrderedRegion: MFIter loops still use multiple
-     * GPU streams, but the host does not wait for the GPU at the end of each
-     * loop.  The GPU streams are synchronized once when solve() returns,
-     * unless the caller is already in a Gpu::NoSyncRegion.  If the operator
+     * (MLLinOp::supportsNoGpuSync(), true for AMReX's operators), these
+     * functions run in a Gpu::StreamOrderedRegion: MFIter loops still use
+     * multiple GPU streams, but the host does not wait for the GPU at the end
+     * of each loop.  The GPU streams are synchronized once when the function
+     * returns, unless the caller is already in a Gpu::NoSyncRegion.  If the operator
      * does not support it, an explicit setNoGpuSync(true) has no effect and
      * the first solve() says so when verbose >= 1.
      *
@@ -1326,6 +1328,8 @@ void
 MLMGT<MF>::getGradSolution (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_grad_sol, Location a_loc)
 {
     BL_PROFILE("MLMG::getGradSolution()");
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
     for (int alev = 0; alev <= finest_amr_lev; ++alev) {
         if constexpr (std::is_same<AMF,MF>()) {
             linop.compGrad(alev, a_grad_sol[alev], sol[alev], a_loc);
@@ -1360,6 +1364,8 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
     if (!linop.isCellCentered()) {
         amrex::Abort("Calling wrong getFluxes for nodal solver");
     }
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
 
     AMREX_ASSERT(sol.size() == a_flux.size());
 
@@ -1398,6 +1404,8 @@ MLMGT<MF>::getFluxes (const Vector<Array<AMF*,AMREX_SPACEDIM> >& a_flux,
                       const Vector<AMF*>& a_sol, Location a_loc)
 {
     BL_PROFILE("MLMG::getFluxes()");
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
 
     if (!linop.isCellCentered()) {
        amrex::Abort("Calling wrong getFluxes for nodal solver");
@@ -1438,6 +1446,8 @@ template <typename AMF>
 void
 MLMGT<MF>::getFluxes (const Vector<AMF*> & a_flux, Location a_loc)
 {
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
     AMREX_ASSERT(sol.size() == a_flux.size());
     if constexpr (std::is_same<AMF,MF>()) {
         getFluxes(a_flux, GetVecOfPtrs(sol), a_loc);
@@ -1468,6 +1478,8 @@ void
 MLMGT<MF>::getFluxes (const Vector<AMF*> & a_flux,
                       const Vector<AMF*>& a_sol, Location /*a_loc*/)
 {
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
     AMREX_ASSERT(nComp(*a_flux[0]) >= AMREX_SPACEDIM);
 
     if constexpr (! std::is_same<AMF,MF>()) {
@@ -1548,6 +1560,8 @@ void
 MLMGT<MF>::getEBFluxes (const Vector<MF*>& a_eb_flux, const Vector<MF*>& a_sol)
 {
     BL_PROFILE("MLMG::getEBFluxes()");
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
 
     if (!linop.isCellCentered()) {
        amrex::Abort("getEBFluxes is for cell-centered only");
@@ -1563,6 +1577,8 @@ MLMGT<MF>::compResidual (const Vector<MF*>& a_res, const Vector<MF*>& a_sol,
                          const Vector<MF const*>& a_rhs)
 {
     BL_PROFILE("MLMG::compResidual()");
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
 
     IntVect ng_sol(1);
     if (linop.hasHiddenDimension()) { ng_sol[linop.hiddenDirection()] = 0; }
@@ -1633,6 +1649,8 @@ void
 MLMGT<MF>::apply (const Vector<MF*>& out, const Vector<MF*>& a_in)
 {
     BL_PROFILE("MLMG::apply()");
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
 
     Vector<MF*> in(namrlevs);
     Vector<MF> in_raii(namrlevs);
@@ -1713,6 +1731,8 @@ template <typename MF>
 void
 MLMGT<MF>::applyPrecond (const Vector<MF*>& out, const Vector<MF*>& in)
 {
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
     precond_mode = true;
     linop.beginPrecondBC();
     if (namrlevs == 1 && linop.isCellCentered() && nGrowVect(*in[0]) == ngSol()) {
@@ -1968,6 +1988,8 @@ template <typename MF>
 void
 MLMGT<MF>::preparePrecond ()
 {
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) { deferred_sync.emplace(); }
     prepareLinOp();
     linop.preparePrecond();
 }

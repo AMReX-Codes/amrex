@@ -309,6 +309,7 @@ requires (std::is_convertible_v<typename AMF::value_type, typename MF::value_typ
 void
 MLTensorOpT<MF>::setBulkViscosity (int amrlev, const Array<AMF const*,AMREX_SPACEDIM>& kappa)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         m_kappa[amrlev][0][idim].LocalCopy(*kappa[idim], 0, 0, 1, IntVect(0));
     }
@@ -323,6 +324,7 @@ requires (std::is_convertible_v<typename AMF::value_type, typename MF::value_typ
 void
 MLTensorOpT<MF>::setMappingFactors (int amrlev, const Array<AMF const*,AMREX_SPACEDIM>& fac)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     if (m_mapfac.empty()) { m_mapfac.resize(this->NAMRLevels()); }
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         AMREX_ALWAYS_ASSERT(fac[idim]->nComp() >= AMREX_SPACEDIM);

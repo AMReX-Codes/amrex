@@ -808,6 +808,7 @@ template <typename MF>
 void
 MLNodeLaplacianT<MF>::updateVelocity (const Vector<MF*>& vel, const Vector<MF const*>& sol) const
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 #if (AMREX_SPACEDIM == 2)
     bool is_rz = m_is_rz;
 #endif
@@ -1154,6 +1155,7 @@ MLNodeLaplacianT<MF>::compRHS (const Vector<MF*>& rhs, const Vector<MF*>& vel,  
                                const Vector<const MF*>& rhnd,
                                const Vector<MF*>& a_rhcc)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 #if (AMREX_SPACEDIM == 1)
     amrex::ignore_unused(rhs,vel,rhnd,a_rhcc);
     amrex::Abort("MLNodeLaplacian::compRHS: 1D not supported");

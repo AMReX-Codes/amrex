@@ -18,6 +18,7 @@ MLNodeLaplacianT<MF>::compSyncResidualCoarse (MF& sync_resid, const MF& a_phi,
                                               const MF& vold, const MF* rhcc,
                                               const BoxArray& fine_grids, const IntVect& ref_ratio)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     BL_PROFILE("MLNodeLaplacian::SyncResCrse()");
 
 #if (AMREX_SPACEDIM == 1)
@@ -416,6 +417,7 @@ void
 MLNodeLaplacianT<MF>::compSyncResidualFine (MF& sync_resid, const MF& phi, const MF& vold,
                                             const MF* rhcc)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     BL_PROFILE("MLNodeLaplacian::SyncResFine()");
 
 #if (AMREX_SPACEDIM == 1)
