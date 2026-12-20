@@ -1443,9 +1443,14 @@ void SpMatrix<T,Allocator>::finishComm_mv (AlgVector<T,AllocT>& y)
                                    mpi_statuses.data()));
     }
 
-    Gpu::streamSynchronize();
+    if (Gpu::inNoSyncRegion()) {
+        // The unpack kernel may still read the receive buffer.
+        Gpu::freeAsync(The_Comms_Arena(), m_comm_mv.recv_buffer);
+    } else {
+        Gpu::streamSynchronize();
+        The_Comms_Arena()->free(m_comm_mv.recv_buffer);
+    }
     The_Comms_Arena()->free(m_comm_mv.send_buffer);
-    The_Comms_Arena()->free(m_comm_mv.recv_buffer);
     m_comm_mv.send_reqs.clear();
     m_comm_mv.recv_reqs.clear();
 #endif

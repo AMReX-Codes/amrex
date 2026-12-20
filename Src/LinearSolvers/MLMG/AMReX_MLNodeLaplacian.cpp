@@ -886,7 +886,7 @@ MLNodeLaplacianT<MF>::interpCoarseFineSolution (int famrlev, MF& fine_sol,
         }
         f[bno](i,j,k,n) = t[bno](i,j,k,n);
     });
-    Gpu::streamSynchronize();
+    Gpu::streamSyncUnlessNoSync();
 }
 
 template <typename MF>

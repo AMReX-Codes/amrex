@@ -985,8 +985,12 @@ T InclusiveSum (N n, T const* in, T * out, RetSum a_ret_sum = retSum)
     if (a_ret_sum) {
         Gpu::dtoh_memcpy_async(&totalsum, out+(n-1), sizeof(T));
     }
-    Gpu::streamSynchronize();
-    The_Arena()->free(d_temp);
+    if (a_ret_sum || !Gpu::inNoSyncRegion()) {
+        Gpu::streamSynchronize();
+        The_Arena()->free(d_temp);
+    } else {
+        Gpu::freeAsync(The_Arena(), d_temp);
+    }
     AMREX_GPU_ERROR_CHECK();
     return totalsum;
 #elif defined(AMREX_USE_HIP)
@@ -1001,8 +1005,12 @@ T InclusiveSum (N n, T const* in, T * out, RetSum a_ret_sum = retSum)
     if (a_ret_sum) {
         Gpu::dtoh_memcpy_async(&totalsum, out+(n-1), sizeof(T));
     }
-    Gpu::streamSynchronize();
-    The_Arena()->free(d_temp);
+    if (a_ret_sum || !Gpu::inNoSyncRegion()) {
+        Gpu::streamSynchronize();
+        The_Arena()->free(d_temp);
+    } else {
+        Gpu::freeAsync(The_Arena(), d_temp);
+    }
     AMREX_GPU_ERROR_CHECK();
     return totalsum;
 #elif defined(AMREX_USE_SYCL) && defined(AMREX_USE_ONEDPL)
@@ -1061,8 +1069,12 @@ T ExclusiveSum (N n, T const* in, T * out, RetSum a_ret_sum = retSum)
     if (a_ret_sum) {
         Gpu::dtoh_memcpy_async(&out_last, out+(n-1), sizeof(T));
     }
-    Gpu::streamSynchronize();
-    The_Arena()->free(d_temp);
+    if (a_ret_sum || !Gpu::inNoSyncRegion()) {
+        Gpu::streamSynchronize();
+        The_Arena()->free(d_temp);
+    } else {
+        Gpu::freeAsync(The_Arena(), d_temp);
+    }
     AMREX_GPU_ERROR_CHECK();
     return in_last+out_last;
 #elif defined(AMREX_USE_HIP)
@@ -1081,8 +1093,12 @@ T ExclusiveSum (N n, T const* in, T * out, RetSum a_ret_sum = retSum)
     if (a_ret_sum) {
         Gpu::dtoh_memcpy_async(&out_last, out+(n-1), sizeof(T));
     }
-    Gpu::streamSynchronize();
-    The_Arena()->free(d_temp);
+    if (a_ret_sum || !Gpu::inNoSyncRegion()) {
+        Gpu::streamSynchronize();
+        The_Arena()->free(d_temp);
+    } else {
+        Gpu::freeAsync(The_Arena(), d_temp);
+    }
     AMREX_GPU_ERROR_CHECK();
     return in_last+out_last;
 #elif defined(AMREX_USE_SYCL) && defined(AMREX_USE_ONEDPL)

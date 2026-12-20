@@ -569,7 +569,7 @@ public: // NOLINT
         T const mean = x.sum() / T(x.partition().numGlobalRows());
         auto* AMREX_RESTRICT px = x.data();
         ParallelForOMP(x.numLocalRows(), [=] AMREX_GPU_DEVICE (Long i) noexcept { px[i] -= mean; });
-        Gpu::streamSynchronize();
+        Gpu::streamSyncUnlessNoSync();
     }
 
     //! Classical direct interpolation.

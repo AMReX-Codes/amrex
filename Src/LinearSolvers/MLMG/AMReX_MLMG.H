@@ -920,15 +920,13 @@ MLMGT<MF>::solve (const Vector<AMF*>& a_sol, const Vector<AMF const*>& a_rhs,
     BL_PROFILE("MLMG::solve()");
 
     // With setNoGpuSync(true) (the default) and an operator that supports
-    // it, run the whole solve in a stream-ordered region.  The RAII objects
-    // restore the previous state (also when an exception is thrown), and
-    // SyncAtExitOnly synchronizes the GPU streams on exit unless the caller
-    // was already in a NoSync region.  no_sync_region is destroyed last.
-    std::optional<Gpu::SyncAtExitOnly> no_sync_region;
-    std::optional<Gpu::StreamOrderedRegion> stream_ordered_region;
+    // it, run the whole solve in a stream-ordered region.  The RAII object
+    // restores the previous state (also when an exception is thrown), and
+    // synchronizes the GPU streams on exit unless the caller was already in
+    // a NoSync region.
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync_region;
     if (do_no_sync_gpu.value_or(true) && linop.supportsNoGpuSync()) {
-        no_sync_region.emplace();
-        stream_ordered_region.emplace();
+        deferred_sync_region.emplace();
     }
 #ifdef AMREX_USE_GPU
     else if (do_no_sync_gpu.value_or(false) && (verbose >= 1) && !no_sync_gpu_msg_printed) {

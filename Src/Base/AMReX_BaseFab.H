@@ -178,12 +178,6 @@ placementDelete (T* const ptr, Long n, RunOn run_on = RunOn::Device)
         {
             (ptr+i)->~T();
         });
-#ifdef AMREX_USE_GPU
-        if (run_on == RunOn::Device && Gpu::inLaunchRegion()) {
-            // The memory may be freed right after this returns.
-            Gpu::streamSynchronize();
-        }
-#endif
     }
 }
 
@@ -1876,6 +1870,11 @@ BaseFab<T>::clear ()
                             this->arena()->isDeviceAccessible() ? RunOn::Device : RunOn::Host);
 
 #ifdef AMREX_USE_GPU
+            if constexpr (!std::is_trivially_destructible_v<T>) {
+                if (this->arena()->isDeviceAccessible() && Gpu::inLaunchRegion()) {
+                    Gpu::streamSynchronize(); // The destructors may still be running.
+                }
+            }
             this->arena()->streamOrderedFree(this->dptr, alloc_stream);
 #else
             this->free(this->dptr);
