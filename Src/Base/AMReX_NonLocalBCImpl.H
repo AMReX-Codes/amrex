@@ -678,6 +678,12 @@ Comm_nowait (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData
                                      (std::is_same_v<Proj,MapComponents<Identity>>) || scomp == 0,
                                      "NonLocalBC: scomp must be 0 unless the projection is Identity");
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
+
 #ifdef AMREX_USE_MPI
     if (ParallelContext::NProcsSub() == 1)
 #endif
