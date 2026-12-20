@@ -190,7 +190,6 @@ fab_to_fab (Vector<Array4CopyTag<T0, T1> > const& copy_tags, int scomp, int dcom
     {
         fab_to_fab_other(tags, scomp, dcomp, ncomp, std::forward<F>(f));
     }
-    Gpu::streamSynchronize(); // masks are temporaries
 }
 
 template <typename T0, typename T1>
@@ -354,7 +353,12 @@ void deterministic_fab_to_fab (Vector<Array4CopyTag<T0,T1>> const& a_tags, int s
             }
         }
     });
-    Gpu::streamSynchronize();
+
+    // No wait here. The GPU may still be using the vectors.
+    h_tags.free_async();
+    h_ntags.free_async();
+    d_tags.free_async();
+    d_ntags.free_async();
 }
 
 template <typename B, typename V, typename TT>
@@ -608,7 +612,7 @@ FabArray<FAB>::FB_local_copy_gpu (const FB& TheFB, int scomp, int ncomp)
                          .offset = (tag.sbox.smallEnd()-tag.dbox.smallEnd()).dim3()});
 
             if (!maskfabs[li].isAllocated()) {
-                maskfabs[li].resize(this->atLocalIdx(li).box());
+                maskfabs[li] = BaseFab<int>(this->atLocalIdx(li).box(), 1, The_Async_Arena());
                 masks_unique.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});
             }
             masks.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});
@@ -679,13 +683,8 @@ FabArray<FAB>::FB_local_add_gpu (const FB& TheFB, int scomp, int ncomp, bool det
         ((void)0);
     }
 
-    // The deterministic sum always synchronizes the stream.
-    if (Gpu::inNoSyncRegion() && !use_deterministic) {
-        Gpu::freeAsync(The_Arena(), src_buf);
-    } else {
-        Gpu::streamSynchronize();
-        The_Arena()->free(src_buf);
-    }
+    // No sync here. The callers do that.
+    Gpu::freeAsync(The_Arena(), src_buf);
 }
 
 template <class FAB>
@@ -968,7 +967,10 @@ FabArray<FAB>::unpack_recv_buffer_gpu (FabArray<FAB>& dst, int dcomp, int ncomp,
         using TagType = CommRecvBufTag<value_type>;
         auto* tv = dst.template get_recv_copy_tag_vector<BUF>
             (recv_data, recv_size, recv_cctc, ncomp, id);
-        if (tv == nullptr) { return; }
+        if (tv == nullptr) {
+            Gpu::streamSyncUnlessNoSync();
+            return;
+        }
 
         char* pbuffer = recv_data[0];
 
@@ -1007,8 +1009,6 @@ FabArray<FAB>::unpack_recv_buffer_gpu (FabArray<FAB>& dst, int dcomp, int ncomp,
                     (pbuffer, *tv, dcomp, ncomp);
             }
         }
-        // In a no-sync region the caller frees the buffer in stream order.
-        Gpu::streamSyncUnlessNoSync();
     }
     else
     {
@@ -1042,7 +1042,7 @@ FabArray<FAB>::unpack_recv_buffer_gpu (FabArray<FAB>& dst, int dcomp, int ncomp,
                     dptr += tag.dbox.numPts() * ncomp * sizeof(BUF);
 
                     if (!maskfabs[li].isAllocated()) {
-                        maskfabs[li].resize(dst.atLocalIdx(li).box());
+                        maskfabs[li] = BaseFab<int>(dst.atLocalIdx(li).box(), 1, The_Async_Arena());
                         masks_unique.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});
                     }
                     masks.emplace_back(Array4Tag<int>{.dfab = maskfabs[li].array()});
@@ -1067,9 +1067,10 @@ FabArray<FAB>::unpack_recv_buffer_gpu (FabArray<FAB>& dst, int dcomp, int ncomp,
             detail::fab_to_fab_atomic_add<value_type, BUF>(
                 recv_copy_tags, 0, dcomp, ncomp, masks);
         }
-
-        // There is Gpu::streamSynchronize in fab_to_fab.
     }
+
+    // In a no-sync region the caller frees the buffer in stream order.
+    Gpu::streamSyncUnlessNoSync();
 }
 
 #endif /* AMREX_USE_GPU */
