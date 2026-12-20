@@ -44,6 +44,7 @@ public:
      *
      * \p a_sol on entry is always the initial guess;
      * GMRES::setInitialGuessNonzero has no effect here.
+     * MLMG::setNoGpuSync applies to this solve as it does to MLMG::solve.
      *
      * \param a_sol     unknowns, i.e., x in A x = b.
      * \param a_rhs     RHS, i.e., b in A x = b.
@@ -294,6 +295,11 @@ void GMRESMLMGT<MF>::solve (MF& a_sol, MF const& a_rhs, RT a_tol_rel, RT a_tol_a
 template <typename MF>
 void GMRESMLMGT<MF>::solve (Vector<MF*> const& a_sol, Vector<MF const*> const& a_rhs, RT a_tol_rel, RT a_tol_abs)
 {
+    // As in MLMG::solve
+    std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+    if (m_mlmg->do_no_sync_gpu.value_or(true) && m_linop->supportsNoGpuSync()) {
+        deferred_sync.emplace();
+    }
     m_mlmg->incPrintIdentation();
     // The single precision cycles are not a fixed linear operator; standard
     // GMRES then stalls at single precision while its residual estimate
