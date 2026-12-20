@@ -1966,9 +1966,10 @@ exiting.  A variant, :cpp:`Gpu::SyncAtExitOnly`, additionally synchronizes
 the GPU streams when the scope is exited, unless the enclosing code is
 already inside a :cpp:`Gpu::NoSyncRegion`.  This is convenient for functions
 that want to skip the implicit synchronizations internally but return with
-all their GPU work completed.  For example, :cpp:`MLMG::solve` uses it
-together with :cpp:`Gpu::StreamOrderedRegion` (described below) by default
-for AMReX's own linear operators (see :cpp:`MLMG::setNoGpuSync`).
+all their GPU work completed.  For example, :cpp:`MLMG::solve` uses
+:cpp:`Gpu::DeferredSyncRegion` (described below), which combines it with
+:cpp:`Gpu::StreamOrderedRegion`, by default for AMReX's own linear operators
+(see :cpp:`MLMG::setNoGpuSync`).
 
 Inside a no-sync region, all GPU work should be launched on a single stream
 (e.g., by also using :cpp:`Gpu::SingleStreamRegion`) unless the ordering
