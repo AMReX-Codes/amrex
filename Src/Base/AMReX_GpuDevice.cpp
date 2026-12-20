@@ -140,38 +140,6 @@ std::unique_ptr<sycl::context> Device::sycl_context;
 std::unique_ptr<sycl::device>  Device::sycl_device;
 #endif
 
-namespace {
-
-#if defined(__CUDACC__)
-    AMREX_GPU_GLOBAL void emptyKernel() {}
-#endif
-
-    void InitializeGraph(int graph_size)
-    {
-        amrex::ignore_unused(graph_size);
-
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-
-        BL_PROFILE("InitGraph");
-
-        int streams = Gpu::Device::numGpuStreams();
-        cudaGraphExec_t graphExec{};
-        for (int n=0; n<(graph_size); ++n)
-        {
-            Gpu::Device::startGraphRecording((n == 0), NULL, NULL, 0);
-
-            // ..................
-            Gpu::Device::setStreamIndex(n%streams);
-            emptyKernel<<<1, 1, 0, Gpu::gpuStream()>>>();
-            // ..................
-
-            graphExec = Gpu::Device::stopGraphRecording((n == (graph_size-1)));
-        }
-        AMREX_CUDA_SAFE_CALL(cudaGraphExecDestroy(graphExec));
-#endif
-    }
-}
-
 [[nodiscard]] gpuStream_t&
 StreamManager::getStream () {
     return m_stream;
@@ -997,18 +965,6 @@ Device::initialize_gpu (bool minimal)
     numBlocksOverride.y = (int) ny;
     numBlocksOverride.z = (int) nz;
 
-    // Graph initialization
-    int graph_init = 0;
-    int graph_size = 10000;
-    pp.query("graph_init", graph_init);
-    pp.query("graph_init_nodes", graph_size);
-
-    if (graph_init)
-    {
-        GraphSafeGuard gsg(true);
-        InitializeGraph(graph_size);
-    }
-
 #ifdef AMREX_USE_SYCL
     // max_blocks_per_launch = 100000; // xxxxx SYCL todo
 #else
@@ -1487,118 +1443,6 @@ Device::clearFreeAsyncBuffer () noexcept
     return false;
 #endif
 }
-
-#if defined(__CUDACC__) && defined(AMREX_USE_CUDA)
-
-void
-Device::startGraphRecording(bool first_iter, void* h_ptr, void* d_ptr, size_t sz)
-{
-    if ((first_iter) && inLaunchRegion() && inGraphRegion())
-    {
-        // Uses passed information to do initial async memcpy in graph and
-        //    links dependency to all streams using cudaEvents.
-
-        setStreamIndex(0);
-        cudaStream_t graph_stream = gpuStream();
-        cudaEvent_t memcpy_event = {0};
-        AMREX_CUDA_SAFE_CALL( cudaEventCreate(&memcpy_event, cudaEventDisableTiming) );
-
-        AMREX_CUDA_SAFE_CALL(cudaStreamBeginCapture(graph_stream, cudaStreamCaptureModeGlobal));
-
-        AMREX_CUDA_SAFE_CALL(cudaMemcpyAsync(d_ptr, h_ptr, sz, cudaMemcpyHostToDevice, graph_stream));
-        AMREX_CUDA_SAFE_CALL(cudaEventRecord(memcpy_event, graph_stream));
-
-        // Note: Main graph stream fixed at 0, so i starts at 1.
-        //       Will need more complex logic if this changes.
-        for (int i=1; i<numGpuStreams(); ++i)
-        {
-            setStreamIndex(i);
-            AMREX_CUDA_SAFE_CALL(cudaStreamWaitEvent(gpuStream(), memcpy_event, 0));
-        }
-        setStreamIndex(0);
-
-        AMREX_CUDA_SAFE_CALL( cudaEventDestroy(memcpy_event) );
-    }
-}
-
-cudaGraphExec_t
-Device::stopGraphRecording(bool last_iter)
-{
-    cudaGraphExec_t graphExec{};
-
-    if (last_iter && inLaunchRegion() && inGraphRegion())
-    {
-        // Uses cudaEvents to rejoin the streams, making a single graph.
-        setStreamIndex(0);
-        cudaStream_t graph_stream = gpuStream();
-        cudaEvent_t rejoin_event = {0};
-        AMREX_CUDA_SAFE_CALL( cudaEventCreate(&rejoin_event, cudaEventDisableTiming) );
-
-        // Note: Main graph stream fixed at 0, so i starts at 1.
-        //       Will need more complex logic if this changes.
-        for (int i=1; i<Gpu::Device::numGpuStreams(); ++i)
-        {
-            Gpu::Device::setStreamIndex(i);
-            cudaEventRecord(rejoin_event, gpuStream());
-            cudaStreamWaitEvent(graph_stream, rejoin_event, 0);
-        }
-        Gpu::Device::setStreamIndex(0);
-
-        cudaGraph_t graph;
-        AMREX_CUDA_SAFE_CALL(cudaStreamEndCapture(graph_stream, &graph));
-        graphExec = instantiateGraph(graph);
-
-        AMREX_CUDA_SAFE_CALL( cudaGraphDestroy(graph); );
-        AMREX_CUDA_SAFE_CALL( cudaEventDestroy(rejoin_event) );
-    }
-
-    return graphExec;
-}
-
-cudaGraphExec_t
-Device::instantiateGraph(cudaGraph_t graph)
-{
-    cudaGraphExec_t graphExec;
-
-#ifdef AMREX_DEBUG
-//  Implements cudaGraphInstantiate error logging feature.
-//  Upon error, delays abort until message is output.
-    constexpr int log_size = 1028;
-    char graph_log[log_size];
-    graph_log[0]='\0';
-
-    cudaGraphInstantiate(&graphExec, graph, NULL, &(graph_log[0]), log_size);
-
-    if (graph_log[0] != '\0')
-    {
-        amrex::Print() << graph_log << '\n';
-        AMREX_GPU_ERROR_CHECK();
-    }
-#else
-
-    AMREX_CUDA_SAFE_CALL(cudaGraphInstantiate(&graphExec, graph, NULL, NULL, 0));
-
-#endif
-
-    return graphExec;
-
-}
-
-void
-Device::executeGraph(const cudaGraphExec_t &graphExec, bool synch)
-{
-    if (inLaunchRegion() && inGraphRegion())
-    {
-        setStreamIndex(0);
-        AMREX_CUDA_SAFE_CALL(cudaGraphLaunch(graphExec, cudaStream()));
-        if (synch) {
-            synchronize();
-        }
-        resetStreamIndex();
-    }
-}
-
-#endif
 
 void
 Device::mem_advise_set_preferred (void* p, std::size_t sz, int device)

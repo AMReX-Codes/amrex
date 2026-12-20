@@ -212,19 +212,6 @@ public:
     static void streamWaitStream (gpuStream_t waiter, gpuStream_t waited) noexcept;
 #endif
 
-#if defined(__CUDACC__)
-    /**  Generic graph selection. These should be called by users.  */
-    static void startGraphRecording(bool first_iter, void* h_ptr, void* d_ptr, size_t sz);
-    static cudaGraphExec_t stopGraphRecording(bool last_iter);
-
-    /** Instantiate a created cudaGtaph */
-    static cudaGraphExec_t instantiateGraph(cudaGraph_t graph);
-
-    /** Execute an instantiated cudaGraphExec */
-    static void executeGraph(const cudaGraphExec_t &graphExec, bool synch = true);
-
-#endif
-
     static void mem_advise_set_preferred (void* p, std::size_t sz, int device);
     static void mem_advise_set_readonly (void* p, std::size_t sz);
 
