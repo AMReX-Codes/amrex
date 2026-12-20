@@ -981,6 +981,9 @@ namespace detail {
 
         [[nodiscard]] void* alloc (std::size_t sz) override;
         void free (void* pt) override;
+#ifdef AMREX_USE_GPU
+        void streamOrderedFree (void* pt, gpuStream_t stream) override;
+#endif
 
         // isDeviceAccessible and isHostAccessible can both be true.
         [[nodiscard]] bool isDeviceAccessible () const override;

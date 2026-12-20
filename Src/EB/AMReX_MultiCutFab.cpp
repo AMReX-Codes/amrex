@@ -149,6 +149,7 @@ MultiCutFab::setVal (Real val)
 void
 MultiCutFab::ParallelCopy (const MultiCutFab& src, int scomp, int dcomp, int ncomp, int sng, int dng, const Periodicity& period)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     // FabArray<CutFab>::ParallelCopy would read and write unallocated CutFabs,
     // so the transfer is done with dense MultiFabs.
     MultiFab dstmf = ToMultiFab(0._rt, 0._rt);
@@ -170,11 +171,6 @@ MultiCutFab::ParallelCopy (const MultiCutFab& src, int scomp, int dcomp, int nco
             });
         }
     }
-
-#ifdef AMREX_USE_GPU
-    // srcmf and dstmf are about to be freed
-    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
-#endif
 }
 
 MultiFab

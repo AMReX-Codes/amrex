@@ -2,6 +2,15 @@
 
 namespace amrex {
 
+namespace {
+    thread_local bool s_is_work_thread = false;
+}
+
+bool BackgroundThread::isWorkThread () noexcept
+{
+    return s_is_work_thread;
+}
+
 BackgroundThread::BackgroundThread ()
 {
     m_thread = std::make_unique<std::thread>(&BackgroundThread::do_job, this);
@@ -18,6 +27,7 @@ BackgroundThread::~BackgroundThread ()
 
 void BackgroundThread::do_job ()
 {
+    s_is_work_thread = true;
     while (true)
     {
         std::unique_lock<std::mutex> lck(m_mutx);
