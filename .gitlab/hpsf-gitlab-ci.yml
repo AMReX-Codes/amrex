@@ -34,6 +34,12 @@ workflow:
 
 .dependency-n-fetch-pr:
   stage: test
+  variables:
+    # Per-test ctest time limit in seconds. The slowest test takes about
+    # 100 s on an idle GPU, so a test that hits this limit is stuck or is
+    # sharing the GPU with another process. Tests that are killed fail, and
+    # the job gets to finish before the 2-hour job limit.
+    AMREX_CTEST_TIMEOUT: "300"
   before_script:
     - apt-get update && apt-get install -y git cmake python3 libopenmpi-dev openmpi-bin
     - |
@@ -76,17 +82,21 @@ Nvidia-H200-single-precision:
     - export OMPI_ALLOW_RUN_AS_ROOT=1
     - export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
+    # Show GPU load before testing: a GPU that another process keeps busy
+    # makes the tests run many times slower.
+    - nvidia-smi || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.
     - |
       status=0
-      ctest -j 4 --test-dir build --output-on-failure || status=$?
+      ctest -j 4 --timeout "$AMREX_CTEST_TIMEOUT" --test-dir build --output-on-failure || status=$?
       if [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then
         CDASH_SOURCE_DIR="$CI_PROJECT_DIR" \
         CDASH_BINARY_DIR="$CI_PROJECT_DIR/build" \
         CDASH_BUILD_NAME="nvidia-h200-cuda-single" \
         CDASH_SITE="hpsf-gitlab" \
+        CDASH_TEST_TIMEOUT="$AMREX_CTEST_TIMEOUT" \
         ctest -S "$CI_PROJECT_DIR/Tools/CTest/submit.cmake" -j 4 || true
       fi
       exit $status
@@ -120,17 +130,21 @@ AMD-MI300A:
     - export OMPI_ALLOW_RUN_AS_ROOT=1
     - export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
+    # Show GPU load before testing: a GPU that another process keeps busy
+    # makes the tests run many times slower.
+    - rocm-smi --showuse --showmemuse --showpids || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.
     - |
       status=0
-      ctest -j 2 --test-dir build --output-on-failure || status=$?
+      ctest -j 2 --timeout "$AMREX_CTEST_TIMEOUT" --test-dir build --output-on-failure || status=$?
       if [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then
         CDASH_SOURCE_DIR="$CI_PROJECT_DIR" \
         CDASH_BINARY_DIR="$CI_PROJECT_DIR/build" \
         CDASH_BUILD_NAME="amd-mi300a-hip" \
         CDASH_SITE="hpsf-gitlab" \
+        CDASH_TEST_TIMEOUT="$AMREX_CTEST_TIMEOUT" \
         ctest -S "$CI_PROJECT_DIR/Tools/CTest/submit.cmake" -j 2 || true
       fi
       exit $status
@@ -159,17 +173,22 @@ Intel-PVC:
           -DAMReX_PARALLEL_LINK_JOBS=8
     - cmake --build build -j 16
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
+    # Show GPU load before testing: a GPU that another process keeps busy
+    # makes the tests run many times slower. xpu-smi may be missing from
+    # the oneAPI image, so this is best effort.
+    - xpu-smi ps || echo "xpu-smi is not available; skipping the GPU status check"
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.
     - |
       status=0
-      ctest -j 4 --test-dir build --output-on-failure || status=$?
+      ctest -j 4 --timeout "$AMREX_CTEST_TIMEOUT" --test-dir build --output-on-failure || status=$?
       if [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then
         CDASH_SOURCE_DIR="$CI_PROJECT_DIR" \
         CDASH_BINARY_DIR="$CI_PROJECT_DIR/build" \
         CDASH_BUILD_NAME="intel-pvc-sycl" \
         CDASH_SITE="hpsf-gitlab" \
+        CDASH_TEST_TIMEOUT="$AMREX_CTEST_TIMEOUT" \
         ctest -S "$CI_PROJECT_DIR/Tools/CTest/submit.cmake" -j 4 || true
       fi
       exit $status

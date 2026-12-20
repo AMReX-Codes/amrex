@@ -13,6 +13,8 @@
 #   CDASH_SITE         where it ran, e.g. hpsf-gitlab
 #   CDASH_TRACK        dashboard track; defaults to Nightly
 #   CDASH_AUTH_TOKEN   bearer token, if the project requires authentication
+#   CDASH_TEST_TIMEOUT per-test time limit in seconds for tests that do not
+#                      set their own TIMEOUT property; CTest's default otherwise
 #
 # The token is passed through the CTest API rather than the --http-header
 # command-line option, which needs CMake 3.29; the GPU images ship 3.28.
@@ -33,6 +35,10 @@ set(CTEST_SITE             "$ENV{CDASH_SITE}")
 set(track "$ENV{CDASH_TRACK}")
 if(NOT track)
     set(track Nightly)
+endif()
+
+if(NOT "$ENV{CDASH_TEST_TIMEOUT}" STREQUAL "")
+    set(CTEST_TEST_TIMEOUT "$ENV{CDASH_TEST_TIMEOUT}")
 endif()
 
 ctest_start("${track}")
