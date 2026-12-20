@@ -106,6 +106,10 @@ void Copier::send (FabArray<FAB> const& mf, int icomp, int ncomp) const
     } else
 #endif
     {
+#ifdef AMREX_USE_GPU
+        // In a no-sync region, wait for GPU work still using the data.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
         mf.pack_send_buffer_cpu(mf, icomp, ncomp, send_data, send_size, send_cctc);
     }
 
@@ -183,6 +187,10 @@ void Copier::recv (FabArray<FAB>& mf, int icomp, int ncomp) const
     } else
 #endif
     {
+#ifdef AMREX_USE_GPU
+        // In a no-sync region, wait for GPU work still using the data.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+#endif
         mf.unpack_recv_buffer_cpu(mf, icomp, ncomp, recv_data, recv_size, recv_cctc,
                                   FabArrayBase::COPY, m_is_thread_safe);
     }
