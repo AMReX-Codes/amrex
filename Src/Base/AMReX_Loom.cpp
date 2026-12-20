@@ -776,9 +776,9 @@ int device_property(hrx_device_property_t property, int fallback) {
 
 }  // namespace
 
-// HRX reports memory, compute units and the maximum workgroup size. It does
-// not report the wavefront size or shared memory, so those, and the limits
-// with no HRX query, describe an MI200-class GCD.
+// HRX reports memory, compute units, the maximum workgroup size, the default
+// wavefront size and the workgroup-local memory capacity. The limits with no
+// HRX query, and the fallbacks, describe an MI200-class GCD.
 void device_properties(DeviceProperties* prop) {
   initialize();
   std::memset(prop, 0, sizeof(*prop));
@@ -788,8 +788,10 @@ void device_properties(DeviceProperties* prop) {
   std::size_t free_bytes = 0, total_bytes = 0;
   memory_info(&free_bytes, &total_bytes);
   prop->totalGlobalMem = total_bytes;
-  prop->sharedMemPerBlock = 65536;
-  prop->warpSize = 64;
+  prop->sharedMemPerBlock = static_cast<std::size_t>(
+      device_property(HRX_DEVICE_PROPERTY_MAX_SHARED_MEMORY, 65536));
+  // Device::Initialize checks this against the compile-time warp size.
+  prop->warpSize = device_property(HRX_DEVICE_PROPERTY_WARP_SIZE, 64);
   prop->maxThreadsPerBlock = device_property(HRX_DEVICE_PROPERTY_MAX_WORKGROUP_SIZE, 1024);
   prop->maxThreadsDim[0] = prop->maxThreadsDim[1] = prop->maxThreadsDim[2] =
       prop->maxThreadsPerBlock;
