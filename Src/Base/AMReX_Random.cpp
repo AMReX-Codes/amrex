@@ -281,18 +281,19 @@ DeallocateRandomSeedDevArray ()
 #ifdef AMREX_USE_GPU
 #ifdef AMREX_USE_SYCL
     if (rand_engine_descr) {
+        Gpu::synchronize(); // queued kernels may still use it
         delete rand_engine_descr;
-        Gpu::streamSynchronize();
         rand_engine_descr = nullptr;
     }
     if (gpu_rand_generator != nullptr) {
+        Gpu::synchronize();
         delete gpu_rand_generator;
-        Gpu::streamSynchronize();
         gpu_rand_generator = nullptr;
     }
 #else
     if (gpu_rand_state != nullptr)
     {
+        Gpu::synchronize(); // queued kernels may still use it
         The_Arena()->free(gpu_rand_state);
         gpu_rand_state = nullptr;
     }

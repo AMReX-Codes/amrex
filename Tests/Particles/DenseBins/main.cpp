@@ -2,6 +2,7 @@
 #include <AMReX_DenseBins.H>
 #include <AMReX_GpuContainers.H>
 #include <AMReX_ParmParse.H>
+#include <AMReX_Reduce.H>
 #include <AMReX_Vector.H>
 
 using namespace amrex;
@@ -13,47 +14,25 @@ void checkAnswer (const amrex::DenseBins<int>& bins)
     const auto* const bins_ptr = bins.binsPtr();
     const auto* const offsets = bins.offsetsPtr();
 
-#ifdef AMREX_USE_GPU
-    amrex::ParallelFor(bins.numItems(), [=] AMREX_GPU_DEVICE (int i) noexcept
+    auto nfail = Reduce::Sum<Long>(std::max(bins.numItems()-1, Long(0)),
+        [=] AMREX_GPU_DEVICE (Long i) -> Long
     {
-        AMREX_ALWAYS_ASSERT(bins_ptr[perm[i]] <= bins_ptr[perm[i+1]]);
+        return (bins_ptr[perm[i]] <= bins_ptr[perm[i+1]]) ? 0 : 1;
     });
-#else
-#ifdef AMREX_USE_OMP
-#pragma omp parallel for
-#endif
-    for (int i = 0; i < bins.numItems()-1; ++i)
-    {
-        AMREX_ALWAYS_ASSERT(bins_ptr[perm[i]] <= bins_ptr[perm[i+1]]);
-    }
-#endif
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(nfail == 0, "DenseBins: items not sorted by bin");
 
-#ifdef AMREX_USE_GPU
-    amrex::ParallelFor(bins.numItems(), [=] AMREX_GPU_DEVICE (int i) noexcept
+    nfail = Reduce::Sum<Long>(bins.numBins(),
+        [=] AMREX_GPU_DEVICE (Long i) -> Long
     {
+        Long r = 0;
         auto start = offsets[i  ];
         auto stop  = offsets[i+1];
-        if (start < stop) {
-            for (auto j = start+1; j < stop; ++j)
-            {
-                AMREX_ALWAYS_ASSERT(bins_ptr[perm[start]] == bins_ptr[perm[j]]);
-            }
+        for (auto j = start+1; j < stop; ++j) {
+            if (bins_ptr[perm[start]] != bins_ptr[perm[j]]) { ++r; }
         }
+        return r;
     });
-#else
-#ifdef AMREX_USE_OMP
-#pragma omp parallel for
-#endif
-    for (int i = 0; i < bins.numBins(); ++i) {
-        auto start = offsets[i  ];
-        auto stop  = offsets[i+1];
-        if (start == stop) { continue; }
-        for (auto j = start+1; j < stop; ++j)
-        {
-            AMREX_ALWAYS_ASSERT(bins_ptr[perm[start]] == bins_ptr[perm[j]]);
-        }
-    }
-#endif
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(nfail == 0, "DenseBins: wrong item in bin");
 }
 
 void testGPU (int nbins, const amrex::Vector<int>& items)

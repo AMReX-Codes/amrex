@@ -764,10 +764,12 @@ partitionParticlesByDest (PTile& ptile, const PLocator& ploc, CellAssignor const
                  (assigned_lev == lev) && (getPID(lev, gid, tid) == pid)));
         });
 
-    return partitionParticles(ptile,
+    int const num_stays = partitionParticles(ptile,
         [=] AMREX_GPU_DEVICE (auto& /* ptd */, int i) -> bool {
             return p_particle_stays[i];
         });
+    particle_stays.free_async(); // still read by queued kernels
+    return num_stays;
 }
 
 template <class PC1, class PC2>

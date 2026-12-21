@@ -55,6 +55,7 @@ void testLayout ()
         auto&& p = particles[i];
         AMREX_ALWAYS_ASSERT((p.x() == 1.0) && (p.y() == 1.0) && (p.z() == 1.0));
     });
+    amrex::Gpu::streamSynchronize(); // before the particle array is freed
 }
 
 int main (int argc, char* argv[])
