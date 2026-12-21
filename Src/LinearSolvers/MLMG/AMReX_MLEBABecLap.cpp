@@ -1344,7 +1344,11 @@ MLEBABecLap::applyBC (int amrlev, int mglev, MultiFab& in, BCMode bc_mode, State
     ebtags.reserve(in.local_size() * 2 * AMREX_SPACEDIM*ncomp);
 #endif
     MFItInfo mfi_info;
-    if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
+    if (Gpu::notInLaunchRegion()) {
+        mfi_info.SetDynamic(true);
+    } else {
+        mfi_info.DisableDeviceSync(); // builds tags only
+    }
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

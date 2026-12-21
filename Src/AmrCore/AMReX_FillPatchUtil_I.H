@@ -11,13 +11,16 @@ template <typename F, typename MF>
 auto call_interp_hook (F const& f, MF& mf, int icomp, int ncomp)
     -> decltype(f(mf[0],Box(),icomp,ncomp))
 {
+    // The default hook does nothing; skip the loop and its GPU wait.
+    if constexpr (!std::is_same_v<F, NullInterpHook<typename MF::FABType::value_type>>) {
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
-    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
-        auto& dfab = mf[mfi];
-        const Box& dbx = dfab.box();
-        f(dfab, dbx, icomp, ncomp);
+        for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+            auto& dfab = mf[mfi];
+            const Box& dbx = dfab.box();
+            f(dfab, dbx, icomp, ncomp);
+        }
     }
 }
 

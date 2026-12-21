@@ -1204,7 +1204,7 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
         if (! m_bc_tags[amrlev][mglev].is_defined()) {
             Vector<MLMGABCTag<RT>> tags;
             tags.reserve(in.local_size()*2*AMREX_SPACEDIM*ncomp);
-            for (MFIter mfi(in); mfi.isValid(); ++mfi) {
+            for (MFIter mfi(in, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                 const Box& vbx = mfi.validbox();
                 const auto & bdlv = bcondloc.bndryLocs(mfi);
                 const auto & bdcv = bcondloc.bndryConds(mfi);
@@ -2615,7 +2615,7 @@ MLCellLinOpT<MF>::prepareForSolve ()
                         Vector<MLMGPSEBTag<RT>> tags;
                         tags.reserve(foo.local_size()*AMREX_SPACEDIM*ncomp);
 
-                        for (MFIter mfi(foo); mfi.isValid(); ++mfi)
+                        for (MFIter mfi(foo, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
                         {
                             const Box& vbx = mfi.validbox();
 
@@ -2726,7 +2726,7 @@ MLCellLinOpT<MF>::prepareForSolve ()
                     Vector<MLMGPSTag<RT>> tags;
                     tags.reserve(foo.local_size()*AMREX_SPACEDIM*ncomp);
 
-                    for (MFIter mfi(foo); mfi.isValid(); ++mfi)
+                    for (MFIter mfi(foo, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
                     {
                         const Box& vbx = mfi.validbox();
 

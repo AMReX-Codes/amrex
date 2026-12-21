@@ -793,7 +793,7 @@ MLEBABecLap::FFluxReg (int crse_amrlev, const MultiFab& crse_sol, const MultiFab
         // Per-box kernel choice as in FFlux
         Vector<int> htype(sol.local_size(), static_cast<int>(FabType::regular));
         if (flags) {
-            for (MFIter mfi(sol); mfi.isValid(); ++mfi) {
+            for (MFIter mfi(sol, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                 if ((ilev == 0) ? fluxreg.CrseHasWork(mfi) : fluxreg.FineHasWork(mfi)) {
                     htype[mfi.LocalIndex()] = static_cast<int>((*flags)[mfi].getType(mfi.validbox()));
                 }

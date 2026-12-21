@@ -431,7 +431,7 @@ void AlgVector<T,Allocator>::copyFrom (FabArray<FAB> const& fa)
 
     LayoutData<T*> dptrs(fa.boxArray(), fa.DistributionMap());
     T* p = m_data.data();
-    for (MFIter mfi(fa); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(fa, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
         dptrs[mfi] = p;
         p += mfi.validbox().numPts();
     }
@@ -458,7 +458,7 @@ void AlgVector<T,Allocator>::copyTo (FabArray<FAB> & fa) const
 
     LayoutData<T const*> dptrs(fa.boxArray(), fa.DistributionMap());
     T const* p = m_data.data();
-    for (MFIter mfi(fa); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(fa, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
         dptrs[mfi] = p;
         p += mfi.validbox().numPts();
     }
