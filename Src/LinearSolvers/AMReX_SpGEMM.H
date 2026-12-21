@@ -997,7 +997,10 @@ spgemm_blocks (Vector<std::pair<Long,Long>> const& blocks, Long ncols,
                 CsrView<T const,Index> Ab{A.mat + a0, A.col_index + a0, row.data(), annz, n};
                 Cb = f(n, ncols, Ab, B);
             }
-            if (C) { spgemm_copy_block(*C, r0, r1, Cb, p); }
+            if (C) {
+                spgemm_copy_block(*C, r0, r1, Cb, p);
+                Gpu::streamSynchronize(); // before Cb is freed
+            }
             p += Cb.nnz;
         } catch (OutOfMemoryError const&) {
             if (n == 1) { throw; }
