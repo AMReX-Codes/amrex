@@ -466,6 +466,8 @@ Arena::Initialize (bool minimal)
         the_arena_init_size = exe();
     }
 
+    CArena::Initialize();
+
     ParmParse pp("amrex");
     pp.queryAdd(        "the_arena_init_size",         the_arena_init_size);
     pp.queryAdd( "the_device_arena_init_size",  the_device_arena_init_size);
@@ -836,6 +838,8 @@ Arena::Finalize ()
     }
 
     The_BArena()->deregisterFromProfiling();
+
+    CArena::Finalize();
 }
 
 bool

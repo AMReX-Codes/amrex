@@ -37,6 +37,9 @@ use of uninitialized values, AMReX also initializes ``FArrayBox``\ s in
 ``MultiFab``\ s and arrays allocated by ``bl_allocate`` to signaling NaNs when it is compiled
 with ``TEST=TRUE`` or ``DEBUG=TRUE`` in GNU make, or with ``-DCMAKE_BUILD_TYPE=Debug`` in CMake.
 One can also control this setting for ``FArrayBox`` using the runtime parameter ``fab.init_snan``.
+To find the use of memory after it has been freed, for example by a GPU kernel
+that is still running when a temporary it uses goes out of scope, run with
+``amrex.arena_nan_on_free=1``. In GPU builds, freed memory then reads as NaN.
 Note for Macs: Apple silicon chips using the Arm64 architecture are not able to trap
 division by zero.
 

@@ -1,4 +1,16 @@
 #
+# Run every test of the calling directory with freed arena memory filled with
+# NaNs. Called at the end of the directory, so that it also covers tests added
+# there without setup_test.
+#
+function (amrex_test_nan_on_free)
+   get_directory_property(_tests TESTS)
+   foreach (_t IN LISTS _tests)
+      set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT AMREX_ARENA_NAN_ON_FREE=1)
+   endforeach ()
+endfunction ()
+
+#
 # Function to setup the tutorials
 #
 function (setup_test _dim _srcs  _inputs)
@@ -76,6 +88,14 @@ function (setup_test _dim _srcs  _inputs)
 
    if (_CMDLINE_PARAMS_AFTER_INPUTS)
       list(APPEND _cmd ${_CMDLINE_PARAMS_AFTER_INPUTS})
+   endif ()
+
+   if (AMReX_TEST_ARENA_NAN_ON_FREE)
+      get_directory_property(_deferred AMREX_TEST_NAN_ON_FREE_DEFERRED)
+      if (NOT _deferred)
+         set_directory_properties(PROPERTIES AMREX_TEST_NAN_ON_FREE_DEFERRED TRUE)
+         cmake_language(DEFER CALL amrex_test_nan_on_free)
+      endif ()
    endif ()
 
    #

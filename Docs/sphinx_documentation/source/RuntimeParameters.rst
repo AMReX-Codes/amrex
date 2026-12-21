@@ -1207,6 +1207,21 @@ Memory
    This controls if AMReX uses the managed memory for the main arena. This
    is only relevant for GPU runs.
 
+.. py:data:: amrex.arena_nan_on_free
+   :type: bool
+   :value: false
+
+   If this is true, AMReX's memory arenas fill memory with all-ones bytes
+   when it is freed. Floating-point data then reads as quiet NaN and
+   integers as -1. This helps find code that uses memory after freeing it,
+   for example a GPU kernel still running when a temporary it uses is
+   destroyed. It is meant for debugging and makes runs slower. In CPU
+   builds it does not cover the main arena. Freeing arena memory from a
+   GPU stream callback (e.g., a function passed to ``cudaLaunchHostFunc``)
+   is not supported with this option. It can also be turned on by
+   setting the environment variable ``AMREX_ARENA_NAN_ON_FREE=1``; this
+   runtime parameter, if given, takes precedence.
+
 .. py:data:: amrex.abort_on_out_of_gpu_memory
    :type: bool
    :value: false
