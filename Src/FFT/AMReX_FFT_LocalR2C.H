@@ -204,7 +204,9 @@ void LocalR2C<T,D,M>::clear ()
 {
     if (!m_cache_plan) {
         // Queued work may still use the plans destroyed here.
-        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+        if (Gpu::inNoSyncRegion() && (m_fft_fwd.defined || m_fft_bwd.defined)) {
+            Gpu::streamSynchronize();
+        }
         if (m_fft_bwd.plan != m_fft_fwd.plan) {
             m_fft_bwd.destroy();
         }
