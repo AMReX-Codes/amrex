@@ -2357,6 +2357,15 @@ be used to synchronize the device, the current GPU stream, or all GPU
 streams, respectively, and track down the specific launch that causes the
 error. This error-checking macro will not return any information for SYCL.
 
+A common GPU bug is freeing memory while a kernel that uses it is still
+running, for example when a temporary goes out of scope without a
+:cpp:`Gpu::streamSynchronize()`. Such a bug often goes unnoticed, because
+the memory usually still holds the old values. To find it, run with
+``amrex.arena_nan_on_free=1`` or the environment variable
+``AMREX_ARENA_NAN_ON_FREE=1``. Memory freed to AMReX's arenas is then
+overwritten, so that floating-point values read as NaN. This makes runs
+slower and is meant for debugging only.
+
 .. ===================================================================
 
 
