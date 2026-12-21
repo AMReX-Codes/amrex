@@ -475,9 +475,11 @@ public:
      *
      * \param x Vector of MultiFabs (one per AMR level).
      * \param y Vector of MultiFabs (one per AMR level).
+     * \param local True to skip the MPI reduction.
      * \return Dot product sum.
      */
-    RT dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y) const final;
+    RT dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y,
+                          bool local = false) const final;
 
     /**
      * \brief L2 norm over the composite AMR hierarchy, excluding cells
@@ -2915,7 +2917,8 @@ MLCellLinOpT<MF>::xdoty (int /*amrlev*/, int /*mglev*/, const MF& x, const MF& y
 
 template <typename MF>
 auto
-MLCellLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y) const -> RT
+MLCellLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y,
+                                     bool local) const -> RT
 {
     const int ncomp = this->getNComp();
     const IntVect nghost(0);
@@ -2925,7 +2928,9 @@ MLCellLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x, Vector<MF const
     }
     result += amrex::Dot(*x[this->NAMRLevels()-1], 0,
                          *y[this->NAMRLevels()-1], 0, ncomp, nghost, true);
-    ParallelAllReduce::Sum(result, ParallelContext::CommunicatorSub());
+    if (!local) {
+        ParallelAllReduce::Sum(result, ParallelContext::CommunicatorSub());
+    }
     return result;
 }
 

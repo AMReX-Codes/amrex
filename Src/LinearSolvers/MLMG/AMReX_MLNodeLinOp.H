@@ -141,7 +141,8 @@ public:
 
     //! Dot product used when the operator acts as a preconditioner.
     RT dotProductPrecond (Vector<MF const*> const& x,
-                          Vector<MF const*> const& y) const final;
+                          Vector<MF const*> const& y,
+                          bool local = false) const final;
 
     //! L2 norm used when the operator acts as a preconditioner.
     RT norm2Precond (Vector<MF const*> const& x) const final;
