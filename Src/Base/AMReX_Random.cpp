@@ -293,7 +293,7 @@ DeallocateRandomSeedDevArray ()
 #else
     if (gpu_rand_state != nullptr)
     {
-        Gpu::streamSynchronize(); // queued kernels may still use it
+        Gpu::synchronize(); // queued kernels may still use it
         The_Arena()->free(gpu_rand_state);
         gpu_rand_state = nullptr;
     }
