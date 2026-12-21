@@ -202,9 +202,10 @@ Intel-PVC:
     - cmake --build build -j 16
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
     # Show GPU load before testing: a GPU that another process keeps busy
-    # makes the tests run many times slower. xpu-smi may be missing from
-    # the oneAPI image, so this is best effort.
-    - xpu-smi ps || echo "xpu-smi is not available; skipping the GPU status check"
+    # makes the tests run many times slower. xpu-smi is not in the image, but
+    # the Intel GPU apt repository configured in the image provides it.
+    - apt-get install -y xpu-smi || true
+    - xpu-smi ps || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.

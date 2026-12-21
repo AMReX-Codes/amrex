@@ -129,6 +129,7 @@ template <typename MF>
 void
 MLTensorOpT<MF>::setBulkViscosity (int amrlev, RT kappa)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         m_kappa[amrlev][0][idim].setVal(kappa);
     }

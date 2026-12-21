@@ -578,14 +578,16 @@ not wait for the GPU at the end of each :cpp:`MFIter` loop, while the loops
 still use multiple GPU streams.  The GPU streams are synchronized once when
 :cpp:`solve` returns, so the solution is complete when control comes back to
 the application, unless the application itself is inside a
-:cpp:`Gpu::NoSyncRegion`.  This applies to AMReX's own operators.  An
+:cpp:`Gpu::NoSyncRegion`.  The same holds for :cpp:`MLMG::apply`,
+:cpp:`compResidual`, :cpp:`getFluxes`, :cpp:`getGradSolution` and
+:cpp:`getEBFluxes`.  This applies to AMReX's own operators.  An
 operator written by the application, including one derived from an AMReX
 operator, solves with the implicit synchronizations unless it overrides
 :cpp:`MLLinOp::supportsNoGpuSync()` to return true.  It may do so if it calls
 :cpp:`Gpu::streamSynchronize()` before reading GPU results on the host or
 handing GPU data to another stream, a library or MPI, and if the temporary
-:cpp:`MultiFab`\ s and :cpp:`FArrayBox`\ es it creates and destroys during
-the solve come from :cpp:`The_Async_Arena()` or are released with
+:cpp:`MultiFab`\ s and :cpp:`FArrayBox`\ es it creates and destroys in these
+calls come from :cpp:`The_Async_Arena()` or are released with
 :cpp:`Gpu::freeAsync` (e.g., through an :cpp:`Elixir`).  Calling
 :cpp:`MLMG::setNoGpuSync(false)` restores the implicit synchronizations.
 

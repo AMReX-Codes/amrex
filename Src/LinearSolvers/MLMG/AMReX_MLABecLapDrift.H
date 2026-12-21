@@ -263,6 +263,7 @@ requires (std::is_convertible_v<typename AMF::value_type, typename MF::value_typ
 void
 MLABecLapDriftT<MF>::setDriftCoeffs (int amrlev, const Array<AMF const*,AMREX_SPACEDIM>& c)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = this->getNComp();
     if (!driftLayoutMatches()) {
         buildHasBndry();

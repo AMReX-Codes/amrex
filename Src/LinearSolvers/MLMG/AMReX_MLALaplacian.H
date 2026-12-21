@@ -251,6 +251,7 @@ template <typename MF>
 void
 MLALaplacianT<MF>::setACoeffs (int amrlev, const MF& alpha)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = this->getNComp();
     m_a_coeffs[amrlev][0].LocalCopy(alpha, 0, 0, ncomp, IntVect(0));
     m_needs_update = true;
@@ -263,6 +264,7 @@ requires (!std::same_as<MF,AMF>)
 void
 MLALaplacianT<MF>::setACoeffs (int amrlev, const AMF& alpha)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = this->getNComp();
     m_a_coeffs[amrlev][0].LocalCopy(alpha, 0, 0, ncomp, IntVect(0));
     m_needs_update = true;

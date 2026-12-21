@@ -65,6 +65,7 @@ void MLCurlCurl::setScalars (RT a_alpha, RT a_beta) noexcept
 
 void MLCurlCurl::setBeta (const Vector<Array<MultiFab const*,3>>& a_bcoefs)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     m_needs_update = true;
 
     Array<IntVect,3> ng;
@@ -133,6 +134,7 @@ void MLCurlCurl::setBeta (const Vector<Array<MultiFab const*,3>>& a_bcoefs)
 
 void MLCurlCurl::setAlpha (const Vector<MultiFab const*>& a_acoeffs)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     AMREX_ALWAYS_ASSERT(static_cast<int>(a_acoeffs.size()) == m_num_amr_levels);
 
     m_needs_update = true;
@@ -231,6 +233,7 @@ void MLCurlCurl::setAlpha (const Vector<MultiFab const*>& a_acoeffs)
 
 void MLCurlCurl::prepareRHS (Vector<MF*> const& rhs) const
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int amrlev = 0; amrlev < m_num_amr_levels; ++amrlev) {
         for (auto& mf : *rhs[amrlev]) {
             mf.OverrideSync(m_geom[amrlev][0].periodicity());
