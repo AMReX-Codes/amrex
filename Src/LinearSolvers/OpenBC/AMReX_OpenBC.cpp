@@ -225,6 +225,8 @@ Real OpenBCSolver::solve (const Vector<MultiFab*>& a_sol,
 {
     BL_PROFILE("OpenBCSolver::solve()");
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     auto solve_start_time = amrex::second();
 
     int nlevels = static_cast<int>(m_geom.size());
@@ -287,6 +289,7 @@ Real OpenBCSolver::solve (const Vector<MultiFab*>& a_sol,
         Gpu::DeviceVector<openbc::Moments> moments(m_nblocks_local);
         compute_moments(moments);
         compute_potential(moments);
+        moments.free_async(); // compute_potential's kernels may still read it
     }
 
     MultiFab rhsg(m_bag, m_phind.DistributionMap(), 1, a_rhs[0]->nGrowVect());
