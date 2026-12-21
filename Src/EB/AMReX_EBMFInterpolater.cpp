@@ -13,6 +13,8 @@ EBMFCellConsLinInterp::interp (MultiFab const& crsemf, int ccomp, MultiFab& fine
                                Box const& dest_domain, IntVect const& ratio,
                                Vector<BCRec> const& bcs, int bcomp)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     MFCellConsLinInterp::interp(crsemf, ccomp, finemf, fcomp, nc, ng, cgeom, fgeom, dest_domain,
                                 ratio, bcs, bcomp);
 
@@ -45,7 +47,6 @@ EBMFCellConsLinInterp::interp (MultiFab const& crsemf, int ccomp, MultiFab& fine
                 }
             }
         });
-        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {
