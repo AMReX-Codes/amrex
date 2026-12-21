@@ -455,6 +455,8 @@ FabSetT<MF>::linComb (value_type a, const MF& mfa, int a_comp,
     BL_ASSERT(mfa.boxArray() == mfb.boxArray());
     BL_ASSERT(boxArray() != mfa.boxArray());
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     MF bdrya(boxArray(),DistributionMap(),ncomp,0,MFInfo().SetArena(The_Async_Arena()));
     MF bdryb(boxArray(),DistributionMap(),ncomp,0,MFInfo().SetArena(The_Async_Arena()));
 

@@ -493,6 +493,7 @@ template <typename MF>
 void
 YAFluxRegisterT<MF>::reset ()
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     m_crse_data.setVal(T(0.0));
     m_cfpatch.setVal(T(0.0));
 }
@@ -710,7 +711,7 @@ YAFluxRegisterT<MF>::CrseAdd (F const& f, const Real* dx, Real dt, int destcomp,
 #ifdef AMREX_USE_GPU
     if (!m_crse_tv.is_defined()) {
         Vector<detail::YAFluxRegWorkTag> tags;
-        for (MFIter mfi(m_crse_data); mfi.isValid(); ++mfi) {
+        for (MFIter mfi(m_crse_data,MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
             if (m_crse_fab_flag[mfi.LocalIndex()] != crse_cell) {
                 tags.push_back(detail::YAFluxRegWorkTag{.bx=mfi.validbox(), .li=mfi.LocalIndex(),
                                                         .fli=-1, .dirside=-1});
@@ -815,6 +816,8 @@ YAFluxRegisterT<MF>::Reflux (MF& state, int srccomp, int destcomp, int numcomp)
     // Here "srccomp" refers to the indexing in the arrays internal to the EBFluxRegister
     //     "destcomp" refers to the indexing in the external arrays being filled by refluxing
     //
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     if (!m_cfp_mask.empty())
     {
         auto const& mask = m_cfp_mask.const_arrays();
@@ -824,7 +827,6 @@ YAFluxRegisterT<MF>::Reflux (MF& state, int srccomp, int destcomp, int numcomp)
         {
             cfp[bno](i,j,k,srccomp+n) *= mask[bno](i,j,k);
         });
-        if (!Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
     }
 
     m_crse_data.ParallelCopy(m_cfpatch, srccomp, srccomp, numcomp,

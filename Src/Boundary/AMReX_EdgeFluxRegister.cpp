@@ -121,6 +121,8 @@ void EdgeFluxRegister::define (const BoxArray& fba, const BoxArray& cba,
 
 void EdgeFluxRegister::reset ()
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
 #if (AMREX_SPACEDIM == 3)
 
     for (auto& mf : m_E_crse) {
@@ -182,12 +184,11 @@ void EdgeFluxRegister::reset ()
     }
 
 #endif
-
-    Gpu::synchronize();
 }
 
 namespace {
 // Due to its special BoxArray, it's not safe to do tiling on m_E_fine.
+// Asynchronous on GPU; the caller syncs.
 void EFRAddFine (MultiFab& dst, MultiFab const& src, int ncomp)
 {
 #ifdef AMREX_USE_GPU
@@ -198,7 +199,6 @@ void EFRAddFine (MultiFab& dst, MultiFab const& src, int ncomp)
     {
         dma[bno](i,j,k,n) += sma[bno](i,j,k,n);
     });
-    Gpu::streamSynchronize();
 #else
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
@@ -215,6 +215,8 @@ EdgeFluxRegister::plus (EdgeFluxRegister const& rhs)
 {
     AMREX_ALWAYS_ASSERT(m_ratio == rhs.m_ratio);
     AMREX_ALWAYS_ASSERT(m_ncomp == rhs.m_ncomp);
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
 #if (AMREX_SPACEDIM == 3)
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
@@ -338,6 +340,8 @@ void EdgeFluxRegister::FineAdd (MFIter const& mfi, FArrayBox const& E_fine, Real
 
 void EdgeFluxRegister::Reflux (Array<MultiFab*,AMREX_SPACEDIM> const& B_crse) const
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
 #if (AMREX_SPACEDIM == 3)
 
     Array<MultiFab,AMREX_SPACEDIM> E_cfine;
