@@ -626,6 +626,74 @@ void extract_diagonal (T* p, CsrView<T const,Index> const& csr, Long offset)
     });
 }
 
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+// Transpose that needs only ncols extra counters, used when the vendor
+// library's work buffer does not fit in memory. Entries are scattered with
+// atomics, then each row of the transpose is sorted by column, so the result
+// is deterministic and the same as the vendor's.
+template <typename T, typename IO, typename II>
+void transpose_lowmem (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
+{
+    Long const nrows = csr.nrows;
+    Long const ncols = csrt.nrows;
+    Long const nnz = csr.nnz;
+
+    auto const* AMREX_RESTRICT mat = csr.mat;
+    auto const* AMREX_RESTRICT col = csr.col_index;
+    auto const* AMREX_RESTRICT row = csr.row_offset;
+    auto* AMREX_RESTRICT matt = csrt.mat;
+    auto* AMREX_RESTRICT colt = csrt.col_index;
+    auto* AMREX_RESTRICT rowt = csrt.row_offset;
+
+    Gpu::AsyncVector<IO> count(ncols);
+    auto* AMREX_RESTRICT pc = count.data();
+    ParallelFor(ncols, [=] AMREX_GPU_DEVICE (Long j) { pc[j] = 0; });
+    ParallelFor(nnz, [=] AMREX_GPU_DEVICE (Long k)
+    {
+        Gpu::Atomic::AddNoRet(pc + col[k], IO(1));
+    });
+    Scan::ExclusiveSum(ncols, pc, rowt, Scan::noRetSum);
+    ParallelFor(ncols+1, [=] AMREX_GPU_DEVICE (Long j)
+    {
+        if (j < ncols) {
+            pc[j] = 0;
+        } else {
+            rowt[ncols] = IO(nnz);
+        }
+    });
+
+    ParallelFor(nrows, [=] AMREX_GPU_DEVICE (Long i)
+    {
+        for (Long k = row[i]; k < Long(row[i+1]); ++k) {
+            auto const j = col[k];
+            auto const p = rowt[j] + Gpu::Atomic::Add(pc + j, IO(1));
+            colt[p] = IO(i);
+            matt[p] = mat[k];
+        }
+    });
+
+    // Rows of the transpose are short, so an insertion sort is enough.
+    ParallelFor(ncols, [=] AMREX_GPU_DEVICE (Long j)
+    {
+        Long const b = rowt[j];
+        Long const e = rowt[j+1];
+        for (Long p = b+1; p < e; ++p) {
+            IO const c = colt[p];
+            T const v = matt[p];
+            Long q = p;
+            for (; q > b && colt[q-1] > c; --q) {
+                colt[q] = colt[q-1];
+                matt[q] = matt[q-1];
+            }
+            colt[q] = c;
+            matt[q] = v;
+        }
+    });
+
+    AMREX_GPU_ERROR_CHECK();
+}
+#endif
+
 template <typename T, typename IO, typename II>
 void transpose (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
 {
@@ -727,7 +795,14 @@ void transpose (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
                                       CUSPARSE_CSR2CSC_ALG1,
                                       &buffer_size));
 
-    auto* pbuffer = (void*)The_Async_Arena()->alloc(buffer_size);
+    void* pbuffer = nullptr;
+    try {
+        pbuffer = The_Async_Arena()->alloc(buffer_size);
+    } catch (OutOfMemoryError const&) {
+        AMREX_CUSPARSE_SAFE_CALL(cusparseDestroy(handle));
+        transpose_lowmem(csrt, csr);
+        return;
+    }
 
     AMREX_CUSPARSE_SAFE_CALL(
         cusparseCsr2cscEx2(handle, cusparse_nrows, int(ncols), int(nnz),
@@ -785,7 +860,14 @@ void transpose (CsrView<T,IO> const& csrt, CsrView<T const,II> const& csr)
                                       rocsparse_action_numeric,
                                       &buffer_size));
 
-    auto* pbuffer = (void*)The_Async_Arena()->alloc(buffer_size);
+    void* pbuffer = nullptr;
+    try {
+        pbuffer = The_Async_Arena()->alloc(buffer_size);
+    } catch (OutOfMemoryError const&) {
+        AMREX_ROCSPARSE_SAFE_CALL(rocsparse_destroy_handle(handle));
+        transpose_lowmem(csrt, csr);
+        return;
+    }
 
     if constexpr (std::is_same_v<T,float>) {
         AMREX_ROCSPARSE_SAFE_CALL(
