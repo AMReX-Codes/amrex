@@ -85,19 +85,20 @@ Nvidia-H200-single-precision:
     # Show GPU load before testing: a GPU that another process keeps busy
     # makes the tests run many times slower.
     - nvidia-smi || true
-    # Run on the two least busy GPUs: lowest GPU use summed over five
-    # samples, one second apart, then least memory in use. Memory catches
-    # another job that holds a GPU between kernels. GPUs are selected by
-    # UUID, because CUDA and nvidia-smi may number them differently.
+    # Run on the two least busy GPUs, sampled five times, one second apart.
+    # GPUs with less than 40 GB free come last: another job may hold most of
+    # a GPU's memory while it shows no use between kernels. Then lowest GPU
+    # use summed over the samples, then most free memory. GPUs are selected
+    # by UUID, because CUDA and nvidia-smi may number them differently.
     - |
       gpus=$(for i in 1 2 3 4 5; do
-               nvidia-smi --query-gpu=uuid,utilization.gpu,memory.used \
+               nvidia-smi --query-gpu=uuid,utilization.gpu,memory.free \
                           --format=csv,noheader,nounits 2>/dev/null
                sleep 1
              done |
-             awk -F', *' '/^GPU-/ {u[$1] += $2; if ($3 > m[$1]) m[$1] = $3}
-                          END {for (g in u) print u[g], m[g], g}' |
-             sort -k1,1n -k2,2n | head -n 2 | awk '{print $3}' | paste -sd, -)
+             awk -F', *' '/^GPU-/ {u[$1] += $2; if (!($1 in f) || $3 < f[$1]) f[$1] = $3}
+                          END {for (g in u) print (f[g] < 40000), u[g], -f[g], g}' |
+             sort -k1,1n -k2,2n -k3,3n | head -n 2 | awk '{print $4}' | paste -sd, -)
       if [ -n "$gpus" ]; then export CUDA_VISIBLE_DEVICES=$gpus; fi
       echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset}"
       nvidia-smi -L || true
