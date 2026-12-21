@@ -230,7 +230,7 @@ void shift_mf (IntVect const& domain_lo, MF const& mf, MF& new_mf)
     ba.shift(-domain_lo);
     new_mf.define(ba, mf.DistributionMap(), mf.nComp(), mf.nGrowVect(),
                   MFInfo().SetAlloc(false));
-    for (MFIter mfi(mf); mfi.isValid(); ++mfi) {
+    for (MFIter mfi(mf, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
         typename MF::fab_type fab(mf[mfi], amrex::make_alias, 0, mf.nComp());
         fab.shift(-domain_lo);
         new_mf.setFab(mfi, std::move(fab));
@@ -372,8 +372,12 @@ void sycl_execute (P* plan, TI* in, TO* out)
             r = oneapi::mkl::dft::compute_backward(*plan, in, out);
         }
     }
-    r.wait();
-    amrex::The_Arena()->free(buffer);
+    if (amrex::Gpu::inNoSyncRegion()) {
+        amrex::Gpu::freeAsync(amrex::The_Arena(), buffer);
+    } else {
+        r.wait();
+        amrex::The_Arena()->free(buffer);
+    }
 }
 }
 /// \endcond
@@ -461,7 +465,8 @@ struct Plan
         }
 #if defined(AMREX_USE_GPU)
         if (r2r_twiddle) {
-            The_Arena()->free(r2r_twiddle);
+            // Queued kernels may still use the table.
+            Gpu::freeAsync(The_Arena(), r2r_twiddle);
             r2r_twiddle = nullptr;
         }
 #else
@@ -941,8 +946,6 @@ struct Plan
                 auto [sn, cs] = Math::sincospi(x);
                 ptw[i] = GpuComplex<T>(cs, sn);
             });
-            // The table may be freed before any transform.
-            Gpu::streamSynchronize();
         }
 
 #else /* FFTW */

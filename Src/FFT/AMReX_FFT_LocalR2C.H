@@ -203,6 +203,8 @@ template <typename T, FFT::Direction D, int M>
 void LocalR2C<T,D,M>::clear ()
 {
     if (!m_cache_plan) {
+        // Queued work may still use the plans destroyed here.
+        if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
         if (m_fft_bwd.plan != m_fft_fwd.plan) {
             m_fft_bwd.destroy();
         }
@@ -281,7 +283,8 @@ void LocalR2C<T,D,M>::forward (T const* indata, GpuComplex<T>* outdata)
 #if defined(AMREX_USE_SYCL)
     auto current_stream = Gpu::gpuStream();
     if (current_stream != m_gpu_stream) {
-        Gpu::streamSynchronize();
+        // The plan runs on its own queue, after the work queued so far.
+        Gpu::Device::streamWaitStream(m_gpu_stream, current_stream);
         Gpu::Device::setStream(m_gpu_stream);
     }
 #endif
@@ -307,6 +310,7 @@ void LocalR2C<T,D,M>::forward (T const* indata, GpuComplex<T>* outdata)
 
 #if defined(AMREX_USE_SYCL)
     if (current_stream != m_gpu_stream) {
+        Gpu::Device::streamWaitStream(current_stream, m_gpu_stream);
         Gpu::Device::setStream(current_stream);
     }
 #endif
@@ -326,7 +330,8 @@ void LocalR2C<T,D,M>::backward (GpuComplex<T> const* indata, T* outdata)
 #if defined(AMREX_USE_SYCL)
     auto current_stream = Gpu::gpuStream();
     if (current_stream != m_gpu_stream) {
-        Gpu::streamSynchronize();
+        // The plan runs on its own queue, after the work queued so far.
+        Gpu::Device::streamWaitStream(m_gpu_stream, current_stream);
         Gpu::Device::setStream(m_gpu_stream);
     }
 #endif
@@ -352,6 +357,7 @@ void LocalR2C<T,D,M>::backward (GpuComplex<T> const* indata, T* outdata)
 
 #if defined(AMREX_USE_SYCL)
     if (current_stream != m_gpu_stream) {
+        Gpu::Device::streamWaitStream(current_stream, m_gpu_stream);
         Gpu::Device::setStream(current_stream);
     }
 #endif

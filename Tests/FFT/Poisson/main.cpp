@@ -353,6 +353,9 @@ int main (int argc, char* argv[])
                      pp.query("n_cell_y", n_cell_y);,
                      pp.query("n_cell_z", n_cell_z));
 
+        // Solvers are built, used and destroyed inside one region.
+        [[maybe_unused]] Gpu::DeferredSyncRegion region{};
+
         run_test(AMREX_D_DECL(n_cell_x, n_cell_y, n_cell_z));
 #if (AMREX_SPACEDIM == 3)
         run_test(n_cell_x,        1, n_cell_z);

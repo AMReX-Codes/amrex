@@ -631,6 +631,8 @@ R2X<T>::R2X (Box const& domain,
 template <typename T>
 R2X<T>::~R2X ()
 {
+    // Queued work may still use the plans and data freed here.
+    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
     if (m_fft_bwd_x.plan != m_fft_fwd_x.plan) {
         m_fft_bwd_x.destroy();
     }

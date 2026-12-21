@@ -105,8 +105,6 @@ public:
                 }
             }
         });
-        // The tables may be freed before any solve.
-        Gpu::streamSynchronize();
 #else
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
             int const n = len[idim];
@@ -167,8 +165,9 @@ private:
     Geometry m_geom;
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
-    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
-    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_sin;
+    // Freed stream-ordered: queued kernels may still read them.
+    Array<Gpu::AsyncVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
+    Array<Gpu::AsyncVector<typename MF::value_type>,AMREX_SPACEDIM> m_sin;
 };
 
 
