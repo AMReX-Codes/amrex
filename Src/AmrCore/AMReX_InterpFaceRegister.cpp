@@ -135,7 +135,7 @@ InterpFaceRegister::interp (Array<MultiFab*, AMREX_SPACEDIM> const& fine, // NOL
             MultiFab slope_hi(mhi_mf.boxArray(), mhi_mf.DistributionMap(), ncomp, 0);
 
             Vector<IFRTag> tags;
-            for (MFIter mfi(*fine[idim]); mfi.isValid(); ++mfi) {
+            for (MFIter mfi(*fine[idim], MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                 auto const& fine_arr = fine[idim]->array(mfi);
                 auto const& slo_arr = slope_lo.array(mfi);
                 auto const& shi_arr = slope_hi.array(mfi);
