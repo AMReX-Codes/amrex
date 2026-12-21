@@ -97,9 +97,12 @@ CArena::fill_on_free (void* p, std::size_t nbytes)
     if (!nan_on_free) { return; }
     // All-ones bytes read as NaN for float and double, -1 for signed
     // integers, and the largest value for unsigned integers.
-    // A BackgroundThread (e.g., AsyncOut writing pinned FABs) has not set the
-    // GPU device, so it does not call the GPU runtime.
-    if (isDeviceAccessible() && !BackgroundThread::isWorkThread()) {
+    if (isHostAccessible() && !isManaged()) {
+        // CPU and pinned memory. Filling on the host needs no wait later.
+        std::memset(p, 0xFF, nbytes);
+    } else if (!BackgroundThread::isWorkThread()) {
+        // Device and managed memory. A BackgroundThread has not set the GPU
+        // device, so it does not call the GPU runtime.
         // Wait in wait_for_fill, before the memory is handed out again.
 #if defined(AMREX_USE_SYCL)
         fill_stream.queue->memset(p, 0xFF, nbytes);
@@ -109,8 +112,6 @@ CArena::fill_on_free (void* p, std::size_t nbytes)
         AMREX_HIP_SAFE_CALL(hipMemsetAsync(p, 0xFF, nbytes, fill_stream));
 #endif
         m_fill_pending = true;
-    } else if (isHostAccessible()) {
-        std::memset(p, 0xFF, nbytes);
     }
 }
 
