@@ -411,6 +411,7 @@ template <typename MF>
 void
 MLNodeLaplacianT<MF>::setSigma (int amrlev, const MF& a_sigma)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     AMREX_ALWAYS_ASSERT(m_sigma[amrlev][0][0]);
 
     // If we are going to use sigma with AMREX_SPACEDIM components but have only allocated sigma with idim=0 before,
@@ -1177,6 +1178,7 @@ template <typename MF>
 void
 MLNodeLaplacianT<MF>::setEBInflowVelocity (int amrlev, const MF& eb_vel)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     if constexpr (std::is_same_v<MF,MultiFab>) {
         const int mglev = 0;
         if (m_eb_vel_dot_n[amrlev] == nullptr) {

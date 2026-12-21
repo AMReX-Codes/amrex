@@ -1714,7 +1714,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
 
 #if defined(AMREX_USE_OMP) || defined(AMREX_USE_GPU)
 #ifdef AMREX_USE_OMP
-#pragma omp parallel for
+#pragma omp parallel for if (Gpu::notInLaunchRegion())
 #endif
     for (int pmap_it = 0; pmap_it < static_cast<int>(ptile_ptrs.size()); ++pmap_it)
     {
@@ -1830,6 +1830,9 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
 
     packBuffer(*this, op, plan, snd_buffer);
 
+    // The pack kernels read tiles that are freed below.
+    Gpu::streamSynchronize();
+
     // clear particles from container
     for (int lev = lev_min; lev <= lev_max; ++lev)
     {
@@ -1871,7 +1874,6 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
     }
     else
     {
-        Gpu::Device::streamSynchronize();
         Gpu::PinnedVector<char> pinned_snd_buffer;
         Gpu::PinnedVector<char> pinned_rcv_buffer;
 

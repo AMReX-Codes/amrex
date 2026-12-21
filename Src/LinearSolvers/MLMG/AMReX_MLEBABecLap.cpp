@@ -196,6 +196,7 @@ void
 MLEBABecLap::setBCoeffs (int amrlev, const Array<MultiFab const*,AMREX_SPACEDIM>& beta,
                          Location a_beta_loc)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     const int beta_ncomp = beta[0]->nComp();
 
@@ -221,6 +222,7 @@ MLEBABecLap::setBCoeffs (int amrlev, const Array<MultiFab const*,AMREX_SPACEDIM>
 void
 MLEBABecLap::setBCoeffs (int amrlev, Real beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         m_b_coeffs[amrlev][0][idim].setVal(beta);
     }
@@ -231,6 +233,7 @@ MLEBABecLap::setBCoeffs (int amrlev, Real beta)
 void
 MLEBABecLap::setBCoeffs (int amrlev, Vector<Real> const& beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         for (int icomp = 0; icomp < ncomp; ++icomp) {
@@ -244,6 +247,7 @@ MLEBABecLap::setBCoeffs (int amrlev, Vector<Real> const& beta)
 void
 MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, const MultiFab& beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     const int beta_ncomp = beta.nComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
@@ -325,6 +329,7 @@ MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, const MultiFab& be
 void
 MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, Real beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
     if (m_eb_phi[amrlev] == nullptr) {
@@ -389,6 +394,7 @@ MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, Real beta)
 void
 MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, Vector<Real> const& hv_beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
     if (m_eb_phi[amrlev] == nullptr) {
@@ -411,8 +417,8 @@ MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, Vector<Real> const
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(m_factory[amrlev][0].get());
     const FabArray<EBCellFlagFab>* flags = (factory) ? &(factory->getMultiEBCellFlagFab()) : nullptr;
 
-    Gpu::DeviceVector<Real> dv_beta(hv_beta.size());
-    Gpu::copy(Gpu::hostToDevice, hv_beta.begin(), hv_beta.end(), dv_beta.begin());
+    // AsyncArray is freed in stream order, so the host does not wait for the kernel
+    Gpu::AsyncArray<Real> dv_beta(hv_beta.data(), hv_beta.size());
     Real const* beta = dv_beta.data();
 
     MFItInfo mfi_info;
@@ -457,6 +463,7 @@ MLEBABecLap::setEBDirichlet (int amrlev, const MultiFab& phi, Vector<Real> const
 void
 MLEBABecLap::setEBHomogDirichlet (int amrlev, const MultiFab& beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     const int beta_ncomp = beta.nComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
@@ -535,6 +542,7 @@ MLEBABecLap::setEBHomogDirichlet (int amrlev, const MultiFab& beta)
 void
 MLEBABecLap::setEBHomogDirichlet (int amrlev, Real beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
     if (m_eb_phi[amrlev] == nullptr) {
@@ -599,6 +607,7 @@ MLEBABecLap::setEBHomogDirichlet (int amrlev, Real beta)
 void
 MLEBABecLap::setEBHomogDirichlet (int amrlev, Vector<Real> const& hv_beta)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int ncomp = getNComp();
     bool phi_on_centroid = (m_phi_loc == Location::CellCentroid);
     if (m_eb_phi[amrlev] == nullptr) {
@@ -621,8 +630,8 @@ MLEBABecLap::setEBHomogDirichlet (int amrlev, Vector<Real> const& hv_beta)
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(m_factory[amrlev][0].get());
     const FabArray<EBCellFlagFab>* flags = (factory) ? &(factory->getMultiEBCellFlagFab()) : nullptr;
 
-    Gpu::DeviceVector<Real> dv_beta(hv_beta.size());
-    Gpu::copy(Gpu::hostToDevice, hv_beta.begin(), hv_beta.end(), dv_beta.begin());
+    // AsyncArray is freed in stream order, so the host does not wait for the kernel
+    Gpu::AsyncArray<Real> dv_beta(hv_beta.data(), hv_beta.size());
     Real const* beta = dv_beta.data();
 
     MFItInfo mfi_info;
@@ -1344,7 +1353,11 @@ MLEBABecLap::applyBC (int amrlev, int mglev, MultiFab& in, BCMode bc_mode, State
     ebtags.reserve(in.local_size() * 2 * AMREX_SPACEDIM*ncomp);
 #endif
     MFItInfo mfi_info;
-    if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
+    if (Gpu::notInLaunchRegion()) {
+        mfi_info.SetDynamic(true);
+    } else {
+        mfi_info.DisableDeviceSync(); // builds tags only
+    }
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

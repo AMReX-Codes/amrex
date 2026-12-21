@@ -86,6 +86,7 @@ MLEBTensorOp::setShearViscosity (int amrlev, Real eta)
 void
 MLEBTensorOp::setBulkViscosity (int amrlev, const Array<MultiFab const*,AMREX_SPACEDIM>& kappa)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         MultiFab::Copy(m_kappa[amrlev][0][idim], *kappa[idim], 0, 0, 1, 0);
     }
@@ -96,6 +97,7 @@ MLEBTensorOp::setBulkViscosity (int amrlev, const Array<MultiFab const*,AMREX_SP
 void
 MLEBTensorOp::setBulkViscosity (int amrlev, Real kappa)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         m_kappa[amrlev][0][idim].setVal(kappa);
     }

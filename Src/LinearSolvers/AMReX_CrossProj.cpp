@@ -789,6 +789,9 @@ CrossProj::solve (MultiFab& a_soln, MultiFab const& a_rhs)
     }
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(a_soln.boxArray() == m_grids && a_soln.DistributionMap() == m_dmap,
         "GMG::CrossProj: a_soln and a_rhs must have the same BoxArray and DistributionMapping");
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     Level& T = *m_top;
     Level& P = m_reduced ? *m_hier[0][0] : T; // PCG level: P.b is r, P.x is z
     int const nc = P.ncomp;

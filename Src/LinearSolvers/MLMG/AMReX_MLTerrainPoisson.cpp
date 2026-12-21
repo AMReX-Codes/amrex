@@ -205,6 +205,7 @@ MLTerrainPoisson::setZPhys (int amrlev, MultiFab const& z_phys_nd)
 void
 MLTerrainPoisson::setAreas (int amrlev, Array<MultiFab const*,AMREX_SPACEDIM> const& area)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     AMREX_ALWAYS_ASSERT(amrlev == 0);
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         AMREX_ALWAYS_ASSERT(area[idim]->ixType() == m_area[0][idim].ixType());

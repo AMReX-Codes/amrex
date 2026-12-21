@@ -85,6 +85,22 @@ Nvidia-H200-single-precision:
     # Show GPU load before testing: a GPU that another process keeps busy
     # makes the tests run many times slower.
     - nvidia-smi || true
+    # Run on the two least busy GPUs: lowest GPU use summed over five
+    # samples, one second apart, then least memory in use. Memory catches
+    # another job that holds a GPU between kernels. GPUs are selected by
+    # UUID, because CUDA and nvidia-smi may number them differently.
+    - |
+      gpus=$(for i in 1 2 3 4 5; do
+               nvidia-smi --query-gpu=uuid,utilization.gpu,memory.used \
+                          --format=csv,noheader,nounits 2>/dev/null
+               sleep 1
+             done |
+             awk -F', *' '/^GPU-/ {u[$1] += $2; if ($3 > m[$1]) m[$1] = $3}
+                          END {for (g in u) print u[g], m[g], g}' |
+             sort -k1,1n -k2,2n | head -n 2 | awk '{print $3}' | paste -sd, -)
+      if [ -n "$gpus" ]; then export CUDA_VISIBLE_DEVICES=$gpus; fi
+      echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset}"
+      nvidia-smi -L || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.
@@ -132,7 +148,19 @@ AMD-MI300A:
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
     # Show GPU load before testing: a GPU that another process keeps busy
     # makes the tests run many times slower.
-    - rocm-smi --showuse --showmemuse --showpids || true
+    - rocm-smi --showuse --showmemuse --showpids --showuniqueid || true
+    # Run on the two least busy GPUs. GPU use is summed over five samples,
+    # one second apart, because one sample can miss a job between kernels.
+    # rocminfo lists only the selected GPUs; compare its UUIDs with the
+    # unique IDs above to confirm the numbering matches.
+    - |
+      gpus=$(for i in 1 2 3 4 5; do rocm-smi --showuse --csv 2>/dev/null; sleep 1; done |
+             awk -F, '/^card[0-9]+,/ {sub(/^card/, "", $1); u[$1] += $2}
+                      END {for (g in u) print u[g], g}' |
+             sort -k1,1n -k2,2n | head -n 2 | awk '{print $2}' | sort -n | paste -sd, -)
+      if [ -n "$gpus" ]; then export ROCR_VISIBLE_DEVICES=$gpus; fi
+      echo "ROCR_VISIBLE_DEVICES=${ROCR_VISIBLE_DEVICES-unset}"
+      rocminfo | grep -E 'Uuid: +GPU-' || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.
@@ -174,9 +202,10 @@ Intel-PVC:
     - cmake --build build -j 16
     - export AMREX_THE_ARENA_INIT_SIZE=1e9
     # Show GPU load before testing: a GPU that another process keeps busy
-    # makes the tests run many times slower. xpu-smi may be missing from
-    # the oneAPI image, so this is best effort.
-    - xpu-smi ps || echo "xpu-smi is not available; skipping the GPU status check"
+    # makes the tests run many times slower. xpu-smi is not in the image, but
+    # the Intel GPU apt repository configured in the image provides it.
+    - apt-get install -y xpu-smi || true
+    - xpu-smi ps || true
     # Publish nightly results to https://my.cdash.org/index.php?project=AMReX
     # Scheduled pipelines only. Submits even when the tests failed, then exits
     # with the test status; a failed submission never fails the job.

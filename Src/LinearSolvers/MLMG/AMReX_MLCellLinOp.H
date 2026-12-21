@@ -750,6 +750,8 @@ setLOBndryConds (const Geometry& geom, const Real* dx,
                  const Array<Real,AMREX_SPACEDIM>& domain_bloc_hi,
                  LinOpBCType crse_fine_bc_type)
 {
+    [[maybe_unused]] Gpu::SyncAtExitOnly sync_at_exit{};
+
     const Box& domain = geom.Domain();
 
 #ifdef AMREX_USE_OMP
@@ -784,7 +786,7 @@ setLOBndryConds (const Geometry& geom, const Real* dx,
         }
     }
     Gpu::copyAsync(Gpu::hostToDevice, hv.begin(), hv.end(), bctl_dv.begin());
-    Gpu::streamSynchronize();
+    hv.free_async(); // the copy may still read it
 }
 
 /// \endcond
@@ -964,6 +966,7 @@ void
 MLCellLinOpT<MF>::setLevelBC (int amrlev, const MF* a_levelbcdata, const MF* robinbc_a,
                               const MF* robinbc_b, const MF* robinbc_f)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     BL_PROFILE("MLCellLinOp::setLevelBC()");
 
     AMREX_ALWAYS_ASSERT(amrlev >= 0 && amrlev < this->m_num_amr_levels);
@@ -1204,7 +1207,7 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
         if (! m_bc_tags[amrlev][mglev].is_defined()) {
             Vector<MLMGABCTag<RT>> tags;
             tags.reserve(in.local_size()*2*AMREX_SPACEDIM*ncomp);
-            for (MFIter mfi(in); mfi.isValid(); ++mfi) {
+            for (MFIter mfi(in, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
                 const Box& vbx = mfi.validbox();
                 const auto & bdlv = bcondloc.bndryLocs(mfi);
                 const auto & bdcv = bcondloc.bndryConds(mfi);
@@ -2615,7 +2618,7 @@ MLCellLinOpT<MF>::prepareForSolve ()
                         Vector<MLMGPSEBTag<RT>> tags;
                         tags.reserve(foo.local_size()*AMREX_SPACEDIM*ncomp);
 
-                        for (MFIter mfi(foo); mfi.isValid(); ++mfi)
+                        for (MFIter mfi(foo, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
                         {
                             const Box& vbx = mfi.validbox();
 
@@ -2726,7 +2729,7 @@ MLCellLinOpT<MF>::prepareForSolve ()
                     Vector<MLMGPSTag<RT>> tags;
                     tags.reserve(foo.local_size()*AMREX_SPACEDIM*ncomp);
 
-                    for (MFIter mfi(foo); mfi.isValid(); ++mfi)
+                    for (MFIter mfi(foo, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi)
                     {
                         const Box& vbx = mfi.validbox();
 

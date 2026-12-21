@@ -315,6 +315,8 @@ void GMRES<V,M>::solve (V& a_sol, V const& a_rhs, RT a_tol_rel, RT a_tol_abs, in
     if (m_status == -1 && m_its >= a_its) { m_status = 1; }
     m_rnorm0 = rnorm0;
 
+    // Queued kernels may still use the vectors freed below.
+    Gpu::streamSynchronize();
     m_v_tmp_rhs.reset();
     m_v_tmp_lhs.reset();
     m_vv.clear();

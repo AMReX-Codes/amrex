@@ -542,6 +542,7 @@ template <typename MF>
 void
 MLNodeLinOpT<MF>::setOversetMask (int amrlev, const iMultiFab& a_dmask)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

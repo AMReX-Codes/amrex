@@ -704,6 +704,8 @@ void AlgMG<T>::solve (AlgVector<T>& a_sol, AlgVector<T> const& a_rhs)
 
     prepare();
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     // Singular: iterate on the rhs with its mean removed.
     AlgVector<T> const* prhs = &a_rhs;
     if (m_singular) {
@@ -789,6 +791,7 @@ template <typename T>
 void AlgMG<T>::precond (AlgVector<T>& x, AlgVector<T> const& b)
 {
     prepare();
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     vcycle(x, b);
     project_out(x);
 }

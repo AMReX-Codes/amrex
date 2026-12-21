@@ -39,6 +39,7 @@ int main(int argc, char* argv[])
                 a[b](i,j,k,0) = Real(3.14) / m[b](i,j,k);
                 a[b](i,j,k,1) = Real(6.28) / m[b](i,j,k);
             });
+            Gpu::streamSynchronize(); // before mask is freed
         }
 
         mf.SumBoundary(0, 1, period, false);
