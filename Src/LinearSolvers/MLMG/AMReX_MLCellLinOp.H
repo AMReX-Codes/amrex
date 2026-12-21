@@ -595,6 +595,14 @@ protected:
     {
     public:
         BndryCondLoc (const BoxArray& ba, const DistributionMapping& dm, int ncomp);
+        ~BndryCondLoc () {
+            // Queued BC kernels may still read bctl_dv.
+            if (Gpu::inNoSyncRegion()) { bctl_dv.free_async(); }
+        }
+        BndryCondLoc (BndryCondLoc const&) = delete;
+        BndryCondLoc (BndryCondLoc &&) = delete;
+        BndryCondLoc& operator= (BndryCondLoc const&) = delete;
+        BndryCondLoc& operator= (BndryCondLoc &&) = delete;
 
         void setLOBndryConds (const Geometry& geom, const Real* dx,
                               const Vector<Array<BCType,AMREX_SPACEDIM> >& lobc,
