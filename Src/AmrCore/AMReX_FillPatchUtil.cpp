@@ -67,6 +67,9 @@ namespace amrex
 
             const int use_limiter = 0;
 
+            // The interpolation below runs on the host.
+            Gpu::streamSynchronize();
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif

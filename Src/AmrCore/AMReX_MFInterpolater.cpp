@@ -55,6 +55,8 @@ MFPCInterp::interp (MultiFab const& crsemf, int ccomp, MultiFab& finemf, int fco
     } else
 #endif
     {
+        // The host loops below read data the GPU may still be writing.
+        Gpu::streamSynchronize();
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif
@@ -236,6 +238,8 @@ MFCellConsLinInterp::interp (MultiFab const& crsemf, int ccomp, MultiFab& finemf
     } else
 #endif
     {
+        // The host loops below read data the GPU may still be writing.
+        Gpu::streamSynchronize();
         BCRec const* pbc = bcs.data() + bcomp;
 
 #ifdef AMREX_USE_OMP
@@ -438,6 +442,8 @@ MFCellConsLinMinmaxLimitInterp::interp (MultiFab const& crsemf, int ccomp, Multi
     } else
 #endif
     {
+        // The host loops below read data the GPU may still be writing.
+        Gpu::streamSynchronize();
         BCRec const* pbc = bcs.data() + bcomp;
 
 #ifdef AMREX_USE_OMP
@@ -522,6 +528,8 @@ MFCellBilinear::interp (MultiFab const& crsemf, int ccomp, MultiFab& finemf, int
     } else
 #endif
     {
+        // The host loops below read data the GPU may still be writing.
+        Gpu::streamSynchronize();
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif
@@ -577,6 +585,8 @@ MFNodeBilinear::interp (MultiFab const& crsemf, int ccomp, MultiFab& finemf, int
     } else
 #endif
     {
+        // The host loops below read data the GPU may still be writing.
+        Gpu::streamSynchronize();
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif

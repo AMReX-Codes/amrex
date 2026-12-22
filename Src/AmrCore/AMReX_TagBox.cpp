@@ -450,6 +450,9 @@ TagBoxArray::local_collate_cpu (Gpu::PinnedVector<IntVect>& v) const
 {
     if (this->local_size() == 0) { return; }
 
+    // The host loops below read tags the GPU may still be writing.
+    Gpu::streamSynchronize();
+
     Vector<int> count(this->local_size());
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
