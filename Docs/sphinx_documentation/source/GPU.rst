@@ -2094,7 +2094,9 @@ AMReX's :cpp:`MultiFab`-level functions (e.g., :cpp:`setVal`,
 is complete or ordered before the work queued afterward on stream 0.
 
 * By default, work that ran on other streams has completed when the
-  function returns. Only work on stream 0 may still be running.
+  function returns. Only work on stream 0 may still be running. The
+  :cpp:`_nowait` functions are an exception: their work on other streams may
+  also still be running, but stream 0 waits for it on the GPU.
 * Inside a :cpp:`Gpu::StreamOrderedRegion`, work on other streams may still
   be running, but stream 0 waits for it on the GPU.
 

@@ -70,6 +70,7 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
         //
         int N_locs = (*TheFB.m_LocTags).size();
         if (N_locs == 0) { return; }
+        m_local_comm_work = true;
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
@@ -232,12 +233,17 @@ FabArray<FAB>::FillBoundary_finish ()
 {
     BL_PROFILE("FillBoundary_finish()");
 
+#ifdef AMREX_USE_MPI
+    BL_PROFILE_SYNC_STOP();
+#endif
+
+    // Return without waiting if the nowait function had nothing to do.
+    if (!std::exchange(m_local_comm_work, false) && !fbd) { return; }
+
     // This also waits for the local work of the nowait function.
     [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
 #ifdef AMREX_USE_MPI
-
-    BL_PROFILE_SYNC_STOP();
 
     if (!fbd) { return; }
 
@@ -462,6 +468,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
         !period.isAnyPeriodic() && !to_ghost_cells_only && (offset == 0))
     {
         if (this != &src) { // avoid self copy or plus
+            m_local_comm_work = true;
             auto const& da = this->array(0, dcomp);
             auto const& sa = src.const_array(0, scomp);
             Box box = amrex::grow(src.box(0),snghost)
@@ -529,6 +536,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
         // non-cell-centered data this simplistic way.
         //
         if (this != &src) { // avoid self copy or plus
+            m_local_comm_work = (local_size() > 0);
             if (op == FabArrayBase::COPY) {
                 Copy(*this, src, scomp, dcomp, ncomp, IntVect(0));
             } else {
@@ -549,6 +557,7 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
 
         int N_locs = (*thecpc.m_LocTags).size();
         if (N_locs == 0) { return; }
+        m_local_comm_work = true;
 #ifdef AMREX_USE_GPU
         if (Gpu::inLaunchRegion())
         {
@@ -693,12 +702,17 @@ FabArray<FAB>::ParallelCopy_finish ()
 {
     BL_PROFILE("FabArray::ParallelCopy_finish()");
 
+#ifdef BL_USE_MPI
+    BL_PROFILE_SYNC_STOP();
+#endif
+
+    // Return without waiting if the nowait function had nothing to do.
+    if (!std::exchange(m_local_comm_work, false) && !pcd) { return; }
+
     // This also waits for the local work of the nowait function.
     [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
 #ifdef BL_USE_MPI
-
-    BL_PROFILE_SYNC_STOP();
 
     if (!pcd) { return; }
 
@@ -1520,6 +1534,7 @@ FillBoundaryAndSync (Vector<MF*> const& mf, Vector<int> const& scomp,
                      Vector<Periodicity> const& period)
 {
     BL_PROFILE("FillBoundaryAndSync(Vector)");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int N = mf.size();
     for (int i = 0; i < N; ++i) {
         mf[i]->FillBoundaryAndSync_nowait(scomp[i], ncomp[i], nghost[i], period[i]);

@@ -213,6 +213,13 @@ public:
 
         AMREX_ASSERT(nghost.allLE(mf.nGrowVect()));
 
+#ifdef AMREX_USE_GPU
+        // CPU boundary functions read mf on the host.
+        if constexpr (std::is_same_v<F,CpuBndryFuncFab> || std::is_same_v<F,BndryFuncArray>) {
+            if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
+        }
+#endif
+
         //! create a grown domain box containing valid + periodic cells
         const Box& domain = amrex::convert(m_geom.Domain(), mf.boxArray().ixType());
         Box gdomain = domain;

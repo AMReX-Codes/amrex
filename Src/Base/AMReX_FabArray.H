@@ -1941,6 +1941,9 @@ public:
     std::unique_ptr<FBData<FAB>> fbd;
     std::unique_ptr<PCData<FAB>> pcd;
 
+    //! A _nowait function has started local work without using fbd or pcd.
+    bool m_local_comm_work = false;
+
     // Pointer to temporary fab used in non-blocking amrex::OverrideSync
     std::unique_ptr< FabArray<FAB> > os_temp;
 

@@ -769,6 +769,11 @@ void
 Comm_finish (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData const& cmd,
              CommHandler handler, DTOS const& dtos, Proj const& proj)
 {
+    // Return without waiting if there is nothing to do.
+    if ((!cmd.m_LocTags || cmd.m_LocTags->empty()) &&
+        (!cmd.m_RcvTags || cmd.m_RcvTags->empty()) &&
+        (!cmd.m_SndTags || cmd.m_SndTags->empty())) { return; }
+
     // This also waits for the local work of Comm_nowait.
     [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 

@@ -949,6 +949,11 @@ ParallelCopy_finish (FabArray<FAB>& dest, CommHandler handler,
     if (dest.empty()) {
         return;
     }
+    // Return without waiting if there is nothing to do.
+    if ((!cmd.m_LocTags || cmd.m_LocTags->empty()) &&
+        (!cmd.m_RcvTags || cmd.m_RcvTags->empty()) &&
+        (!cmd.m_SndTags || cmd.m_SndTags->empty())) { return; }
+
     // This also waits for the local work of the nowait function.
     [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
 #ifdef AMREX_USE_MPI
@@ -1003,6 +1008,11 @@ void
 ParallelCopy_finish (DoLocalCopy, FabArray<FAB>& dest, const FabArray<FAB>& src, CommHandler handler,
                      const FabArrayBase::CommMetaData& cmd, const DataPacking& data_packing)
 {
+    // Return without waiting if there is nothing to do.
+    if ((!cmd.m_LocTags || cmd.m_LocTags->empty()) &&
+        (!cmd.m_RcvTags || cmd.m_RcvTags->empty()) &&
+        (!cmd.m_SndTags || cmd.m_SndTags->empty())) { return; }
+
     [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
     // Eagerly do the local work and hope for some overlap with communication
     if (cmd.m_LocTags && !cmd.m_LocTags->empty()) {
@@ -1455,6 +1465,10 @@ FillPolar (FabArray<FAB>& mf, Box const& domain);
  * domain and ghost cells at periodic boundaries. The FillBoundary here can
  * be used to fill non-local domain boundaries (e.g., in spherical and
  * cylindrical coordinates) given appropriate index and component mappings.
+ *
+ * On GPUs, the local work may still be running when this returns. mf must stay
+ * alive and unmodified, and its ghost cells must not be used, until
+ * FillBoundary_finish returns.
  *
  * \tparam FAB  MultiFab/FabArray type
  * \tparam DTOS Index mapping from destination from source. See
