@@ -1586,7 +1586,8 @@ protected:
 
 private:
     /** Called by the CPU Redistribute() for each particle that leaves its tile, after it is
-     * located in pld. It is not called for particles that stay in their tile, and not on GPU.
+     * located in pld. It may be skipped for particles that stay in their tile,
+     * and is not called on GPU.
      */
     virtual void particlePostLocate (ParticleType& /*p*/, const ParticleLocData& /*pld*/,
                                      const int /*lev*/) {}
