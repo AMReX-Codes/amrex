@@ -85,9 +85,10 @@ public:
 private:
     IntVect m_domain_lo;
     Geometry m_geom;
-    std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
     Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cos;
     Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_sin;
+    // Declared last so it is destroyed first: its destructor waits for queued work.
+    std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
 };
 
 template <typename MF>

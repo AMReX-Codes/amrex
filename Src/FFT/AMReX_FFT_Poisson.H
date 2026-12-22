@@ -104,9 +104,10 @@ private:
     IntVect m_domain_lo;
     Geometry m_geom;
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
+    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
+    // Declared last so they are destroyed first: their destructors wait for queued work.
     std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
     std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
-    Array<Gpu::DeviceVector<typename MF::value_type>,AMREX_SPACEDIM> m_cosm1;
 };
 
 #if (AMREX_SPACEDIM == 3)
@@ -294,12 +295,13 @@ private:
     IntVect m_domain_lo;
     Geometry m_geom;
     Array<std::pair<Boundary,Boundary>,AMREX_SPACEDIM> m_bc;
-    std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
-    std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
     MF m_spmf_r;
     using cMF = FabArray<BaseFab<GpuComplex<T>>>;
     cMF m_spmf_c;
     Array<Gpu::DeviceVector<T>,2> m_cosm1;
+    // Declared last so they are destroyed first: their destructors wait for queued work.
+    std::unique_ptr<R2X<typename MF::value_type>> m_r2x;
+    std::unique_ptr<R2C<typename MF::value_type>> m_r2c;
 };
 
 template <typename MF>
@@ -1026,9 +1028,7 @@ void fill_physbc (MF& mf, Geometry const& geom,
                 tag.dfab(i,j,k) = tag.dfab(siv);
             }
         });
-#if defined(AMREX_USE_GPU)
-    Gpu::streamSyncUnlessNoSync();
-#else
+#if !defined(AMREX_USE_GPU)
     }
 #endif
 }

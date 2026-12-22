@@ -809,6 +809,8 @@ R2C<T,D,C>::R2C (std::array<int,AMREX_SPACEDIM> const& domain_size, Info const& 
 template <typename T, Direction D, bool C>
 R2C<T,D,C>::~R2C ()
 {
+    // Queued work may still use the plans and data freed here.
+    if (Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
     if (m_fft_bwd_x.plan != m_fft_fwd_x.plan) {
         m_fft_bwd_x.destroy();
     }
@@ -1107,14 +1109,12 @@ void R2C<T,D,C>::forward (RT const* in, CT* out)
 
     if (rsz > 0) {
         Gpu::dtod_memcpy_async(rdata.get(),in,rsz);
-        Gpu::streamSynchronize();
     }
 
     forward(m_raw_mf, m_raw_cmf);
 
     if (csz) {
         Gpu::dtod_memcpy_async(out,cdata.get(),csz);
-        Gpu::streamSynchronize();
     }
 }
 
@@ -1221,14 +1221,12 @@ void R2C<T,D,C>::backward (CT const* in, RT* out)
 
     if (csz) {
         Gpu::dtod_memcpy_async(cdata.get(),in,csz);
-        Gpu::streamSynchronize();
     }
 
     backward(m_raw_cmf, m_raw_mf);
 
     if (rsz > 0) {
         Gpu::dtod_memcpy_async(out,rdata.get(),rsz);
-        Gpu::streamSynchronize();
     }
 }
 

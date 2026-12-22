@@ -216,8 +216,13 @@ void hip_execute (rocfft_plan plan, void **in, void **out)
 
     AMREX_ROCFFT_SAFE_CALL(rocfft_execute(plan, in, out, execinfo));
 
-    amrex::Gpu::streamSynchronize();
-    amrex::The_Arena()->free(buffer);
+    // execinfo may be destroyed with the transform still queued.
+    if (amrex::Gpu::inNoSyncRegion()) {
+        amrex::Gpu::freeAsync(amrex::The_Arena(), buffer);
+    } else {
+        amrex::Gpu::streamSynchronize();
+        amrex::The_Arena()->free(buffer);
+    }
 
     AMREX_ROCFFT_SAFE_CALL(rocfft_execution_info_destroy(execinfo));
 }
