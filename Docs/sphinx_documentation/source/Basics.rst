@@ -2327,6 +2327,10 @@ choose to use non-blocking calls must ensure the calls are properly used to avoi
 conditions, which typically means not interacting with the MultiFab between the
 :cpp:`_nowait` and :cpp:`_finish` calls.
 
+On GPUs, the :cpp:`_nowait` function may return while its GPU work is still running,
+even in runs with a single process.  The source MultiFab must stay alive and unmodified,
+and the destination must not be used, until the :cpp:`_finish` function returns.
+
 
 .. _sec:basics:mfiter:
 

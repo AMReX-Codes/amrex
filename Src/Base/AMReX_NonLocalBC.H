@@ -788,6 +788,23 @@ UnpackRecvBuffers (const ApplyDtosAndProjectionOnReciever<DTOS, FabProj>& packin
 static_assert(IsDataPacking<ApplyDtosAndProjectionOnReciever<>, FArrayBox>(), // NOLINT(bugprone-throw-keyword-missing)
               "ApplyDtosAndProjectionOnReciever<> is expected to satisfy the DataPacking concept.");
 
+/// \cond DOXYGEN_IGNORE
+namespace detail {
+    struct NoRegion {};
+
+    template <typename DataPacking>
+    struct IsAMReXPacking : std::is_same<DataPacking, PackComponents> {};
+
+    template <typename DTOS, typename Proj>
+    struct IsAMReXPacking<ApplyDtosAndProjectionOnReciever<DTOS, Proj>> : std::true_type {};
+
+    //! Region for AMReX's own packings. A user's packing functions may rely on
+    //! implicit synchronization, so they do not run in a region.
+    template <typename DataPacking, typename Region>
+    using PackingRegion = std::conditional_t<IsAMReXPacking<DataPacking>::value, Region, NoRegion>;
+}
+/// \endcond
+
 ////////////////////////////////////////////////////////////////////////////////////
 //                                                             [ParallelCopy_nowait]
 
@@ -861,7 +878,10 @@ CommHandler ParallelCopy_nowait (NoLocalCopy, FabArray<FAB>&, const FabArray<FAB
 }
 #endif
 
-//! Initiate recv and send calls for MPI and return after doing local work.
+//! Initiate recv and send calls for MPI and start the local work.
+//!
+//! On GPUs, the local work may still be running when this returns. src must stay alive and
+//! unmodified, and dest must not be used, until ParallelCopy_finish returns.
 //!
 //! DataPacking is a customization point object to control the behaviour of packing and unpacking
 //! send or recv data buffers. It is used to perform interpolation or data transformations on either
@@ -892,6 +912,8 @@ ParallelCopy_nowait (FabArray<FAB>& dest, const FabArray<FAB>& src,
                      const FabArrayBase::CommMetaData& cmd, const DataPacking& data_packing)
 {
     CommHandler comm = ParallelCopy_nowait(no_local_copy, dest, src, cmd, data_packing);
+    // No host wait for the local work. That is left to ParallelCopy_finish.
+    [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::StreamOrderedRegion> ordered{};
     // Eagerly do the local work and hope for some overlap with communication
     if (cmd.m_LocTags && !cmd.m_LocTags->empty()) {
         LocalCopy(data_packing, dest, src, *cmd.m_LocTags);
@@ -920,7 +942,6 @@ ParallelCopy_nowait (FabArray<FAB>& dest, const FabArray<FAB>& src,
 template <BaseFabType FAB, typename DataPacking>
 requires (IsDataPacking<DataPacking, FAB>::value)
 void
-#ifdef AMREX_USE_MPI
 ParallelCopy_finish (FabArray<FAB>& dest, CommHandler handler,
                      const FabArrayBase::CommMetaData& cmd, const DataPacking& data_packing)
 {
@@ -928,6 +949,9 @@ ParallelCopy_finish (FabArray<FAB>& dest, CommHandler handler,
     if (dest.empty()) {
         return;
     }
+    // This also waits for the local work of the nowait function.
+    [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
+#ifdef AMREX_USE_MPI
     // Return if nothing do
     if (ParallelContext::NProcsSub() == 1) {
         return;
@@ -951,10 +975,10 @@ ParallelCopy_finish (FabArray<FAB>& dest, CommHandler handler,
     if (cmd.m_SndTags && !(cmd.m_SndTags->empty())) {
         ParallelDescriptor::Waitall(handler.send.request, handler.send.stats);
     }
-}
 #else
-ParallelCopy_finish (FabArray<FAB>&, CommHandler, const FabArrayBase::CommMetaData&, const DataPacking&) {}
+    amrex::ignore_unused(handler, cmd, data_packing);
 #endif
+}
 
 //! Blockingly wait for all communication to be done and fill the local FABs with received data.
 //!
@@ -979,6 +1003,7 @@ void
 ParallelCopy_finish (DoLocalCopy, FabArray<FAB>& dest, const FabArray<FAB>& src, CommHandler handler,
                      const FabArrayBase::CommMetaData& cmd, const DataPacking& data_packing)
 {
+    [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
     // Eagerly do the local work and hope for some overlap with communication
     if (cmd.m_LocTags && !cmd.m_LocTags->empty()) {
         LocalCopy(data_packing, dest, src, *cmd.m_LocTags);
@@ -1027,6 +1052,8 @@ ParallelCopy_alltoallv (FabArray<FAB>& dest, const FabArray<FAB>& src,
     // using the data.
     if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #endif
+
+    [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
 
 #ifdef AMREX_USE_MPI
     if (comm == MPI_COMM_NULL) { comm = ParallelContext::CommunicatorSub(); }
@@ -1134,6 +1161,8 @@ ParallelCopy_alltoall (FabArray<FAB>& dest, const FabArray<FAB>& src,
     // using the data.
     if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #endif
+
+    [[maybe_unused]] detail::PackingRegion<DataPacking, Gpu::DeferredSyncRegion> deferred_sync{};
 
 #ifdef AMREX_USE_MPI
     if (comm == MPI_COMM_NULL) { comm = ParallelContext::CommunicatorSub(); }

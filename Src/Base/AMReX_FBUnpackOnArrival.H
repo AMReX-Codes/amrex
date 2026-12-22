@@ -376,19 +376,8 @@ FabArray<FAB>::FB_on_arrival_finish ()
         }
     }
 
-    // In a no-sync region the recv buffer is released in stream order.
-    const bool sync = !Gpu::inNoSyncRegion();
-    if (sync) {
-        BL_PROFILE("FB::unpack_sync");
-        Gpu::streamSynchronize();
-    }
-    if (fbd->the_recv_data) {
-        if (sync) {
-            The_Comms_Arena()->free(fbd->the_recv_data);
-        } else {
-            Gpu::freeAsync(The_Comms_Arena(), fbd->the_recv_data);
-        }
-    }
+    // The caller, FillBoundary_finish, does the wait.
+    if (fbd->the_recv_data) { Gpu::freeAsync(The_Comms_Arena(), fbd->the_recv_data); }
 
     if (N_snds > 0) {
         BL_PROFILE("FB::wait_sends");

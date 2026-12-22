@@ -58,6 +58,9 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
     if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #endif
 
+    // No host wait for the local work. That is left to FillBoundary_finish.
+    [[maybe_unused]] Gpu::StreamOrderedRegion ordered{};
+
     const FB& TheFB = getFB(nghost, period, cross, enforce_periodicity_only, override_sync, sumboundary_src_nghost);
 
     if (ParallelContext::NProcsSub() == 1)
@@ -79,7 +82,6 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
             } else {
                 FB_local_copy_gpu(TheFB, scomp, ncomp);
             }
-            Gpu::streamSyncUnlessNoSync();
         }
         else
 #endif
@@ -197,9 +199,6 @@ FabArray<FAB>::FBEP_nowait (int scomp, int ncomp, const IntVect& nghost,
             } else {
                 FB_local_copy_gpu(TheFB, scomp, ncomp);
             }
-            if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
-                Gpu::streamSynchronize();
-            }
         }
         else
 #endif
@@ -231,9 +230,13 @@ requires (BaseFabType<F>)
 void
 FabArray<FAB>::FillBoundary_finish ()
 {
+    BL_PROFILE("FillBoundary_finish()");
+
+    // This also waits for the local work of the nowait function.
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
 #ifdef AMREX_USE_MPI
 
-    BL_PROFILE("FillBoundary_finish()");
     BL_PROFILE_SYNC_STOP();
 
     if (!fbd) { return; }
@@ -291,11 +294,7 @@ FabArray<FAB>::FillBoundary_finish ()
 
         if (fbd->the_recv_data)
         {
-            if (Gpu::inNoSyncRegion()) {
-                Gpu::freeAsync(amrex::The_Comms_Arena(), fbd->the_recv_data);
-            } else {
-                amrex::The_Comms_Arena()->free(fbd->the_recv_data);
-            }
+            Gpu::freeAsync(amrex::The_Comms_Arena(), fbd->the_recv_data);
             fbd->the_recv_data = nullptr;
         }
     }
@@ -452,6 +451,12 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
     if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #endif
 
+    // Must be checked before the region below, which sets the no-sync flag.
+    [[maybe_unused]] const bool sync_between_passes = !Gpu::inNoSyncRegion();
+
+    // No host wait for the local work. That is left to ParallelCopy_finish.
+    [[maybe_unused]] Gpu::StreamOrderedRegion ordered{};
+
     if ((ParallelDescriptor::NProcs() == 1) &&
         (this->size() == 1) &&  (src.size() == 1) &&
         !period.isAnyPeriodic() && !to_ghost_cells_only && (offset == 0))
@@ -468,7 +473,6 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
                             [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
                                 da(i,j,k,n) = sa(i,j,k,n);
                             });
-                    Gpu::streamSyncUnlessNoSync();
                 } else
 #endif
                 {
@@ -492,7 +496,6 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
                             [=] AMREX_GPU_DEVICE (int i, int j, int k, int n) {
                                 da(i,j,k,n) += sa(i,j,k,n);
                             });
-                    Gpu::streamSyncUnlessNoSync();
                 } else
 #endif
                 {
@@ -551,7 +554,6 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
         {
             PC_local_gpu(thecpc, src, scomp, dcomp, ncomp, op,
                          deterministic && (op == FabArrayBase::ADD));
-            Gpu::streamSyncUnlessNoSync();
         }
         else
 #endif
@@ -655,9 +657,6 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
             {
                 PC_local_gpu(thecpc, src, SC, DC, NC, op,
                              deterministic && (op == FabArrayBase::ADD));
-                if (!Gpu::inNoSyncRegion() && N_rcvs == 0) {
-                    Gpu::streamSynchronize();
-                }
             }
             else
 #endif
@@ -669,6 +668,8 @@ FabArray<FAB>::ParallelCopy_nowait (const FabArray<FAB>& src,
         if (!last_iter)
         {
             ParallelCopy_finish();
+            // Release this pass's recv buffer before the next one is allocated.
+            if (sync_between_passes) { Gpu::streamSynchronize(); }
             BL_PROFILE_SYNC_START_TIMED("SyncBeforeComms: PC");
 
             SC += NC;
@@ -690,10 +691,13 @@ template <class FAB>
 void
 FabArray<FAB>::ParallelCopy_finish ()
 {
+    BL_PROFILE("FabArray::ParallelCopy_finish()");
+
+    // This also waits for the local work of the nowait function.
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
 #ifdef BL_USE_MPI
 
-    BL_PROFILE("FabArray::ParallelCopy_finish()");
     BL_PROFILE_SYNC_STOP();
 
     if (!pcd) { return; }
@@ -744,11 +748,7 @@ FabArray<FAB>::ParallelCopy_finish ()
 
         if (pcd->the_recv_data)
         {
-            if (Gpu::inNoSyncRegion()) {
-                Gpu::freeAsync(amrex::The_Comms_Arena(), pcd->the_recv_data);
-            } else {
-                amrex::The_Comms_Arena()->free(pcd->the_recv_data);
-            }
+            Gpu::freeAsync(amrex::The_Comms_Arena(), pcd->the_recv_data);
             pcd->the_recv_data = nullptr;
         }
     }
@@ -775,6 +775,8 @@ FabArray<FAB>::copyTo (FAB& dest, int scomp, int dcomp, int ncomp, int nghost) c
 
     BL_ASSERT(dcomp + ncomp <= dest.nComp());
     BL_ASSERT(IntVect(nghost).allLE(nGrowVect()));
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     int root_proc = this->DistributionMap()[0];
 
@@ -805,12 +807,7 @@ FabArray<FAB>::copyTo (FAB& dest, int scomp, int dcomp, int ncomp, int nghost) c
 #ifdef AMREX_USE_GPU
         if (pb != p0) {
             Gpu::htod_memcpy_async(p0, pb, sizeof(T)*count);
-            if (Gpu::inNoSyncRegion()) {
-                Gpu::freeAsync(The_Pinned_Arena(), pb);
-            } else {
-                Gpu::streamSynchronize();
-                The_Pinned_Arena()->free(pb);
-            }
+            Gpu::freeAsync(The_Pinned_Arena(), pb);
         }
 #endif
     }
@@ -1143,6 +1140,7 @@ void
 FillBoundary_finish (Vector<MF*> const& mf)
 {
     BL_PROFILE("FillBoundary_finish(Vector)");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int N = mf.size();
     for (int i = 0; i < N; ++i) {
         mf[i]->FillBoundary_finish();
@@ -1208,6 +1206,7 @@ void
 FillBoundaryAndSync_finish (Vector<MF*> const& mf)
 {
     BL_PROFILE("FillBoundaryAndSync_finish(Vector)");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int N = mf.size();
     for (int i = 0; i < N; ++i) {
         mf[i]->FillBoundaryAndSync_finish();
@@ -1237,6 +1236,7 @@ FillBoundary (Vector<MF*> const& mf, Vector<int> const& scomp,
 {
     BL_PROFILE("FillBoundary(Vector)");
 #if 1
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     const int N = mf.size();
     for (int i = 0; i < N; ++i) {
         mf[i]->FillBoundary_nowait(scomp[i], ncomp[i], nghost[i], period[i],
