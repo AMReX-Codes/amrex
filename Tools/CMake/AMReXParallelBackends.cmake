@@ -253,15 +253,24 @@ if (AMReX_LOOM)
    # launching one fails at run time. Any other device-pass failure fails the
    # compile. The runtime (AMReX_Loom.cpp) loads each object's code object at
    # the first launch of one of its kernels.
+   # AMReX_LoomLibrary.loom defines device functions that C++ sources only
+   # declare (AMReX_LoomStoredPtr.H, memcpy); every device compile links it.
+   set(_loom_library AMReX_LoomLibrary.loom)
+   if (AMReX_INSTALL)
+      install(FILES ${PROJECT_SOURCE_DIR}/Src/Base/${_loom_library} DESTINATION include)
+   endif ()
    set(_loom_flags
       --loom-target=amdgpu:${AMReX_AMD_ARCH}
-      --loom-drop-failed-kernels)
+      --loom-drop-failed-kernels
+      $<BUILD_INTERFACE:--loom-library=${PROJECT_SOURCE_DIR}/Src/Base/${_loom_library}>
+      $<INSTALL_INTERFACE:--loom-library=$<INSTALL_PREFIX>/include/${_loom_library}>)
    foreach(D IN LISTS AMReX_SPACEDIM)
       target_include_directories(amrex_${D}d PUBLIC ${AMReX_LOOM_HRX_INCLUDE_DIR})
       target_compile_options(amrex_${D}d PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:${_loom_flags}>")
       target_link_libraries(amrex_${D}d PUBLIC ${AMReX_LOOM_HRX_LIBRARY})
    endforeach()
    unset(_loom_flags)
+   unset(_loom_library)
 endif ()
 
 if (AMReX_HIP)

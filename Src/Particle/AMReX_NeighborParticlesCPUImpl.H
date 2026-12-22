@@ -150,7 +150,7 @@ void unpackNeighborParticleData (PTD const& dst_ptd, int dst_index, const char*&
         if (ii < std::decay_t<PTD>::NAR) {
             std::memcpy(dst_ptd.rdata(ii) + dst_index, src, sizeof(ParticleReal));
         } else {
-            std::memcpy(dst_ptd.m_runtime_rdata[ii - std::decay_t<PTD>::NAR] + dst_index, src,
+            std::memcpy(&dst_ptd.m_runtime_rdata[ii - std::decay_t<PTD>::NAR][dst_index], src,
                         sizeof(ParticleReal));
         }
         src += sizeof(ParticleReal);
@@ -179,7 +179,7 @@ void unpackNeighborParticleData (PTD const& dst_ptd, int dst_index, const char*&
         if (ii < std::decay_t<PTD>::NAI) {
             std::memcpy(dst_ptd.idata(ii) + dst_index, src, sizeof(int));
         } else {
-            std::memcpy(dst_ptd.m_runtime_idata[ii - std::decay_t<PTD>::NAI] + dst_index, src,
+            std::memcpy(&dst_ptd.m_runtime_idata[ii - std::decay_t<PTD>::NAI][dst_index], src,
                         sizeof(int));
         }
         src += sizeof(int);

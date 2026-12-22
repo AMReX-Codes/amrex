@@ -239,6 +239,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_LoomDevice.H
        AMReX_LoomLaunch.H
        AMReX_LoomRandom.H
+       AMReX_LoomStoredPtr.H
        AMReX_Loom.cpp
        AMReX_GpuBuffer.H
        AMReX_GpuAtomic.H

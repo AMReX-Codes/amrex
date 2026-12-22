@@ -1,0 +1,108 @@
+// Device functions that AMReX's C++ sources only declare. loom-cxx links this
+// module into the device code of every compile that includes AMReX
+// (--loom-library, Tools/CMake/AMReXParallelBackends.cmake).
+
+// memcpy, which Loom's C++ importer leaves undefined: 16 bytes at a time, then
+// the remainder in 8, 4, 2 and 1 bytes. The addresses may have any alignment.
+// Inlined, a constant size leaves only the accesses it needs. buffer.copy would
+// move at most 4 bytes at a time, and single bytes for unknown alignment.
+func.def public inline source_signature(#func.abi.c.signature<arguments = [0, 1, 2], results = [0], types = [#func.abi.c.type<pointer, byte_length = 8, byte_alignment = 8, component_count = 2>, #func.abi.c.type<pointer, byte_length = 8, byte_alignment = 8, component_count = 2>, #func.abi.c.type<unsigned_integer, byte_length = 8, byte_alignment = 8, component_count = 1, bitwidth = 64>]>) @memcpy(%dst: buffer, %dst_offset: index, %src: buffer, %src_offset: index, %bytes: i64) -> (buffer, index) {
+  %count = index.cast %bytes : i64 to index
+  %length = index.assume %count [range(%count, 0, 1099511627776)] : index
+  %zero = index.constant 0 : index
+  %c16 = index.constant 16 : index
+  %blocks = index.div %length, %c16 : index
+  %end16 = index.mul %blocks, %c16 : index
+  scf.for %i = [%zero to %end16 step %c16] {
+    %from = index.add %src_offset, %i : index
+    %to = index.add %dst_offset, %i : index
+    %from_view = buffer.view %src[%from] : buffer -> view<4xi32, align(1)>
+    %to_view = buffer.view %dst[%to] : buffer -> view<4xi32, align(1)>
+    %value = vector.load %from_view[0] : view<4xi32, align(1)> -> vector<4xi32>
+    vector.store %value, %to_view[0] : vector<4xi32>, view<4xi32, align(1)>
+  }
+  %c8 = index.constant 8 : index
+  %units8 = index.div %length, %c8 : index
+  %end8 = index.mul %units8, %c8 : index
+  %has8 = index.cmp ult, %end16, %end8 : index
+  scf.if %has8 {
+    %from = index.add %src_offset, %end16 : index
+    %to = index.add %dst_offset, %end16 : index
+    %from_view = buffer.view %src[%from] : buffer -> view<2xi32, align(1)>
+    %to_view = buffer.view %dst[%to] : buffer -> view<2xi32, align(1)>
+    %value = vector.load %from_view[0] : view<2xi32, align(1)> -> vector<2xi32>
+    vector.store %value, %to_view[0] : vector<2xi32>, view<2xi32, align(1)>
+  }
+  %c4 = index.constant 4 : index
+  %units4 = index.div %length, %c4 : index
+  %end4 = index.mul %units4, %c4 : index
+  %has4 = index.cmp ult, %end8, %end4 : index
+  scf.if %has4 {
+    %from = index.add %src_offset, %end8 : index
+    %to = index.add %dst_offset, %end8 : index
+    %from_view = buffer.view %src[%from] : buffer -> view<1xi32, align(1)>
+    %to_view = buffer.view %dst[%to] : buffer -> view<1xi32, align(1)>
+    %value = view.load %from_view[0] : view<1xi32, align(1)> -> i32
+    view.store %value, %to_view[0] : i32, view<1xi32, align(1)>
+  }
+  %c2 = index.constant 2 : index
+  %units2 = index.div %length, %c2 : index
+  %end2 = index.mul %units2, %c2 : index
+  %has2 = index.cmp ult, %end4, %end2 : index
+  scf.if %has2 {
+    %from = index.add %src_offset, %end4 : index
+    %to = index.add %dst_offset, %end4 : index
+    %from_view = buffer.view %src[%from] : buffer -> view<1xi16, align(1)>
+    %to_view = buffer.view %dst[%to] : buffer -> view<1xi16, align(1)>
+    %value = view.load %from_view[0] : view<1xi16, align(1)> -> i16
+    view.store %value, %to_view[0] : i16, view<1xi16, align(1)>
+  }
+  %c1 = index.constant 1 : index
+  %units1 = index.div %length, %c1 : index
+  %end1 = index.mul %units1, %c1 : index
+  %has1 = index.cmp ult, %end2, %end1 : index
+  scf.if %has1 {
+    %from = index.add %src_offset, %end2 : index
+    %to = index.add %dst_offset, %end2 : index
+    %from_view = buffer.view %src[%from] : buffer -> view<1xi8, align(1)>
+    %to_view = buffer.view %dst[%to] : buffer -> view<1xi8, align(1)>
+    %value = view.load %from_view[0] : view<1xi8, align(1)> -> i8
+    view.store %value, %to_view[0] : i8, view<1xi8, align(1)>
+  }
+  func.return %dst, %dst_offset : buffer, index
+}
+
+// AMReX_LoomStoredPtr.H: a pointer to the |bytes| accessible bytes at |address|.
+// The suffix is the alignment that the caller guarantees.
+func.def public inline @amrex.resolve_address.align1(%address: i64, %bytes: i64) -> (buffer, index) {
+  %count = index.cast %bytes : i64 to index
+  %extent = index.assume %count [range(%count, 0, 1099511627776)] : index
+  %one = index.constant 1 : offset
+  %length = index.scale %extent, %one : index, offset -> offset
+  %window = buffer.from_address<global> %address, %length : i64 -> buffer
+  %aligned = buffer.assume.alignment %window {minimum_alignment = 1} : buffer
+  %zero = index.constant 0 : index
+  func.return %aligned, %zero : buffer, index
+}
+
+func.def public inline @amrex.resolve_address.align4(%address: i64, %bytes: i64) -> (buffer, index) {
+  %count = index.cast %bytes : i64 to index
+  %extent = index.assume %count [range(%count, 0, 1099511627776)] : index
+  %one = index.constant 1 : offset
+  %length = index.scale %extent, %one : index, offset -> offset
+  %window = buffer.from_address<global> %address, %length : i64 -> buffer
+  %aligned = buffer.assume.alignment %window {minimum_alignment = 4} : buffer
+  %zero = index.constant 0 : index
+  func.return %aligned, %zero : buffer, index
+}
+
+func.def public inline @amrex.resolve_address.align8(%address: i64, %bytes: i64) -> (buffer, index) {
+  %count = index.cast %bytes : i64 to index
+  %extent = index.assume %count [range(%count, 0, 1099511627776)] : index
+  %one = index.constant 1 : offset
+  %length = index.scale %extent, %one : index, offset -> offset
+  %window = buffer.from_address<global> %address, %length : i64 -> buffer
+  %aligned = buffer.assume.alignment %window {minimum_alignment = 8} : buffer
+  %zero = index.constant 0 : index
+  func.return %aligned, %zero : buffer, index
+}

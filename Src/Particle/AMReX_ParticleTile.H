@@ -3,6 +3,7 @@
 #include <AMReX_Config.H>
 
 #include <AMReX_Extension.H>
+#include <AMReX_LoomStoredPtr.H>
 #include <AMReX_Particle.H>
 #include <AMReX_ArrayOfStructs.H>
 #include <AMReX_StructOfArrays.H>
@@ -27,6 +28,14 @@ struct SoAParticle;
 
 template <typename T_ParticleType, int NArrayReal, int NArrayInt>
 struct ConstParticleTileData;
+
+//! Element of the tables of pointers to the runtime components. Kernels load
+//! these from memory, which Loom supports through Gpu::StoredPtr.
+#ifdef AMREX_USE_LOOM
+template <typename T> using ParticleRuntimePtr = Gpu::StoredPtr<T>;
+#else
+template <typename T> using ParticleRuntimePtr = T*;
+#endif
 
 /// \ingroup amrex_particles
 template <typename T_ParticleType, int NArrayReal, int NArrayInt>
@@ -60,8 +69,13 @@ struct ParticleTileData
 
     int m_num_runtime_real;
     int m_num_runtime_int;
+#ifdef AMREX_USE_LOOM
+    ParticleRuntimePtr<ParticleReal>* AMREX_RESTRICT m_runtime_rdata;
+    ParticleRuntimePtr<int>* AMREX_RESTRICT m_runtime_idata;
+#else
     ParticleReal* AMREX_RESTRICT * AMREX_RESTRICT m_runtime_rdata;
     int* AMREX_RESTRICT * AMREX_RESTRICT m_runtime_idata;
+#endif
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     decltype(auto) pos (const int dir, const int index) const &
@@ -155,7 +169,7 @@ struct ParticleTileData
         {
             if (comm_real[runtime_start_index + i])
             {
-                memcpy(dst, m_runtime_rdata[i] + src_index, sizeof(ParticleReal));
+                memcpy(dst, &m_runtime_rdata[i][src_index], sizeof(ParticleReal));
                 dst += sizeof(ParticleReal);
             }
         }
@@ -173,7 +187,7 @@ struct ParticleTileData
         {
             if (comm_int[runtime_start_index + i])
             {
-                memcpy(dst, m_runtime_idata[i] + src_index, sizeof(int));
+                memcpy(dst, &m_runtime_idata[i][src_index], sizeof(int));
                 dst += sizeof(int);
             }
         }
@@ -211,7 +225,7 @@ struct ParticleTileData
         {
             if (comm_real[runtime_start_index + i])
             {
-                memcpy(m_runtime_rdata[i] + dst_index, src, sizeof(ParticleReal));
+                memcpy(&m_runtime_rdata[i][dst_index], src, sizeof(ParticleReal));
                 src += sizeof(ParticleReal);
             }
         }
@@ -231,7 +245,7 @@ struct ParticleTileData
         {
             if (comm_int[runtime_start_index + i])
             {
-                memcpy(m_runtime_idata[i] + dst_index, src, sizeof(int));
+                memcpy(&m_runtime_idata[i][dst_index], src, sizeof(int));
                 src += sizeof(int);
             }
         }
@@ -603,8 +617,13 @@ struct ConstParticleTileData
 
     int m_num_runtime_real;
     int m_num_runtime_int;
+#ifdef AMREX_USE_LOOM
+    ParticleRuntimePtr<const ParticleReal>* AMREX_RESTRICT m_runtime_rdata;
+    ParticleRuntimePtr<const int>* AMREX_RESTRICT m_runtime_idata;
+#else
     const ParticleReal* AMREX_RESTRICT * AMREX_RESTRICT m_runtime_rdata;
     const int* AMREX_RESTRICT * AMREX_RESTRICT m_runtime_idata;
+#endif
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void packParticleData(char* buffer, int src_index, Long dst_offset,
@@ -638,7 +657,7 @@ struct ConstParticleTileData
         {
             if (comm_real[runtime_start_index + i])
             {
-                memcpy(dst, m_runtime_rdata[i] + src_index, sizeof(ParticleReal));
+                memcpy(dst, &m_runtime_rdata[i][src_index], sizeof(ParticleReal));
                 dst += sizeof(ParticleReal);
             }
         }
@@ -658,7 +677,7 @@ struct ConstParticleTileData
         {
             if (comm_int[runtime_start_index + i])
             {
-                memcpy(dst, m_runtime_idata[i] + src_index, sizeof(int));
+                memcpy(dst, &m_runtime_idata[i][src_index], sizeof(int));
                 dst += sizeof(int);
             }
         }
@@ -1629,17 +1648,17 @@ private:
 
     bool m_defined = false;
 
-    amrex::PODVector<ParticleReal*, Allocator<ParticleReal*> > m_runtime_r_ptrs;
-    amrex::PODVector<int*, Allocator<int*> > m_runtime_i_ptrs;
+    amrex::PODVector<ParticleRuntimePtr<ParticleReal>, Allocator<ParticleRuntimePtr<ParticleReal>> > m_runtime_r_ptrs;
+    amrex::PODVector<ParticleRuntimePtr<int>, Allocator<ParticleRuntimePtr<int>> > m_runtime_i_ptrs;
 
-    mutable amrex::PODVector<const ParticleReal*, Allocator<const ParticleReal*> > m_runtime_r_cptrs;
-    mutable amrex::PODVector<const int*, Allocator<const int*> >m_runtime_i_cptrs;
+    mutable amrex::PODVector<ParticleRuntimePtr<const ParticleReal>, Allocator<ParticleRuntimePtr<const ParticleReal>> > m_runtime_r_cptrs;
+    mutable amrex::PODVector<ParticleRuntimePtr<const int>, Allocator<ParticleRuntimePtr<const int>> > m_runtime_i_cptrs;
 
-    amrex::Gpu::HostVector<ParticleReal*> m_h_runtime_r_ptrs;
-    amrex::Gpu::HostVector<int*> m_h_runtime_i_ptrs;
+    amrex::Gpu::HostVector<ParticleRuntimePtr<ParticleReal>> m_h_runtime_r_ptrs;
+    amrex::Gpu::HostVector<ParticleRuntimePtr<int>> m_h_runtime_i_ptrs;
 
-    mutable amrex::Gpu::HostVector<const ParticleReal*> m_h_runtime_r_cptrs;
-    mutable amrex::Gpu::HostVector<const int*> m_h_runtime_i_cptrs;
+    mutable amrex::Gpu::HostVector<ParticleRuntimePtr<const ParticleReal>> m_h_runtime_r_cptrs;
+    mutable amrex::Gpu::HostVector<ParticleRuntimePtr<const int>> m_h_runtime_i_cptrs;
 
     RuntimePtrCacheDirtyFlag m_runtime_ptrs_dirty;
     mutable RuntimePtrCacheDirtyFlag m_runtime_cptrs_dirty;
