@@ -683,7 +683,7 @@ FabArray<FAB>::FB_local_add_gpu (const FB& TheFB, int scomp, int ncomp, bool det
         ((void)0);
     }
 
-    // No sync here. The callers do that.
+    // No sync here. FillBoundary_finish does that.
     Gpu::freeAsync(The_Arena(), src_buf);
 }
 

@@ -1647,6 +1647,9 @@ OverrideSync (FabArray<FAB> & fa, FabArray<IFAB> const& msk, const Periodicity& 
 {
     BL_PROFILE("OverrideSync()");
 
+    if (fa.ixType().cellCentered()) { return; }
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     OverrideSync_nowait(fa, msk, period);
     OverrideSync_finish(fa);
 }
@@ -1662,6 +1665,9 @@ OverrideSync_nowait (FabArray<FAB> & fa, FabArray<IFAB> const& msk, const Period
 
     if (fa.ixType().cellCentered()) { return; }
 
+    // By default this waits at the end, so that the caller may free the mask.
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const int ncomp = fa.nComp();
 
 #ifdef AMREX_USE_GPU
@@ -1673,7 +1679,6 @@ OverrideSync_nowait (FabArray<FAB> & fa, FabArray<IFAB> const& msk, const Period
         {
             if (!ifabarr[box_no](i,j,k)) { fabarr[box_no](i,j,k,n) = 0; }
         });
-        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {
@@ -1709,6 +1714,7 @@ OverrideSync_finish (FabArray<FAB> & fa)
 
     if (fa.ixType().cellCentered()) { return; }
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     fa.os_temp->ParallelCopy_finish();
     amrex::Copy(fa, *(fa.os_temp), 0, 0, fa.nComp(), 0);
 
@@ -2364,6 +2370,7 @@ void ParallelCopy (Array<MF,N>& dst, Array<MF,N> const& src,
                    IntVect const& ng_dst = IntVect(0),
                    Periodicity const& period = Periodicity::NonPeriodic())
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (std::size_t i = 0; i < N; ++i) {
         dst[i].ParallelCopy(src[i], scomp, dcomp, ncomp, ng_src, ng_dst, period);
     }

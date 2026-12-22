@@ -685,6 +685,9 @@ Comm_nowait (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData
     if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronizeAll(); }
 #endif
 
+    // No host wait for the local work. That is left to Comm_finish.
+    [[maybe_unused]] Gpu::StreamOrderedRegion ordered{};
+
 #ifdef AMREX_USE_MPI
     if (ParallelContext::NProcsSub() == 1)
 #endif
@@ -761,12 +764,20 @@ Comm_nowait (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData
 #endif
 }
 
-#ifdef AMREX_USE_MPI
 template <BaseFabType FAB, class DTOS, class Proj>
 void
 Comm_finish (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData const& cmd,
              CommHandler handler, DTOS const& dtos, Proj const& proj)
 {
+    // Return without waiting if there is nothing to do.
+    if ((!cmd.m_LocTags || cmd.m_LocTags->empty()) &&
+        (!cmd.m_RcvTags || cmd.m_RcvTags->empty()) &&
+        (!cmd.m_SndTags || cmd.m_SndTags->empty())) { return; }
+
+    // This also waits for the local work of Comm_nowait.
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
+#ifdef AMREX_USE_MPI
     if (ParallelContext::NProcsSub() == 1) { return; }
 
     const auto N_rcvs = static_cast<int>(cmd.m_RcvTags->size());
@@ -796,18 +807,18 @@ Comm_finish (FabArray<FAB>& mf, int scomp, int ncomp, FabArrayBase::CommMetaData
             unpack_recv_buffer_cpu(mf, scomp, ncomp, handler.recv.data,
                                    handler.recv.size, handler.recv.cctc, dtos, proj);
         }
-        // In a no-sync region the unpack kernel may still read the buffer.
-        if (Gpu::inNoSyncRegion()) {
-            Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
-        }
+        // The unpack kernel may still read the buffer.
+        Gpu::freeAsync(The_Comms_Arena(), handler.recv.the_data.release());
     }
 
     if ( ! cmd.m_SndTags->empty() ) {
         handler.send.stats.resize(handler.send.request.size());
         ParallelDescriptor::Waitall(handler.send.request, handler.send.stats);
     }
-}
+#else
+    amrex::ignore_unused(mf, scomp, ncomp, cmd, handler, dtos, proj);
 #endif
+}
 
 template <BaseFabType FAB>
 void
@@ -829,12 +840,8 @@ Rotate90 (FabArray<FAB>& mf, int scomp, int ncomp, IntVect const& nghost, Box co
     auto handler = Comm_nowait(mf, scomp, ncomp, TheRB90,Rotate90DstToSrc{},
                                Identity{});
 
-#ifdef AMREX_USE_MPI
     Comm_finish(mf, scomp, ncomp, TheRB90, std::move(handler), Rotate90DstToSrc{},
                 Identity{});
-#else
-    amrex::ignore_unused(handler);
-#endif
 }
 
 template <BaseFabType FAB>
@@ -864,12 +871,8 @@ Rotate180 (FabArray<FAB>& mf, int scomp, int ncomp, IntVect const& nghost, Box c
     auto handler = Comm_nowait(mf, scomp, ncomp, TheRB180,
                                Rotate180Fn{domain.length(1)}, Identity{});
 
-#ifdef AMREX_USE_MPI
     Comm_finish(mf, scomp, ncomp, TheRB180, std::move(handler),
                 Rotate180Fn{domain.length(1)}, Identity{});
-#else
-    amrex::ignore_unused(handler);
-#endif
 }
 
 template <BaseFabType FAB>
@@ -900,12 +903,8 @@ FillPolar (FabArray<FAB>& mf, int scomp, int ncomp, IntVect const& nghost, Box c
                                PolarFn{.Lx = domain.length(0), .Ly = domain.length(1)},
                                Identity{});
 
-#ifdef AMREX_USE_MPI
     Comm_finish(mf, scomp, ncomp, ThePolarB, std::move(handler),
                 PolarFn{.Lx = domain.length(0), .Ly = domain.length(1)}, Identity{});
-#else
-    amrex::ignore_unused(handler);
-#endif
 }
 
 template <BaseFabType FAB>
@@ -933,12 +932,8 @@ FillBoundary_finish (CommHandler handler,
                      FabArray<FAB>& mf, const FabArrayBase::CommMetaData& cmd,
                      int scomp, int ncomp, DTOS const& dtos, Proj const& proj)
 {
-#ifdef AMREX_USE_MPI
     BL_PROFILE("FillBoundary_finish(cmd)");
     Comm_finish(mf, scomp, ncomp, cmd, std::move(handler), dtos, proj);
-#else
-    amrex::ignore_unused(handler,mf,cmd,scomp,ncomp,dtos,proj);
-#endif
 }
 
 template <typename DTOS>

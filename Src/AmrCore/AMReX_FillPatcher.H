@@ -28,6 +28,10 @@ namespace amrex {
  * ghost cells, and use the physical BC functor to handle the physical
  * boundary.
  *
+ * In a Gpu::NoSyncRegion or Gpu::StreamOrderedRegion, a user's own physical
+ * BC functor that accesses the data on the host must call
+ * Gpu::streamSynchronizeAll first.
+ *
  * The communication of the coarse data needed for spatial interpolation is
  * optimized at the cost of being error-prone.  One must follow the
  * following guidelines.
@@ -333,6 +337,8 @@ FillPatcher<MF>::fillCoarseFineBoundary (MF& mf, IntVect const& nghost, Real tim
                                    });
 
             if (it == std::end(m_cf_crse_data)) {
+                // By default, the sync before cbc below also waits for this copy.
+                [[maybe_unused]] Gpu::StreamOrderedRegion ordered{};
                 MF mf_crse_patch = detail::make_mf_crse_patch<MF>(fpc, m_ncomp, The_Async_Arena());
                 mf_crse_patch.ParallelCopy(*cmf[icmf], m_cgeom.periodicity());
 
@@ -402,8 +408,9 @@ FillPatcher<MF>::fillCoarseFineBoundary (MF& mf, IntVect const& nghost, Real tim
         {
             amrex::Abort("FillPatcher: High order interpolation in time not supported.  Or FillPatcher was not properly deleted.");
         }
-        // Sync required: user callback cbc may read fab on host (e.g. if pinned)
-        Gpu::streamSynchronize();
+        // cbc may access the data on the host. In a no-sync region, that is up
+        // to the caller.
+        Gpu::streamSyncUnlessNoSync();
 
         cbc(*m_cf_crse_data_tmp, 0, ncomp, m_cf_crse_data_tmp->nGrowVect(), time, cbccomp);
 
@@ -428,6 +435,7 @@ void FillPatcher<MF>::storeRKCoarseData (Real /*time*/, Real dt, MF const& S_old
                                          Array<MF,order> const& RK_k)
 {
     BL_PROFILE("FillPatcher::storeRKCoarseData()");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     m_dt_coarse = dt;
     m_cf_crse_data.resize(order+1);
 
@@ -607,8 +615,9 @@ void FillPatcher<MF>::fillRK (int stage, int iteration, int ncycle,
             });
         }
     }
-    // Sync required: user callback cbc may read fab on host (e.g. if pinned)
-    Gpu::streamSynchronize();
+    // cbc may access the data on the host. In a no-sync region, that is up
+    // to the caller.
+    Gpu::streamSyncUnlessNoSync();
 
     cbc(*m_cf_crse_data_tmp, 0, m_ncomp, m_cf_crse_data_tmp->nGrowVect(), time, 0);
 
@@ -622,10 +631,15 @@ void FillPatcher<MF>::fillRK (int stage, int iteration, int ncycle,
                                                mf.ixType()),m_nghost),
                     m_ratio, m_interp, bcs, 0);
 
-    // xxxxx We can optimize away this ParallelCopy by making a special fpinfo.
-    mf.ParallelCopy(*m_cf_fine_data, 0, 0, m_ncomp, IntVect(0), m_nghost);
+    {
+        // This ends, and waits by default, before the user's fbc.
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
-    mf.FillBoundary(m_fgeom.periodicity());
+        // xxxxx We can optimize away this ParallelCopy by making a special fpinfo.
+        mf.ParallelCopy(*m_cf_fine_data, 0, 0, m_ncomp, IntVect(0), m_nghost);
+
+        mf.FillBoundary(m_fgeom.periodicity());
+    }
     fbc(mf, 0, m_ncomp, m_nghost, time, 0);
 }
 

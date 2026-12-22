@@ -311,6 +311,7 @@ BndryRegisterT<MF>::copyFrom (const MF& src, int nghost,
                               int src_comp, int dest_comp, int num_comp,
                               const Periodicity& period)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face) {
         bndry[face()].multiFab().ParallelCopy_nowait(src,src_comp,dest_comp,num_comp,
                                                      nghost,0,period);

@@ -2,6 +2,8 @@
 #define AMREX_FillPatchUtil_I_H_
 #include <AMReX_Config.H>
 
+#include <optional>
+
 namespace amrex {
 
 /// \cond DOXYGEN_IGNORE
@@ -73,15 +75,18 @@ FillPatchSingleLevel (MF& mf, Real time,
                          geom, physbcf, bcfcomp);
 }
 
+/// \cond DOXYGEN_IGNORE
+namespace detail {
+
+//! FillPatchSingleLevel without the call to physbcf
 template <FabArrayType MF, typename BC>
 void
-FillPatchSingleLevel (MF& mf, IntVect const& nghost, Real time,
-                      const Vector<MF*>& smf, const Vector<Real>& stime,
-                      int scomp, int dcomp, int ncomp,
-                      const Geometry& geom,
-                      BC& physbcf, int bcfcomp)
+FillPatchSingleLevel_nobc (MF& mf, IntVect const& nghost, Real time,
+                           const Vector<MF*>& smf, const Vector<Real>& stime,
+                           int scomp, int dcomp, int ncomp,
+                           const Geometry& geom, BC const& physbcf)
 {
-    BL_PROFILE("FillPatchSingleLevel");
+    amrex::ignore_unused(physbcf);
 
     AMREX_ASSERT((!smf.empty()) &&
                  (scomp+ncomp <= smf[0]->nComp()) &&
@@ -141,8 +146,13 @@ FillPatchSingleLevel (MF& mf, IntVect const& nghost, Real time,
             fill_dmf = true;
         }
 
+        // The interpolation in time and the communication share one wait.
+        std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+
         if (fill_dmf)
         {
+            if (dmf->local_size() > 0) { deferred_sync.emplace(); }
+
             IntVect interp_ghost(0);
             if constexpr (std::is_same_v<BC,PhysBCFunctUseCoarseGhost>) {
                 interp_ghost = physbcf.fp1_src_ghost;
@@ -233,6 +243,23 @@ FillPatchSingleLevel (MF& mf, IntVect const& nghost, Real time,
     else {
         amrex::Abort("FillPatchSingleLevel: high-order interpolation in time not implemented yet");
     }
+}
+
+}
+/// \endcond
+
+template <FabArrayType MF, typename BC>
+void
+FillPatchSingleLevel (MF& mf, IntVect const& nghost, Real time,
+                      const Vector<MF*>& smf, const Vector<Real>& stime,
+                      int scomp, int dcomp, int ncomp,
+                      const Geometry& geom,
+                      BC& physbcf, int bcfcomp)
+{
+    BL_PROFILE("FillPatchSingleLevel");
+
+    detail::FillPatchSingleLevel_nobc(mf, nghost, time, smf, stime, scomp, dcomp, ncomp,
+                                      geom, physbcf);
 
     physbcf(mf, dcomp, ncomp, nghost, time, bcfcomp);
 }
@@ -521,6 +548,10 @@ namespace detail {
         int success_code = return_error_code ? 0 : -1;
         int failure_code = 1;
 
+        // No user code runs between the ParallelCopy to mf and fbc at the end.
+        // So they share one wait.
+        std::optional<Gpu::DeferredSyncRegion> deferred_sync;
+
         if (nghost.max() > 0 || mf.getBDKey() != fmf[0]->getBDKey())
         {
             const InterpolaterBoxCoarsener& coarsener = mapper->BoxCoarsener(ratio);
@@ -600,6 +631,8 @@ namespace detail {
 
                     detail::call_interp_hook(post_interp, mf_refined_patch, 0, ncomp);
 
+                    if (mf.local_size() > 0) { deferred_sync.emplace(); }
+
                     bool aliasing = false;
                     for (auto const& fmf_a : fmf) {
                         aliasing = aliasing || (&mf == fmf_a);
@@ -660,6 +693,8 @@ namespace detail {
 
                     detail::call_interp_hook(post_interp, mf_fine_patch, 0, ncomp);
 
+                    if (mf.local_size() > 0) { deferred_sync.emplace(); }
+
                     mf.ParallelCopy(mf_fine_patch, 0, dcomp, ncomp, IntVect{0}, nghost);
                 }
             }
@@ -668,8 +703,13 @@ namespace detail {
         if constexpr(std::is_same_v<BC, PhysBCFunctUseCoarseGhost>) {
             fbc.fp1_src_ghost = IntVect(0);
         }
-        FillPatchSingleLevel(mf, nghost, time, fmf, ft, scomp, dcomp, ncomp,
-                             fgeom, fbc, fbccomp);
+        {
+            BL_PROFILE("FillPatchSingleLevel");
+            FillPatchSingleLevel_nobc(mf, nghost, time, fmf, ft, scomp, dcomp, ncomp,
+                                      fgeom, fbc);
+            deferred_sync.reset();
+            fbc(mf, dcomp, ncomp, nghost, time, fbccomp);
+        }
 
         return success_code;
     }
@@ -710,6 +750,10 @@ namespace detail {
                                && DistributionMapping::SameRefs(mf[0]->DistributionMap(), mf[2]->DistributionMap())));
 */
 
+
+        // No user code runs between the ParallelCopy calls to mf and the first fbc
+        // at the end. So they share one wait.
+        std::optional<Gpu::DeferredSyncRegion> deferred_sync;
 
         // Test all of them?
         if (nghost.max() > 0 || mf[0]->getBDKey() != fmf[0][0]->getBDKey())
@@ -815,6 +859,8 @@ namespace detail {
                     }
                 }
 
+                if (mf[0]->local_size() > 0) { deferred_sync.emplace(); }
+
                 for (int d=0; d<AMREX_SPACEDIM; ++d)
                 {
                     bool aliasing = false;
@@ -838,8 +884,11 @@ namespace detail {
             for (auto const& ffab : fmf)
                  { fmf_time.push_back(ffab[d]); }
 
-            FillPatchSingleLevel(*mf[d], nghost, time, fmf_time, ft, scomp, dcomp, ncomp,
-                                 fgeom, fbc[d], fbccomp[d]);
+            BL_PROFILE("FillPatchSingleLevel");
+            FillPatchSingleLevel_nobc(*mf[d], nghost, time, fmf_time, ft, scomp, dcomp, ncomp,
+                                      fgeom, fbc[d]);
+            deferred_sync.reset();
+            fbc[d](*mf[d], dcomp, ncomp, nghost, time, fbccomp[d]);
         }
     }
 
