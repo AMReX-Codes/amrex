@@ -253,6 +253,7 @@ BndryRegisterT<MF>::setBoxes (const BoxArray& _grids)
 template <typename MF>
 void BndryRegisterT<MF>::setVal (value_type v)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face)
     {
         bndry[face()].setVal(v);
@@ -264,6 +265,7 @@ BndryRegisterT<MF>&
 BndryRegisterT<MF>::operator+= (const BndryRegisterT<MF>& rhs)
 {
     AMREX_ASSERT(grids == rhs.grids);
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face) {
         const auto f = face();
         const int ncomp = bndry[f].nComp();
@@ -296,6 +298,7 @@ BndryRegisterT<MF>::linComb (value_type a, const MF& mfa, int a_comp,
                              value_type b, const MF& mfb, int b_comp,
                              int dest_comp, int num_comp, int n_ghost)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face)
     {
         bndry[face()].linComb(a, mfa, a_comp,
@@ -329,6 +332,7 @@ BndryRegisterT<MF>::plusFrom (const MF& src, int nghost,
                               int src_comp, int dest_comp, int num_comp,
                               const Periodicity& period)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face)
     {
         bndry[face()].plusFrom(src,nghost,src_comp,dest_comp,num_comp,period);
@@ -395,6 +399,7 @@ template <typename MF>
 void
 BndryRegisterT<MF>::Copy (BndryRegisterT<MF>& dst, const BndryRegisterT<MF>& src)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter face; face; ++face)
     {
         FabSetT<MF>::Copy(dst[face()], src[face()]);

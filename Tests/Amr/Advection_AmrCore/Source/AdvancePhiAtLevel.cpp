@@ -366,6 +366,8 @@ AmrCoreAdv::AdvancePhiAtLevel (int lev, Real time, Real dt_lev, int /*iteration*
     // NOTE: the flux register associated with flux_reg[lev] is associated
     // with the lev/lev-1 interface (and has grid spacing associated with lev-1)
     if (do_reflux) {
+        // The flux registers do not wait for the GPU inside the region.
+        [[maybe_unused]] Gpu::DeferredSyncRegion region{};
         if (flux_reg[lev+1]) {
             for (int i = 0; i < AMREX_SPACEDIM; ++i) {
                 // update the lev+1/lev flux register (index lev+1)

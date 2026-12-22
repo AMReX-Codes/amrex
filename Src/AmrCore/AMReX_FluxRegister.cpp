@@ -186,6 +186,8 @@ FluxRegister::CrseInit (const MultiFab& mflx,
     BL_ASSERT(srccomp >= 0 && srccomp+numcomp <= mflx.nComp());
     BL_ASSERT(destcomp >= 0 && destcomp+numcomp <= ncomp);
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const Orientation face_lo(dir,Orientation::low);
     const Orientation face_hi(dir,Orientation::high);
 
@@ -225,6 +227,7 @@ FluxRegister::CrseInit (const MultiFab& mflx,
         } else
 #endif
         {
+            Gpu::streamSynchronize(); // The fluxes are read on the host.
             auto const ntags = static_cast<int>(ftags.size());
 #ifdef AMREX_USE_OMP
 #pragma omp parallel for
@@ -292,7 +295,6 @@ FluxRegister::CrseInit (const MultiFab& mflx,
             {
                 tag.dfab(i,j,k,n+destcomp) += tag.sfab(i,j,k,n);
             });
-            Gpu::streamSynchronize(); // fs is a temporary
 #endif
         }
     }
@@ -322,6 +324,8 @@ FluxRegister::CrseAdd (const MultiFab& mflx,
 {
     BL_ASSERT(srccomp >= 0 && srccomp+numcomp <= mflx.nComp());
     BL_ASSERT(destcomp >= 0 && destcomp+numcomp <= ncomp);
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     const Orientation face_lo(dir,Orientation::low);
     const Orientation face_hi(dir,Orientation::high);
@@ -361,6 +365,7 @@ FluxRegister::CrseAdd (const MultiFab& mflx,
         } else
 #endif
         {
+            Gpu::streamSynchronize(); // The fluxes are read on the host.
             auto const ntags = static_cast<int>(ftags.size());
 #ifdef AMREX_USE_OMP
 #pragma omp parallel for
@@ -572,6 +577,7 @@ FluxRegister::Reflux (MultiFab&       mf,
                       int             nc,
                       const Geometry& geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (OrientationIter fi; fi; ++fi)
     {
         const Orientation& face = fi();
@@ -589,6 +595,7 @@ FluxRegister::Reflux (MultiFab&       mf,
                       int             nc,
                       const Geometry& geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int s = 0; s < 2; ++s)
     {
         Orientation::Side side = (s==0) ? Orientation::low : Orientation::high;
@@ -625,6 +632,7 @@ FluxRegister::Reflux (MultiFab& mf, const MultiFab& volume, Orientation face,
                       Real scale, int scomp, int dcomp, int nc, const Geometry& geom)
 {
     BL_PROFILE("FluxRegister::Reflux()");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     int idir = face.coordDir();
 
@@ -675,7 +683,6 @@ FluxRegister::Reflux (MultiFab& mf, const MultiFab& volume, Orientation face,
                 fluxreg_reflux(bx, tag.dfab, dcomp, tag.sfab, ConstVolume{cvol}, nc, scale, face);
             }
         });
-        Gpu::streamSyncUnlessNoSync();
     } else
 #endif
     {
@@ -697,6 +704,7 @@ FluxRegister::Reflux (MultiFab& mf, const MultiFab& volume, Orientation face,
 void
 FluxRegister::ClearInternalBorders (const Geometry& geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     int nc = this->nComp();
     const Box& domain = geom.Domain();
 
@@ -778,7 +786,6 @@ FluxRegister::ClearInternalBorders (const Geometry& geom)
     {
         tag.dfab(i,j,k,n) = 0.0;
     });
-    Gpu::streamSyncUnlessNoSync();
 #endif
 }
 
@@ -788,6 +795,7 @@ FluxRegister::OverwriteFlux (Array<MultiFab*,AMREX_SPACEDIM> const& crse_fluxes,
                              const Geometry& crse_geom)
 {
     BL_PROFILE("FluxRegister::OverwriteFlux()");
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     const auto& cperiod = crse_geom.periodicity();
 

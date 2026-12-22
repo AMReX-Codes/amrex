@@ -159,6 +159,12 @@ InterpBndryDataT<MF>::setPhysBndryValues (const MF& mf, int mf_start, int bnd_st
 {
     AMREX_ASSERT(this->grids == mf.boxArray());
 
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+#endif
+
     const Box& fine_domain = this->geom.Domain();
 
 #ifdef AMREX_USE_OMP
@@ -193,6 +199,12 @@ InterpBndryDataT<MF>::setBndryValues (BndryRegisterT<MF> const& crse, int c_star
                                       int max_order, int max_width)
 {
     AMREX_ASSERT(this->grids == fine.boxArray());
+
+#ifdef AMREX_USE_GPU
+    // In a no-sync region, the host copies below wait for GPU work still
+    // using the data.
+    if (Gpu::notInLaunchRegion() && Gpu::inNoSyncRegion()) { Gpu::streamSynchronize(); }
+#endif
 
     const Box& fine_domain = this->geom.Domain();
 

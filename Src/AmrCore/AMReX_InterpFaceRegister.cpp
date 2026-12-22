@@ -107,6 +107,7 @@ InterpFaceRegister::interp (Array<MultiFab*, AMREX_SPACEDIM> const& fine, // NOL
     amrex::ignore_unused(fine,crse,scomp,ncomp);
     amrex::Abort("InterpFaceRegister::interp: 1D not supported");
 #else
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         Orientation olo(idim, Orientation::low);
         Orientation ohi(idim, Orientation::high);
@@ -156,7 +157,6 @@ InterpFaceRegister::interp (Array<MultiFab*, AMREX_SPACEDIM> const& fine, // NOL
                                     tag.slope, ncomp, tag.domface, idim);
                 }
             });
-            Gpu::streamSynchronize(); // slopes are temporaries
         } else
 #endif
         {
