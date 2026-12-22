@@ -892,7 +892,7 @@ std::pair<T,T> AlgMG<T>::compute_rbnorms (SpMatrix<T> const& mat,
     if (ParallelContext::NProcsSub() > 1) {
         bnorm = Math::powi<2>(bnorm);
         rnorm = Math::powi<2>(rnorm);
-        ParallelAllReduce::Sum<T>({bnorm,rnorm}, ParallelContext::CommunicatorSub());
+        ParallelAllReduce::Sum<T>(Vector<std::reference_wrapper<T>>{bnorm,rnorm}, ParallelContext::CommunicatorSub());
         bnorm = std::sqrt(bnorm);
         rnorm = std::sqrt(rnorm);
     }

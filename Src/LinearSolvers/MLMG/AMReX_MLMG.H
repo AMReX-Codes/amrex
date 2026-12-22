@@ -4,6 +4,9 @@
 #include <AMReX_Enum.H>
 
 #include <AMReX_MLLinOp.H>
+#ifdef AMREX_USE_LOOM
+#include <AMReX_AlgMG.H>
+#endif
 #include <AMReX_MLCGSolver.H>
 
 #include <functional>

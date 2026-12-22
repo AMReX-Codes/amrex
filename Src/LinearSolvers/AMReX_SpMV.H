@@ -106,6 +106,16 @@ void SpMV (Long nrows, Long ncols, T* AMREX_RESTRICT py, CsrView<T const,Index> 
     AMREX_CUSPARSE_SAFE_CALL(cusparseDestroy(handle));
     The_Async_Arena()->free(pbuffer);
 
+#elif defined(AMREX_USE_LOOM)
+
+    ParallelFor(nrows, [=] AMREX_GPU_DEVICE (Long i) {
+        T r = 0;
+        for (Long j = row[i]; j < row[i+1]; ++j) {
+            r += mat[j] * px[col[j]];
+        }
+        py[i] = r;
+    });
+
 #elif defined(AMREX_USE_HIP)
 
     rocsparse_handle handle;

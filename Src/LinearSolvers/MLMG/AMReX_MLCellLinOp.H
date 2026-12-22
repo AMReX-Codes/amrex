@@ -1582,7 +1582,7 @@ MLCellLinOpT<MF>::setCFLimiterWeights (const Vector<MF const*>& a_sol, CFLimiter
     auto hv = reduce_data.value(reduce_op);
     Long nlim = amrex::get<0>(hv);
     Long ndec = amrex::get<1>(hv);
-    ParallelAllReduce::Sum<Long>({nlim, ndec}, ParallelContext::CommunicatorSub());
+    ParallelAllReduce::Sum<Long>(Vector<std::reference_wrapper<Long>>{nlim, ndec}, ParallelContext::CommunicatorSub());
     if (this->verbose >= 2 && !reset && !keep) {
         amrex::Print() << "MLCellLinOp: coarse/fine limiter active at " << nlim
                        << " ghost values\n";
@@ -2928,7 +2928,7 @@ MLCellLinOpT<MF>::computeVolInv () const
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(0,0));
     if (factory && !factory->isAllRegular())
     {
-        ParallelAllReduce::Sum<RT>({m_volinv[0][0], m_volinv[0][mgbottom]},
+        ParallelAllReduce::Sum<RT>(Vector<std::reference_wrapper<RT>>{m_volinv[0][0], m_volinv[0][mgbottom]},
                                    ParallelContext::CommunicatorSub());
         temp1 = RT(1.0)/m_volinv[0][0];
         temp2 = RT(1.0)/m_volinv[0][mgbottom];
