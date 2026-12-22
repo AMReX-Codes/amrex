@@ -1410,6 +1410,11 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
     const auto dxi = geom.InvCellSizeArray();
     const Box domain = geom.Domain();
 
+    // Boxes may have cells outside the domain, where locateParticle() removes particles:
+    // only test the cells inside the domain here.
+    const Box src_gridbox_in_domain = src_gridbox & domain;
+    const Box src_tilebox_in_domain = src_tilebox & domain;
+
     // the same as OutsidePeriodic() and PeriodicShift(), without the geometry lookups per
     // particle
     const bool any_periodic = Geom(0).isAnyPeriodic();
@@ -1459,13 +1464,13 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
             const IntVect iv = CellAssignor{}(p, plo, dxi, domain);
 
             // Fast path: the particle is still in the cells of its tile.
-            if (!outside_periodic && can_stay && src_tilebox.contains(iv)) {
+            if (!outside_periodic && can_stay && src_tilebox_in_domain.contains(iv)) {
                 ++pindex;
                 continue; // don't need correctCellVectors or particlePostLocate if it stays where it is
             }
 
             // Fast path: the particle is in the cells of its box, after a periodic shift.
-            if (single_level && src_gridbox.contains(iv)) {
+            if (single_level && src_gridbox_in_domain.contains(iv)) {
                 pld.m_lev = lev;
                 pld.m_grid = gid;
                 pld.m_tile = getTileIndex(iv, src_gridbox, do_tiling, tile_size, pld.m_tilebox);
@@ -1581,6 +1586,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         // the same steps, in the same order, as hostPartitionTile() with locateParticle()
         const Geometry& geom = Geom(0);
         const Box grown_box = amrex::grow(box, nGrow);
+        const Box box_in_domain = box & geom.Domain();
         auto ptd = ptile->getParticleTileData();
         Long last = ptile->numParticles() - 1;
         Long pindex = 0;
@@ -1602,7 +1608,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
                 } else {
                     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { p.pos(idim) = pos_unshifted[idim]; }
                 }
-            } else if (located && box.contains(Index(p, 0))) {
+            } else if (located && box_in_domain.contains(Index(p, 0))) {
                 stays = true;
             } else if (!geom.Domain().contains(Index(p, 0))) {
                 // left the domain
