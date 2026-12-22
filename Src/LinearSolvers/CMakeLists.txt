@@ -73,9 +73,11 @@ foreach(D IN LISTS AMReX_SPACEDIM)
           MLMG/AMReX_MLPoisson_2D_K.H
           MLMG/AMReX_MLALap_2D_K.H
           MLMG/AMReX_MLTerrainPoisson.H
-          MLMG/AMReX_MLTerrainPoisson.cpp
           MLMG/AMReX_MLTerrainPoisson_K.H
           )
+       if (NOT AMReX_GPU_BACKEND STREQUAL "LOOM")  # cxx cannot compile it yet
+          target_sources(amrex_${D}d PRIVATE MLMG/AMReX_MLTerrainPoisson.cpp)
+       endif ()
     endif ()
 
     if (AMReX_LINEAR_SOLVERS_EM)

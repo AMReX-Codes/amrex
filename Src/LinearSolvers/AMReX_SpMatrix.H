@@ -13,6 +13,8 @@
 #  include <cusparse.h>
 #elif defined(AMREX_USE_HIP)
 #  include <rocsparse/rocsparse.h>
+#elif defined(AMREX_USE_LOOM)
+// LOOM: no vendor sparse library; SpMV uses a plain CSR kernel, SpGEMM aborts.
 #elif defined(AMREX_USE_SYCL)
 #  include <mkl_version.h>
 #  include <oneapi/mkl/spblas.hpp>
@@ -324,6 +326,7 @@ public:
     //! Const-qualified alias of parcsr() for convenience.
     [[nodiscard]] ParCsr<T const> const_parcsr () const;
 
+#ifndef AMREX_USE_LOOM // cxx: template-template friend redeclarations
     template <typename U, template<typename> class M, typename N> friend
     void SpMV(AlgVector<U,N>& y, SpMatrix<U,M> const& A, AlgVector<U,N> const& x);
 
@@ -341,6 +344,7 @@ public:
     template <typename U, template<typename> class M> friend
     SpMatrix<U,M> RAP (SpMatrix<U,M> const& R, SpMatrix<U,M> const& A,
                        SpMatrix<U,M> const& P, AlgPartition const& col_partition);
+#endif
 
     //! Private helper (exposed for CUDA) that allocates fixed-connectivity matrices with \p nnz_per_row entries.
     void define_doit (int nnz_per_row);
@@ -401,7 +405,9 @@ public: // NOLINT  Private, but public for CUDA
                        local_csr_type&& compact, Long nlocal,
                        Long const* remote_cols, Long nremote);
 
+#ifndef AMREX_USE_LOOM
 private:
+#endif
 
     void set_num_neighbors ();
 

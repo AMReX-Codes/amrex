@@ -408,6 +408,11 @@ struct alignas(sizeof(double)) Particle
     using StorageParticleType = Particle;
     using ConstType = Particle const;
 
+    //! The base class that holds the data. The accessors name it: Loom's C++
+    //! importer cannot return this->m_pos[i] by reference for a particle that is a
+    //! local variable of a kernel.
+    using Fields = ParticleBase<ParticleReal,T_NReal,T_NInt>;
+
     //! \brief number of extra Real components in the particle struct
     static constexpr int NReal = T_NReal;
 
@@ -421,16 +426,16 @@ struct alignas(sizeof(double)) Particle
     static Long the_next_id;
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    ParticleCPUWrapper cpu () & { return ParticleCPUWrapper(this->m_idcpu); }
+    ParticleCPUWrapper cpu () & { return ParticleCPUWrapper(Fields::m_idcpu); }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    ParticleIDWrapper<> id () & { return ParticleIDWrapper(this->m_idcpu); }
+    ParticleIDWrapper<> id () & { return ParticleIDWrapper(Fields::m_idcpu); }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    ConstParticleCPUWrapper cpu () const & { return ConstParticleCPUWrapper(this->m_idcpu); }
+    ConstParticleCPUWrapper cpu () const & { return ConstParticleCPUWrapper(Fields::m_idcpu); }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    ConstParticleIDWrapper id () const & { return ConstParticleIDWrapper(this->m_idcpu); }
+    ConstParticleIDWrapper id () const & { return ConstParticleIDWrapper(Fields::m_idcpu); }
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void atomicSetID (const Long id) {
@@ -439,41 +444,41 @@ struct alignas(sizeof(double)) Particle
         wrapper = id;
 #if defined(AMREX_USE_OMP)
 #pragma omp atomic write
-        this->m_idcpu = *(wrapper.m_idata);
+        Fields::m_idcpu = *(wrapper.m_idata);
 #else
-        auto *old_ptr = reinterpret_cast<unsigned long long*>(&(this->m_idcpu));
+        auto *old_ptr = reinterpret_cast<unsigned long long*>(&(Fields::m_idcpu));
         amrex::Gpu::Atomic::Exch(old_ptr, (unsigned long long) (*wrapper.m_idata));
 #endif
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    uint64_t& idcpu () & { return this->m_idcpu; }
+    uint64_t& idcpu () & { return Fields::m_idcpu; }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    const uint64_t& idcpu () const & { return this->m_idcpu; }
+    const uint64_t& idcpu () const & { return Fields::m_idcpu; }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    RealVect pos () const & {return RealVect(AMREX_D_DECL(this->m_pos[0], this->m_pos[1], this->m_pos[2]));}
+    RealVect pos () const & {return RealVect(AMREX_D_DECL(Fields::m_pos[0], Fields::m_pos[1], Fields::m_pos[2]));}
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     RealType& pos (int index) &
     {
         AMREX_ASSERT(index < AMREX_SPACEDIM);
-        return this->m_pos[index];
+        return Fields::m_pos[index];
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     RealType  pos (int index) const &
     {
         AMREX_ASSERT(index < AMREX_SPACEDIM);
-        return this->m_pos[index];
+        return Fields::m_pos[index];
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     RealType& rdata (int index) & requires (NReal != 0)
     {
         AMREX_ASSERT(index < NReal);
-        return this->m_rdata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
+        return Fields::m_rdata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -487,7 +492,7 @@ struct alignas(sizeof(double)) Particle
     const RealType& rdata (int index) const & requires (NReal != 0)
     {
         AMREX_ASSERT(index < NReal);
-        return this->m_rdata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
+        return Fields::m_rdata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -505,9 +510,9 @@ struct alignas(sizeof(double)) Particle
         requires (NReal != 0)
     {
         AMREX_ASSERT(AMREX_D_TERM(indx < NReal, && indy < NReal, && indz < NReal));
-        return RealVect(AMREX_D_DECL(this->m_rdata[indx],
-                                     this->m_rdata[indy],
-                                     this->m_rdata[indz]));
+        return RealVect(AMREX_D_DECL(Fields::m_rdata[indx],
+                                     Fields::m_rdata[indy],
+                                     Fields::m_rdata[indz]));
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -522,9 +527,9 @@ struct alignas(sizeof(double)) Particle
     RealVect rvec (const IntVect& indices) const & requires (NReal != 0)
     {
         AMREX_ASSERT(indices.allLT(NReal));
-        return RealVect(AMREX_D_DECL(this->m_rdata[indices[0]],
-                                     this->m_rdata[indices[1]],
-                                     this->m_rdata[indices[2]]));
+        return RealVect(AMREX_D_DECL(Fields::m_rdata[indices[0]],
+                                     Fields::m_rdata[indices[1]],
+                                     Fields::m_rdata[indices[2]]));
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -538,28 +543,28 @@ struct alignas(sizeof(double)) Particle
     int& idata (int index) & requires (NInt != 0)
     {
         AMREX_ASSERT(index < NInt);
-        return this->m_idata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
+        return Fields::m_idata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
     }
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     uint64_t& idata (int /*index*/) & requires (NInt == 0)
     {
         AMREX_ALWAYS_ASSERT(false);
-        return this->m_idcpu;  //bc we must return something
+        return Fields::m_idcpu;  //bc we must return something
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     const int& idata (int index) const & requires (NInt != 0)
     {
         AMREX_ASSERT(index < NInt);
-        return this->m_idata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
+        return Fields::m_idata[index]; // NOLINT(clang-analyzer-security.ArrayBound)
     }
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     int idata (int /*index*/) const & requires (NInt == 0)
     {
         AMREX_ALWAYS_ASSERT(false);
-        return this->m_idcpu;  //bc we must return something
+        return Fields::m_idcpu;  //bc we must return something
     }
 
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

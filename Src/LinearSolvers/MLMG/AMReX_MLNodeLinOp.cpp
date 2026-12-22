@@ -287,7 +287,7 @@ MLNodeLinOpT<MF>::getSolvabilityOffset (int amrlev, int mglev, MF const& rhs) co
 
     RT s1 = amrex::get<0>(r);
     RT s2 = amrex::get<1>(r);
-    ParallelAllReduce::Sum<RT>({s1,s2}, ParallelContext::CommunicatorSub());
+    ParallelAllReduce::Sum<RT>(Vector<std::reference_wrapper<RT>>{s1,s2}, ParallelContext::CommunicatorSub());
     return {s1/s2};
 }
 

@@ -698,6 +698,10 @@ CSR<T,V,Index> spgemm_local_cusparse (Long nrows, Long ncols,
     return C;
 }
 
+#elif defined(AMREX_USE_LOOM)
+
+// LOOM: see the dispatch in spgemm_local.
+
 #elif defined(AMREX_USE_HIP)
 
 inline void spgemm_rocsparse_check (rocsparse_status status)
@@ -1084,6 +1088,9 @@ CSR<T,V,Index> spgemm_local (Long nrows, Long ncols,
         return spgemm_local_chunked<T,V,Index>(nrows, ncols, A, B,
                                                spgemm_local_onemkl<T,V,Index>);
     }
+#elif defined(AMREX_USE_LOOM)
+    amrex::Abort("SpGEMM is not implemented for the AMReX LOOM backend");
+    return spgemm_empty<T,V,Index>(nrows);
 #endif
 }
 
@@ -1171,10 +1178,12 @@ void append_ext_rows (CSR<T,V,int>& Bh, Long const* ext_row_offset, Long const* 
 
 namespace amrex {
 
+#ifndef AMREX_USE_LOOM // cxx: conflicts with the definition below
 template <typename T, template <typename> class Allocator, typename F>
 SpMatrix<T,Allocator>
 SpGEMM (SpMatrix<T,Allocator> const& A, SpMatrix<T,Allocator> const& B,
         AlgPartition const& col_partition, F const& row_post);
+#endif
 
 /**
  * \brief Sparse matrix-matrix multiplication, C = A * B.
