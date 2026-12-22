@@ -3,6 +3,36 @@
 #include <AMReX_Print.H>
 namespace amrex {
 
+#if defined(AMREX_USE_LOOM) && (AMREX_SPACEDIM == 3)
+#define AMREX_TRACER_SEPARATE_UMAC
+namespace {
+// linear_interpolate_to_particle for one array that is nodal in direction dir.
+// Loom kernels cannot index an array of Array4 or take the address of a captured one.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+ParticleReal tracer_face_interp (ParticleReal x, ParticleReal y, ParticleReal z, GpuArray<Real,3> const& plo,
+                                 GpuArray<Real,3> const& dxi, Array4<Real const> const& a, int dir)
+{
+    Real const lx = (Real(x)-plo[0])*dxi[0] - (dir == 0 ? Real(0.0) : Real(0.5));
+    Real const ly = (Real(y)-plo[1])*dxi[1] - (dir == 1 ? Real(0.0) : Real(0.5));
+    Real const lz = (Real(z)-plo[2])*dxi[2] - (dir == 2 ? Real(0.0) : Real(0.5));
+    int const i0 = static_cast<int>(amrex::Math::floor(lx));
+    int const j0 = static_cast<int>(amrex::Math::floor(ly));
+    int const k0 = static_cast<int>(amrex::Math::floor(lz));
+    Real const fx = lx - Real(i0), fy = ly - Real(j0), fz = lz - Real(k0);
+    ParticleReal r = 0;
+    for (int kk = 0; kk <= 1; ++kk) {
+        for (int jj = 0; jj <= 1; ++jj) {
+            for (int ii = 0; ii <= 1; ++ii) {
+                r += static_cast<ParticleReal>(a(i0+ii, j0+jj, k0+kk, 0) * (ii == 0 ? Real(1.0)-fx : fx)
+                         * (jj == 0 ? Real(1.0)-fy : fy) * (kk == 0 ? Real(1.0)-fz : fz));
+            }
+        }
+    }
+    return r;
+}
+}
+#endif
+
 //
 // Uses midpoint method to advance particles using umac.
 //
@@ -69,6 +99,9 @@ TracerParticleContainer::AdvectWithUmac (MultiFab* umac, int lev, Real dt)
                 const umacarr {{AMREX_D_DECL((*fab[0]).array(),
                                              (*fab[1]).array(),
                                              (*fab[2]).array() )}};
+#ifdef AMREX_TRACER_SEPARATE_UMAC
+            auto const umacx = umacarr[0], umacy = umacarr[1], umacz = umacarr[2];
+#endif
 
             amrex::ParallelFor(n,
                                [=] AMREX_GPU_DEVICE (int i)
@@ -76,7 +109,13 @@ TracerParticleContainer::AdvectWithUmac (MultiFab* umac, int lev, Real dt)
                 ParticleType& p = p_pbox[i];
                 if (!p.id().is_valid()) { return; }
                 ParticleReal v[AMREX_SPACEDIM];
+#ifdef AMREX_TRACER_SEPARATE_UMAC
+                v[0] = tracer_face_interp(p.pos(0), p.pos(1), p.pos(2), plo, dxi, umacx, 0);
+                v[1] = tracer_face_interp(p.pos(0), p.pos(1), p.pos(2), plo, dxi, umacy, 1);
+                v[2] = tracer_face_interp(p.pos(0), p.pos(1), p.pos(2), plo, dxi, umacz, 2);
+#else
                 mac_interpolate(p, plo, dxi, umacarr, v);
+#endif
                 if (ipass == 0)
                 {
                     for (int dim=0; dim < AMREX_SPACEDIM; dim++)
