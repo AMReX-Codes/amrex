@@ -1,10 +1,13 @@
 
 #include <AMReX_CArena.H>
+#include <AMReX_BackgroundThread.H>
 #include <AMReX_BLassert.H>
 #include <AMReX_Gpu.H>
 #include <AMReX_ParallelReduce.H>
+#include <AMReX_ParmParse.H>
 
 #include <atomic>
+#include <cstdlib>
 #include <utility>
 #include <cstring>
 #include <iostream>
@@ -28,6 +31,106 @@ namespace {
     {
         counter.store(relaxed_load(counter) - n, std::memory_order_relaxed);
     }
+
+    bool nan_on_free = false;
+#ifdef AMREX_USE_GPU
+    // The fills run on a stream that is not ordered with any other stream,
+    // so that GPU work still using a freed block sees the fill.
+    gpuStream_t fill_stream{};
+#endif
+}
+
+void
+CArena::Initialize ()
+{
+    nan_on_free = false;
+    if (char const* p = std::getenv("AMREX_ARENA_NAN_ON_FREE")) {
+        nan_on_free = (std::atoi(p) != 0);
+    }
+    ParmParse pp("amrex");
+    pp.queryAdd("arena_nan_on_free", nan_on_free);
+
+#ifdef AMREX_USE_GPU
+    if (nan_on_free) {
+#if defined(AMREX_USE_SYCL)
+        fill_stream.queue = new sycl::queue(Gpu::Device::syclContext(), Gpu::Device::syclDevice(),
+                                            sycl::property_list{sycl::property::queue::in_order{}});
+#elif defined(AMREX_USE_CUDA)
+        AMREX_CUDA_SAFE_CALL(cudaStreamCreateWithFlags(&fill_stream, cudaStreamNonBlocking));
+#elif defined(AMREX_USE_HIP)
+        // A high-priority stream gets its own hardware queue; a normal one
+        // shares a queue with AMReX's streams when HIP runs out of them.
+        int least = 0, greatest = 0;
+        AMREX_HIP_SAFE_CALL(hipDeviceGetStreamPriorityRange(&least, &greatest));
+        AMREX_HIP_SAFE_CALL(hipStreamCreateWithPriority(&fill_stream, hipStreamNonBlocking, greatest));
+#endif
+    }
+#endif
+}
+
+void
+CArena::Finalize ()
+{
+#ifdef AMREX_USE_GPU
+    if (nan_on_free) {
+#if defined(AMREX_USE_SYCL)
+        fill_stream.queue->wait_and_throw();
+        delete fill_stream.queue;
+        fill_stream.queue = nullptr;
+#elif defined(AMREX_USE_CUDA)
+        AMREX_CUDA_SAFE_CALL(cudaStreamSynchronize(fill_stream));
+        AMREX_CUDA_SAFE_CALL(cudaStreamDestroy(fill_stream));
+        fill_stream = nullptr;
+#elif defined(AMREX_USE_HIP)
+        AMREX_HIP_SAFE_CALL(hipStreamSynchronize(fill_stream));
+        AMREX_HIP_SAFE_CALL(hipStreamDestroy(fill_stream));
+        fill_stream = nullptr;
+#endif
+    }
+#endif
+    nan_on_free = false;
+}
+
+void
+CArena::fill_on_free (void* p, std::size_t nbytes)
+{
+    if (!nan_on_free) { return; }
+    // All-ones bytes read as NaN for float and double, -1 for signed
+    // integers, and the largest value for unsigned integers.
+    if (isHostAccessible() && !isManaged()) {
+        // CPU and pinned memory. Filling on the host needs no wait later.
+        std::memset(p, 0xFF, nbytes);
+    } else if (!BackgroundThread::isWorkThread()) {
+        // Device and managed memory. A BackgroundThread has not set the GPU
+        // device, so it does not call the GPU runtime.
+        // Wait in wait_for_fill, before the memory is handed out again.
+#if defined(AMREX_USE_SYCL)
+        fill_stream.queue->memset(p, 0xFF, nbytes);
+#elif defined(AMREX_USE_CUDA)
+        AMREX_CUDA_SAFE_CALL(cudaMemsetAsync(p, 0xFF, nbytes, fill_stream));
+#elif defined(AMREX_USE_HIP)
+        AMREX_HIP_SAFE_CALL(hipMemsetAsync(p, 0xFF, nbytes, fill_stream));
+#endif
+        m_fill_pending = true;
+    }
+}
+
+void
+CArena::wait_for_fill ()
+{
+#ifdef AMREX_USE_GPU
+    // After CArena::Finalize, the fills are done and the stream is gone.
+    if (m_fill_pending && nan_on_free) {
+#if defined(AMREX_USE_SYCL)
+        fill_stream.queue->wait_and_throw();
+#elif defined(AMREX_USE_CUDA)
+        AMREX_CUDA_SAFE_CALL(cudaStreamSynchronize(fill_stream));
+#elif defined(AMREX_USE_HIP)
+        AMREX_HIP_SAFE_CALL(hipStreamSynchronize(fill_stream));
+#endif
+    }
+    m_fill_pending = false;
+#endif
 }
 
 CArena::CArena (std::size_t hunk_size, ArenaInfo info)
@@ -40,6 +143,7 @@ CArena::CArena (std::size_t hunk_size, ArenaInfo info)
 
 CArena::~CArena ()
 {
+    wait_for_fill();
     for (auto const& a : m_alloc) {
         deallocate_system(a.first, a.second);
     }
@@ -80,6 +184,11 @@ CArena::alloc_protected (std::size_t nbytes)
         free_it = m_freelist.getFirstFit(nbytes);
     }
 #endif
+
+    // Before a free-list block is handed out: other threads may have freed
+    // memory while carena_mutex was released above. Later unlocks only lead
+    // to new system memory, which has no pending fill.
+    wait_for_fill();
 
     void* vp = nullptr;
 
@@ -170,6 +279,7 @@ std::pair<void*,std::size_t>
 CArena::alloc_in_place (void* pt, std::size_t szmin, std::size_t szmax)
 {
     std::scoped_lock lock(carena_mutex);
+    wait_for_fill();
 
     std::size_t nbytes_max = Arena::align(szmax == 0 ? 1 : szmax);
 
@@ -268,6 +378,7 @@ CArena::shrink_in_place (void* pt, std::size_t new_size)
         auto const leftover_size = old_size - new_size;
 
         void* pt2 = static_cast<char*>(pt) + new_size;
+        fill_on_free(pt2, leftover_size);
         Node new_free_node(pt2, busy_it->owner(), leftover_size);
 
         void* pt_end = static_cast<char*>(pt) + old_size;
@@ -326,6 +437,8 @@ CArena::free (void* vp)
 #endif
 
     Node freed_node = *busy_it;
+
+    fill_on_free(freed_node.block(), freed_node.size());
 
     //
     // Coalesce freeblock(s) on lo and hi side of this block.
@@ -425,6 +538,7 @@ CArena::freeUnused_protected ()
     // calling CArena::free cannot deadlock. Note that other threads may
     // allocate/free memory from the CArena in the meantime.
     if (!to_free.empty()) {
+        wait_for_fill();
         carena_mutex.unlock();
         for (auto& a : to_free) {
             deallocate_system(a.first, a.second);

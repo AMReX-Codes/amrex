@@ -179,6 +179,11 @@ public:
     //! The default memory hunk size to grab from the heap.
     constexpr static std::size_t DefaultHunkSize = 1024*1024*8;
 
+    //! Read amrex.arena_nan_on_free. Used internally by Arena::Initialize.
+    static void Initialize ();
+    //! Used internally by Arena::Finalize, after the arenas are deleted.
+    static void Finalize ();
+
 protected:
 
     void* alloc_protected (std::size_t nbytes);
@@ -545,6 +550,13 @@ protected:
     std::size_t m_max_actually_used{0};
 
     mutable std::mutex carena_mutex;
+
+    //! Fill a freed block with 0xFF bytes if amrex.arena_nan_on_free is on.
+    void fill_on_free (void* p, std::size_t nbytes);
+    //! Wait for pending fills before memory is handed out again.
+    void wait_for_fill ();
+    //! A fill was started and has not been waited for. Guarded by carena_mutex.
+    bool m_fill_pending = false;
 
     //! Print a summary of the arena's free and busy lists to \p os.
     friend std::ostream& operator<< (std::ostream& os, const CArena& arena);

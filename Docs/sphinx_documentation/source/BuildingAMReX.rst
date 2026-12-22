@@ -605,6 +605,8 @@ The list of available options is reported in the :ref:`table <tab:cmakevar>` bel
    +------------------------------+-------------------------------------------------+-------------------------+-----------------------+
    | AMReX_TEST_TYPE              |  Test type -- affects the number of tests       | All                     | All, Small            |
    +------------------------------+-------------------------------------------------+-------------------------+-----------------------+
+   | AMReX_TEST_ARENA_NAN_ON_FREE |  Run tests with amrex.arena_nan_on_free         | YES for GPU builds      | YES, NO               |
+   +------------------------------+-------------------------------------------------+-------------------------+-----------------------+
    | AMReX_DIFFERENT_COMPILER     |  Allow an app to use a different compiler       | NO                      | YES, NO               |
    +------------------------------+-------------------------------------------------+-------------------------+-----------------------+
    | AMReX_INSTALL                |  Generate Install Targets                       | YES                     | YES, NO               |
