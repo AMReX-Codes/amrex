@@ -85,8 +85,8 @@ int main (int argc, char* argv[])
 
         MultiFab mf2(ba,dm,1,0);
 
-        // For each dimension, there are 5 possibilities
-        constexpr int ncases = 5;
+        // For each dimension, there are 6 possibilities
+        constexpr int ncases = 6;
         Array<std::pair<FFT::Boundary,FFT::Boundary>,ncases>
             bcs{std::pair<FFT::Boundary,FFT::Boundary>{FFT::Boundary::periodic,
                                                        FFT::Boundary::periodic},
@@ -97,7 +97,9 @@ int main (int argc, char* argv[])
                 std::pair<FFT::Boundary,FFT::Boundary>{FFT::Boundary::odd,
                                                        FFT::Boundary::even},
                 std::pair<FFT::Boundary,FFT::Boundary>{FFT::Boundary::odd,
-                                                       FFT::Boundary::odd }};
+                                                       FFT::Boundary::odd },
+                std::pair<FFT::Boundary,FFT::Boundary>{FFT::Boundary::even_node,
+                                                       FFT::Boundary::even_node}};
         int ncasesy = (AMREX_SPACEDIM > 1) ? ncases : 1;
         int ncasesz = (AMREX_SPACEDIM > 2) ? ncases : 1;
         for (int zcase = 0; zcase < ncasesz; ++zcase) {
@@ -194,8 +196,11 @@ int main (int argc, char* argv[])
                                     r += line[l] * (2.*std::cos(pi*(l+0.5)*(m+0.5)/n));
                                 } else if (icase[idim] == 3) { // (odd,even)
                                     r += line[l] * (2.*std::sin(pi*(l+0.5)*(m+0.5)/n));
-                                } else { // (odd,odd)
+                                } else if (icase[idim] == 4) { // (odd,odd)
                                     r += line[l] * (2.*std::sin(pi*(l+0.5)*(m+1)/n));
+                                } else { // (even_node,even_node)
+                                    double const w = (l == 0 || l == n-1) ? 1. : 2.;
+                                    r += line[l] * (w*std::cos(pi*l*m/(n-1)));
                                 }
                             }
                             spec[ip+m*stride[idim]] = r;
@@ -279,7 +284,10 @@ int main (int argc, char* argv[])
                  {AMREX_D_DECL(bcs[1],bcs[4],bcs[2])},
                  {AMREX_D_DECL(bcs[0],bcs[3],bcs[1])},
                  {AMREX_D_DECL(bcs[2],bcs[0],bcs[4])},
-                 {AMREX_D_DECL(bcs[3],bcs[1],bcs[0])}};
+                 {AMREX_D_DECL(bcs[3],bcs[1],bcs[0])},
+                 {AMREX_D_DECL(bcs[5],bcs[5],bcs[5])},
+                 {AMREX_D_DECL(bcs[0],bcs[5],bcs[1])},
+                 {AMREX_D_DECL(bcs[5],bcs[0],bcs[5])}};
 
             for (auto const& dom : domains) {
             for (auto const& [tag, info] : modes) {
@@ -306,7 +314,8 @@ int main (int argc, char* argv[])
                 Long r = 1;
                 for (int idim = 0; idim < AMREX_SPACEDIM && ntrans > 0; ++idim) {
                     if (dom.length(idim) > 1) {
-                        r *= dom.length(idim);
+                        bool const node = (dbc[idim].first == FFT::Boundary::even_node);
+                        r *= dom.length(idim) - (node ? 1 : 0);
                         if (dbc[idim].first != FFT::Boundary::periodic) { r *= 2; }
                         --ntrans;
                     }
@@ -315,9 +324,9 @@ int main (int argc, char* argv[])
 
                 amrex::Print() << "  Degenerate " << dom << " " << tag << " (";
                 for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-                    amrex::Print() << getEnumNameString(dbc[idim].first)[0]
-                                   << getEnumNameString(dbc[idim].second)[0]
-                                   << (idim+1 < AMREX_SPACEDIM ? "," : "");
+                    amrex::Print() << getEnumNameString(dbc[idim].first) << ","
+                                   << getEnumNameString(dbc[idim].second)
+                                   << (idim+1 < AMREX_SPACEDIM ? "; " : "");
                 }
                 amrex::Print() << "), scaling factor " << dscaling
                                << ", expected " << expected;

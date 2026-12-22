@@ -52,6 +52,10 @@ public:
             all_periodic = all_periodic
                 && (bc[idim].first == Boundary::periodic)
                 && (bc[idim].second == Boundary::periodic);
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                bc[idim].first != Boundary::even_node &&
+                bc[idim].second != Boundary::even_node,
+                "FFT::Poisson does not support Boundary::even_node");
         }
         if (all_periodic) {
             m_r2c = std::make_unique<R2C<typename MF::value_type>>
@@ -196,6 +200,12 @@ public:
         amrex::Abort("FFT::PoissonHybrid: 1D & 2D todo");
         return;
 #endif
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                bc[idim].first != Boundary::even_node &&
+                bc[idim].second != Boundary::even_node,
+                "FFT::PoissonHybrid does not support Boundary::even_node");
+        }
         bool periodic_xy = true;
         for (int idim = 0; idim < 2; ++idim) {
             if (m_geom.Domain().length(idim) > 1) {
