@@ -115,6 +115,12 @@ EBFArrayBoxFactory::EBFArrayBoxFactory (const EB2::Level& a_level,
     setEBData();
 }
 
+EBFArrayBoxFactory::~EBFArrayBoxFactory ()
+{
+    // Queued kernels may still read the EB data pointers.
+    if (Gpu::inNoSyncRegion()) { m_eb_data.free_async(); }
+}
+
 [[nodiscard]]
 FArrayBox*
 EBFArrayBoxFactory::create (const Box& box, int ncomps,
