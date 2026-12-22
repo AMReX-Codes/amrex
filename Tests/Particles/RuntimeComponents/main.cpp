@@ -125,6 +125,35 @@ void test ()
         Gpu::streamSynchronize();
         check(b, [] (int i) { return np-1-i; }, "swapParticle");
     }
+    {   // Change a local copy of each particle through its accessors.
+        Tile b;
+        define(b, np);
+        init(b, same);
+        auto const ptd = b.getParticleTileData();
+        ParallelFor(np, [=] AMREX_GPU_DEVICE (int i) {
+            PType p = ptd.m_aos[np-1-i];
+            if (p.id().is_valid()) {
+                for (int d = 0; d < AMREX_SPACEDIM; ++d) { p.pos(d) += ParticleReal(2*i - (np-1)); }
+                for (int c = 0; c < 1; ++c) {
+                    p.rdata(c) += ParticleReal(2*(2*i - (np-1)));
+                    p.idata(c) += 3*(2*i - (np-1));
+                }
+                p.id() = i + 1;
+            }
+            ptd.m_aos[np-1-i] = p;
+        });
+        Gpu::streamSynchronize();
+        // Particle np-1-i now holds particle i's data: reverse the components to match.
+        ParallelFor(np/2, [=] AMREX_GPU_DEVICE (int i) {
+            int const j = np-1-i;
+            for (int c = 0; c < 2; ++c) { amrex::Swap(ptd.m_rdata[c][i], ptd.m_rdata[c][j]); }
+            for (int c = 0; c < nreal; ++c) { amrex::Swap(ptd.m_runtime_rdata[c][i], ptd.m_runtime_rdata[c][j]); }
+            for (int c = 0; c < 1; ++c) { amrex::Swap(ptd.m_idata[c][i], ptd.m_idata[c][j]); }
+            for (int c = 0; c < nint; ++c) { amrex::Swap(ptd.m_runtime_idata[c][i], ptd.m_runtime_idata[c][j]); }
+        });
+        Gpu::streamSynchronize();
+        check(b, [] (int i) { return np-1-i; }, "local particle copies");
+    }
     for (int skew : {0, 1}) {   // Pack every component, then unpack in reverse order.
         Gpu::DeviceVector<int> comm_real(AMREX_SPACEDIM + 1 + 2 + nreal, 1);
         Gpu::DeviceVector<int> comm_int(2 + 1 + 1 + nint, 1);
