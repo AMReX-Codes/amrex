@@ -95,7 +95,7 @@ public:
     static void scale (VEC& mf, RT scale_factor);
 
     //! Return the preconditioner-aware dot product between \p mf1 and \p mf2.
-    RT dotProduct (VEC const& mf1, VEC const& mf2) const;
+    [[nodiscard]] RT dotProduct (VEC const& mf1, VEC const& mf2) const;
 
     //! Dot products of \p mf with each vector in \p basis, using one collective reduction.
     void dotProducts (VEC const& mf, Vector<VEC const*> const& basis, Vector<RT>& result) const;
