@@ -6,6 +6,7 @@
 #include <AMReX_MultiFabUtil_C.H>
 #include <AMReX_EBMultiFabUtil_C.H>
 #include <AMReX_EBCellFlag.H>
+#include <AMReX_GpuAsyncArray.H>
 #include <AMReX_MultiCutFab.H>
 
 #include <AMReX_VisMF.H>
@@ -76,9 +77,10 @@ EB_set_covered (MultiFab& mf, int icomp, int ncomp, int ngrow, const Vector<Real
     bool is_cell_centered = mf.ixType().cellCentered();
     int ng = std::min(mf.nGrow(),ngrow);
 
-    Gpu::DeviceVector<Real> vals_dv(a_vals.size());
-    Gpu::copy(Gpu::hostToDevice, a_vals.begin(), a_vals.end(), vals_dv.begin());
-    Real const* AMREX_RESTRICT vals = vals_dv.data();
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
+    AsyncArray<Real> vals_aa(a_vals.data(), a_vals.size());
+    Real const* AMREX_RESTRICT vals = vals_aa.data();
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -227,9 +229,10 @@ EB_set_covered_faces (const Array<MultiFab*,AMREX_SPACEDIM>& umac, const int sco
 
     AMREX_ASSERT(umac[0]->nComp() >= scomp+ncomp);
 
-    Gpu::DeviceVector<Real> vals_dv(a_vals.size());
-    Gpu::copy(Gpu::hostToDevice, a_vals.begin(), a_vals.end(), vals_dv.begin());
-    Real const* AMREX_RESTRICT vals = vals_dv.data();
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
+    AsyncArray<Real> vals_aa(a_vals.data(), a_vals.size());
+    Real const* AMREX_RESTRICT vals = vals_aa.data();
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -340,6 +343,8 @@ EB_average_down (const MultiFab& S_fine, MultiFab& S_crse, const MultiFab& vol_f
 
     AMREX_ASSERT(S_fine.ixType().cellCentered());
     AMREX_ASSERT(S_crse.ixType().cellCentered());
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     const DistributionMapping& fine_dm = S_fine.DistributionMap();
     BoxArray crse_S_fine_BA = S_fine.boxArray();
@@ -453,6 +458,8 @@ EB_average_down (const MultiFab& S_fine, MultiFab& S_crse, int scomp, int ncomp,
         }
         else
         {
+            [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
             MultiFab crse_S_fine(crse_S_fine_BA, S_fine.DistributionMap(),
                                  ncomp, 0, MFInfo().SetArena(The_Async_Arena()), FArrayBoxFactory());
 
@@ -518,6 +525,8 @@ void EB_average_down_faces (const Array<const MultiFab*,AMREX_SPACEDIM>& fine,
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         Dim3 dratio = ratio.dim3();
 
         const auto& factory = dynamic_cast<EBFArrayBoxFactory const&>((*fine[0]).Factory());
@@ -601,6 +610,8 @@ void EB_average_down_faces (const Array<const MultiFab*,AMREX_SPACEDIM>& fine,
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         int ngcrse = 0;
         int ncomp = crse[0]->nComp();
         Array<MultiFab,AMREX_SPACEDIM> ctmp;
@@ -671,6 +682,8 @@ void EB_average_down_boundaries (const MultiFab& fine, MultiFab& crse,
         }
         else
         {
+            [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
             BoxArray cba = fine.boxArray();
             cba.coarsen(ratio);
             MultiFab ctmp(cba, fine.DistributionMap(), ncomp, ngcrse,
@@ -697,6 +710,8 @@ void EB_computeDivergence (MultiFab& divu, const Array<MultiFab const*,AMREX_SPA
     }
     else
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         const auto& factory = dynamic_cast<EBFArrayBoxFactory const&>(divu.Factory());
         const auto& flags = factory.getMultiEBCellFlagFab();
         const auto& vfrac = factory.getVolFrac();
@@ -767,6 +782,8 @@ void EB_computeDivergence (MultiFab& divu, const Array<MultiFab const*,AMREX_SPA
                            const MultiFab& vel_eb)
 {
     AMREX_ASSERT(divu.hasEBFabFactory());
+
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
 
     EB_computeDivergence(divu, umac, geom, already_on_centroids);
 
@@ -864,6 +881,8 @@ EB_average_face_to_cellcenter (MultiFab& ccmf, int dcomp,
 void
 EB_interp_CC_to_Centroid (MultiFab& cent, const MultiFab& cc, int scomp, int dcomp, int ncomp, const Geometry& geom)
 {
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     const auto& factory = dynamic_cast<EBFArrayBoxFactory const&>(cc.Factory());
     const auto& flags = factory.getMultiEBCellFlagFab();
     const auto& loc = factory.getCentroid();
@@ -929,6 +948,8 @@ EB_interp_CC_to_FaceCentroid (const MultiFab& cc,
     // Kernels read one cell beyond the tile.
     AMREX_ALWAYS_ASSERT(cc.nGrowVect().allGE(1) && flags.nGrowVect().allGE(1));
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     Box domain(a_geom.Domain());
 
     const int nghost(1);
@@ -938,19 +959,8 @@ EB_interp_CC_to_FaceCentroid (const MultiFab& cc,
                  fc_y.setVal(1e30_rt,dcomp,ncomp);,
                  fc_z.setVal(1e30_rt,dcomp,ncomp));
 
-    BCRec const* d_bcs;
-#ifdef AMREX_USE_GPU
-    Gpu::DeviceVector<BCRec> dv_bcs(ncomp);
-    if (Gpu::inLaunchRegion())
-    {
-        Gpu::copy(Gpu::hostToDevice, a_bcs.begin(), a_bcs.begin()+ncomp, dv_bcs.begin());
-        d_bcs = dv_bcs.dataPtr();
-    }
-    else
-#endif
-    {
-        d_bcs = a_bcs.dataPtr();
-    }
+    AsyncArray<BCRec> bcs_aa(a_bcs.data(), ncomp);
+    BCRec const* d_bcs = bcs_aa.data();
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
@@ -1069,6 +1079,8 @@ EB_interp_CellCentroid_to_FaceCentroid (const MultiFab& phi_centroid,
     // Kernels read one cell beyond the tile. vfrac has no more ghost cells than flags.
     AMREX_ALWAYS_ASSERT(phi_centroid.nGrowVect().allGE(1) && vfrac.nGrowVect().allGE(1));
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     Box domain(a_geom.Domain());
 
     const int nghost(1);
@@ -1078,19 +1090,8 @@ EB_interp_CellCentroid_to_FaceCentroid (const MultiFab& phi_centroid,
                  phi_yface.setVal(1e30_rt,dcomp,ncomp);,
                  phi_zface.setVal(1e30_rt,dcomp,ncomp));
 
-    BCRec const* d_bcs;
-#ifdef AMREX_USE_GPU
-    Gpu::DeviceVector<BCRec> dv_bcs(ncomp);
-    if (Gpu::inLaunchRegion())
-    {
-        Gpu::copy(Gpu::hostToDevice, a_bcs.begin(), a_bcs.begin()+ncomp, dv_bcs.begin());
-        d_bcs = dv_bcs.dataPtr();
-    }
-    else
-#endif
-    {
-        d_bcs = a_bcs.dataPtr();
-    }
+    AsyncArray<BCRec> bcs_aa(a_bcs.data(), ncomp);
+    BCRec const* d_bcs = bcs_aa.data();
 
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }

@@ -54,7 +54,7 @@ TagCutCells (TagBoxArray& tags, const MultiFab& state)
                     ta[bno](i,j,k) = tagval;
                 }
             });
-            amrex::Gpu::streamSynchronize();
+            Gpu::streamSyncUnlessNoSync();
         }
     }
 }

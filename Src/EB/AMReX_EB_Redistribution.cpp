@@ -68,6 +68,8 @@ namespace amrex {
         int nghost = 2;
         AMREX_ASSERT(div_tmp_in.nGrowVect().allGE(nghost));
 
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         EB_set_covered(div_tmp_in, 0, ncomp, div_tmp_in.nGrow(), eb_covered_val);
 
         div_tmp_in.FillBoundary(geom.periodicity());
@@ -105,6 +107,8 @@ namespace amrex {
     void single_level_redistribute (MultiFab& div_tmp_in, MultiFab& div_out,
                                     int div_comp, int ncomp, const Geometry& geom)
     {
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         // We create a weighting array to use inside the redistribution array
         MultiFab weights(div_out.boxArray(), div_out.DistributionMap(), 1, div_tmp_in.nGrow());
         weights.setVal(1.0);

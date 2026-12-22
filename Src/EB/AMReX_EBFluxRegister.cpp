@@ -316,6 +316,8 @@ EBFluxRegister::Reflux (MultiFab& crse_state, const amrex::MultiFab& crse_vfrac,
     AMREX_ASSERT( srccomp+numcomp <= m_ncomp &&
                  destcomp+numcomp <= crse_state.nComp());
 
+    [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
     if (!m_cfp_mask.empty())
     {
 #ifdef AMREX_USE_OMP
