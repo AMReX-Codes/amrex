@@ -737,9 +737,11 @@ public:
      *
      * \param x Vector of pointers to fields (one per AMR level).
      * \param y Second vector of pointers (same length as \p x).
+     * \param local If true, skip MPI reduction.
      * \return Summed dot product.
      */
-    virtual RT dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y) const;
+    virtual RT dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y,
+                                  bool local = false) const;
 
     /**
      * \brief L2 norm over the composite AMR hierarchy, excluding cells
@@ -2510,10 +2512,11 @@ MLLinOpT<MF>::setLevelBC (int amrlev, const AMF* levelbcdata,
 
 template <typename MF>
 auto
-MLLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y) const -> RT
+MLLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x, Vector<MF const*> const& y,
+                                 bool local) const -> RT
 {
     AMREX_ALWAYS_ASSERT(NAMRLevels() == 1);
-    return xdoty(0,0,*x[0],*y[0],false);
+    return xdoty(0,0,*x[0],*y[0],local);
 }
 
 template <typename MF>

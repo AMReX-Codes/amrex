@@ -95,7 +95,10 @@ public:
     static void scale (VEC& mf, RT scale_factor);
 
     //! Return the preconditioner-aware dot product between \p mf1 and \p mf2.
-    RT dotProduct (VEC const& mf1, VEC const& mf2) const;
+    [[nodiscard]] RT dotProduct (VEC const& mf1, VEC const& mf2) const;
+
+    //! Dot products of \p mf with each vector in \p basis, using one collective reduction.
+    void dotProducts (VEC const& mf, Vector<VEC const*> const& basis, Vector<RT>& result) const;
 
     /**
      * \brief Reset \p lhs to zero on every AMR level.
@@ -229,6 +232,21 @@ template <typename MF>
 auto GMRESMLMGT<MF>::dotProduct (VEC const& mf1, VEC const& mf2) const -> RT
 {
     return m_linop->dotProductPrecond(GetVecOfConstPtrs(mf1), GetVecOfConstPtrs(mf2));
+}
+
+template <typename MF>
+void GMRESMLMGT<MF>::dotProducts (VEC const& mf, Vector<VEC const*> const& basis,
+                                  Vector<RT>& result) const
+{
+    auto const x = GetVecOfConstPtrs(mf);
+    result.resize(basis.size());
+    for (int j = 0; j < basis.size(); ++j) {
+        result[j] = m_linop->dotProductPrecond(x, GetVecOfConstPtrs(*basis[j]), true);
+    }
+    if (!result.empty()) {
+        ParallelAllReduce::Sum(result.data(), int(result.size()),
+                               ParallelContext::CommunicatorSub());
+    }
 }
 
 template <typename MF>

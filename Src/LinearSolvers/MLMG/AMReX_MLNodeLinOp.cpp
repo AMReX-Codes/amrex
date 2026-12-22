@@ -236,7 +236,8 @@ MLNodeLinOpT<MF>::xdoty (int amrlev, int mglev, const MF& x, const MF& y, bool l
 template <typename MF>
 auto
 MLNodeLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x,
-                                     Vector<MF const*> const& y) const -> RT
+                                     Vector<MF const*> const& y,
+                                     bool local) const -> RT
 {
     RT result = 0;
     const int ncomp = x[0]->nComp();
@@ -244,7 +245,9 @@ MLNodeLinOpT<MF>::dotProductPrecond (Vector<MF const*> const& x,
         result += amrex::Dot(m_precond_weight_mask[ilev],
                              *x[ilev],0,*y[ilev],0,ncomp,IntVect(0),true);
     }
-    ParallelAllReduce::Sum(result, ParallelContext::CommunicatorSub());
+    if (!local) {
+        ParallelAllReduce::Sum(result, ParallelContext::CommunicatorSub());
+    }
     return result;
 }
 
