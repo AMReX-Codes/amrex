@@ -286,15 +286,13 @@ namespace amrex
             AMREX_D_TERM(auto const& fxma = fc[0]->arrays();,
                          auto const& fyma = fc[1]->arrays();,
                          auto const& fzma = fc[2]->arrays(););
-            IntVect ng_foo(0);
+            IntVect ngmax(0);
             for (auto const& iv : ng_vects) {
-                ng_foo.max(iv);
+                ngmax.max(iv);
             }
-            MultiFab foo(amrex::convert(cc.boxArray(),IntVect(1)), cc.DistributionMap(), 1, ng_foo,
-                         MFInfo().SetAlloc(false));
             IntVect ng = -cc.nGrowVect();
             GpuArray<IntVect,AMREX_SPACEDIM> ngv{AMREX_D_DECL(ng_vects[0], ng_vects[1], ng_vects[2])};
-            ParallelFor(foo, ng_foo, ncomp,
+            ParallelFor(cc, IndexType::TheNodeType(), ngmax, ncomp,
             [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
             {
                 Box ccbx(ccma[box_no]);

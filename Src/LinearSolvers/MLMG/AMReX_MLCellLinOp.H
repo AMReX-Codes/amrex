@@ -2377,35 +2377,69 @@ MLCellLinOpT<MF>::compGrad (int amrlev, const Array<MF*,AMREX_SPACEDIM>& grad,
     AMREX_D_TERM(const RT dxi = static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(0));,
                  const RT dyi = static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(1));,
                  const RT dzi = static_cast<RT>(this->m_geom[amrlev][mglev].InvCellSize(2)););
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
-#endif
-    for (MFIter mfi(sol, TilingIfNotGPU());  mfi.isValid(); ++mfi)
-    {
-        AMREX_D_TERM(const Box& xbx = mfi.nodaltilebox(0);,
-                     const Box& ybx = mfi.nodaltilebox(1);,
-                     const Box& zbx = mfi.nodaltilebox(2););
-        const auto& s = sol.array(mfi);
-        AMREX_D_TERM(const auto& gx = grad[0]->array(mfi);,
-                     const auto& gy = grad[1]->array(mfi);,
-                     const auto& gz = grad[2]->array(mfi););
 
-        AMREX_HOST_DEVICE_PARALLEL_FOR_4D ( xbx, ncomp, i, j, k, n,
+#ifdef AMREX_USE_GPU
+    if (Gpu::inLaunchRegion()) {
+        // One launch over the nodes of all boxes for all faces.
+        auto const& sma = sol.const_arrays();
+        AMREX_D_TERM(auto const& gxma = grad[0]->arrays();,
+                     auto const& gyma = grad[1]->arrays();,
+                     auto const& gzma = grad[2]->arrays(););
+        IntVect const ng = sol.nGrowVect();
+        ParallelFor(sol, IndexType::TheNodeType(), IntVect(0), ncomp,
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
         {
-            gx(i,j,k,n) = dxi*(s(i,j,k,n) - s(i-1,j,k,n));
+            auto const& s = sma[b];
+            // A face belongs to the box if its transverse indices are those of valid cells.
+            AMREX_D_TERM(bool const xcell = i < s.end.vect[0] - ng[0];,
+                         bool const ycell = j < s.end.vect[1] - ng[1];,
+                         bool const zcell = k < s.end.vect[2] - ng[2];);
+#if (AMREX_SPACEDIM == 1)
+            amrex::ignore_unused(xcell);
+            gxma[b](i,j,k,n) = dxi*(s(i,j,k,n) - s(i-1,j,k,n));
+#elif (AMREX_SPACEDIM == 2)
+            if (ycell) { gxma[b](i,j,k,n) = dxi*(s(i,j,k,n) - s(i-1,j,k,n)); }
+            if (xcell) { gyma[b](i,j,k,n) = dyi*(s(i,j,k,n) - s(i,j-1,k,n)); }
+#else
+            if (ycell && zcell) { gxma[b](i,j,k,n) = dxi*(s(i,j,k,n) - s(i-1,j,k,n)); }
+            if (xcell && zcell) { gyma[b](i,j,k,n) = dyi*(s(i,j,k,n) - s(i,j-1,k,n)); }
+            if (xcell && ycell) { gzma[b](i,j,k,n) = dzi*(s(i,j,k,n) - s(i,j,k-1,n)); }
+#endif
         });
+        Gpu::streamSyncUnlessNoSync();
+    } else
+#endif
+    {
+#ifdef AMREX_USE_OMP
+#pragma omp parallel
+#endif
+        for (MFIter mfi(sol,true); mfi.isValid(); ++mfi)
+        {
+            AMREX_D_TERM(const Box& xbx = mfi.nodaltilebox(0);,
+                         const Box& ybx = mfi.nodaltilebox(1);,
+                         const Box& zbx = mfi.nodaltilebox(2););
+            const auto& s = sol.const_array(mfi);
+            AMREX_D_TERM(const auto& gx = grad[0]->array(mfi);,
+                         const auto& gy = grad[1]->array(mfi);,
+                         const auto& gz = grad[2]->array(mfi););
+
+            AMREX_LOOP_4D(xbx, ncomp, i, j, k, n,
+            {
+                gx(i,j,k,n) = dxi*(s(i,j,k,n) - s(i-1,j,k,n));
+            });
 #if (AMREX_SPACEDIM >= 2)
-        AMREX_HOST_DEVICE_PARALLEL_FOR_4D ( ybx, ncomp, i, j, k, n,
-        {
-            gy(i,j,k,n) = dyi*(s(i,j,k,n) - s(i,j-1,k,n));
-        });
+            AMREX_LOOP_4D(ybx, ncomp, i, j, k, n,
+            {
+                gy(i,j,k,n) = dyi*(s(i,j,k,n) - s(i,j-1,k,n));
+            });
 #endif
 #if (AMREX_SPACEDIM == 3)
-        AMREX_HOST_DEVICE_PARALLEL_FOR_4D ( zbx, ncomp, i, j, k, n,
-        {
-            gz(i,j,k,n) = dzi*(s(i,j,k,n) - s(i,j,k-1,n));
-        });
+            AMREX_LOOP_4D(zbx, ncomp, i, j, k, n,
+            {
+                gz(i,j,k,n) = dzi*(s(i,j,k,n) - s(i,j,k-1,n));
+            });
 #endif
+        }
     }
 
     addInhomogNeumannFlux(amrlev, grad, sol, false);

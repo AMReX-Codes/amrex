@@ -316,27 +316,54 @@ void MLCurlCurl::restriction (int amrlev, int cmglev, MF& crse, MF& fine) const
 
     auto dinfo = getDirichletInfo(amrlev,cmglev-1);
 
-    for (int idim = 0; idim < 3; ++idim) {
-        bool need_parallel_copy = !amrex::isMFIterSafe(crse[idim], fine[idim]);
-        MultiFab cfine;
-        if (need_parallel_copy) {
+    // The three components share the same grids.
+    bool const need_parallel_copy = !amrex::isMFIterSafe(crse[0], fine[0]);
+    MF cfine;
+    if (need_parallel_copy) {
+        for (int idim = 0; idim < 3; ++idim) {
             BoxArray const& ba = amrex::coarsen(fine[idim].boxArray(), 2);
-            cfine.define(ba, fine[idim].DistributionMap(), 1, 0,
-                         MFInfo().SetArena(The_Async_Arena()));
+            cfine[idim].define(ba, fine[idim].DistributionMap(), 1, 0,
+                               MFInfo().SetArena(The_Async_Arena()));
         }
+    }
 
-        MultiFab* pcrse = (need_parallel_copy) ? &cfine : &(crse[idim]);
+    MF& cmf = (need_parallel_copy) ? cfine : crse;
 
-        auto const& crsema = pcrse->arrays();
+#ifdef AMREX_USE_GPU
+    // One launch over the nodes of all boxes, as in apply.
+    GpuArray<MultiArray4<Real>,3> const crsema{cmf[0].arrays(), cmf[1].arrays(),
+                                               cmf[2].arrays()};
+    GpuArray<MultiArray4<Real const>,3> const finema{fine[0].const_arrays(),
+                                                     fine[1].const_arrays(),
+                                                     fine[2].const_arrays()};
+    IntVect const ng{AMREX_D_DECL(cmf[0].nGrow(0), cmf[1].nGrow(1), cmf[2].nGrow(2))};
+    ParallelFor(cmf[0], IndexType::TheNodeType(),
+    [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+    {
+        IntVect const iv(AMREX_D_DECL(i,j,k));
+        constexpr_for<0,3>([&] (auto idim)
+        {
+            auto const& c = crsema[idim][bno];
+            if (idim >= AMREX_SPACEDIM || iv[idim] < c.end.vect[idim] - ng[idim]) {
+                mlcurlcurl_restriction(idim,i,j,k,c,finema[idim][bno],dinfo);
+            }
+        });
+    });
+    Gpu::streamSyncUnlessNoSync();
+#else
+    for (int idim = 0; idim < 3; ++idim) {
+        auto const& crsema = cmf[idim].arrays();
         auto const& finema = fine[idim].const_arrays();
-        ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE (int bno, int i, int j, int k)
+        ParallelFor(cmf[idim], [=] (int bno, int i, int j, int k)
         {
             mlcurlcurl_restriction(idim,i,j,k,crsema[bno],finema[bno],dinfo);
         });
-        Gpu::streamSyncUnlessNoSync();
+    }
+#endif
 
-        if (need_parallel_copy) {
-            crse[idim].ParallelCopy(cfine);
+    if (need_parallel_copy) {
+        for (int idim = 0; idim < 3; ++idim) {
+            crse[idim].ParallelCopy(cfine[idim]);
         }
     }
 }
@@ -349,6 +376,8 @@ void MLCurlCurl::interpolation (int amrlev, int fmglev, MF& fine,
 
     auto dinfo = getDirichletInfo(amrlev,fmglev);
 
+    // Keep one launch per component. Unlike in restriction, a single launch over
+    // the nodes is 10-13% slower on GPU for 64^3 and larger boxes (RTX 5070).
     for (int idim = 0; idim < 3; ++idim) {
         bool need_parallel_copy = !amrex::isMFIterSafe(crse[idim], fine[idim]);
         MultiFab cfine;
