@@ -473,6 +473,9 @@ void
 AmrCoreAdv::FillPatch (int lev, Real time, MultiFab& mf, int icomp, int ncomp,
                        FillPatchType fptype)
 {
+    // The fills do not wait for the GPU inside the region.
+    [[maybe_unused]] Gpu::DeferredSyncRegion region{};
+
     if (lev == 0)
     {
         Vector<MultiFab*> smf;

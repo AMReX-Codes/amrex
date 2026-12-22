@@ -548,7 +548,13 @@ AMRErrorTag::operator() (TagBoxArray&    tba,
                     Abort("Bad AMRErrorTag test flag");
                 }
             }
-            Gpu::streamSynchronize();
+            if (m_test == PARSER || Gpu::notInLaunchRegion()) {
+                // The parser's device data are not freed in stream order.
+                // Outside the launch region, the tags are used on the host next.
+                Gpu::streamSynchronize();
+            } else {
+                Gpu::streamSyncUnlessNoSync();
+            }
         }
     }
 }

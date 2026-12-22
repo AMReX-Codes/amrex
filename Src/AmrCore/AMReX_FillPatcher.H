@@ -28,9 +28,9 @@ namespace amrex {
  * ghost cells, and use the physical BC functor to handle the physical
  * boundary.
  *
- * In a Gpu::NoSyncRegion or Gpu::StreamOrderedRegion, a user's own physical
- * BC functor that accesses the data on the host must call
- * Gpu::streamSynchronizeAll first.
+ * In a Gpu::DeferredSyncRegion or Gpu::StreamOrderedRegion, a user's own
+ * physical BC functor that accesses the data on the host must call
+ * Gpu::streamSynchronize first.
  *
  * The communication of the coarse data needed for spatial interpolation is
  * optimized at the cost of being error-prone.  One must follow the

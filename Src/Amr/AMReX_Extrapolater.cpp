@@ -21,6 +21,8 @@ namespace amrex::Extrapolater
         BL_ASSERT(scomp >= 0);
         BL_ASSERT((scomp+ncomp) <= mf.nComp());
 
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
+
         iMultiFab mask(mf.boxArray(), mf.DistributionMap(), 1, ngrow, MFInfo(),
                        DefaultFabFactory<IArrayBox>());
         mask.BuildMask(geom.Domain(), geom.periodicity(),

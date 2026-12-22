@@ -1971,10 +1971,21 @@ all their GPU work completed.  For example, :cpp:`MLMG::solve` uses
 :cpp:`Gpu::StreamOrderedRegion`, by default for AMReX's own linear operators
 (see :cpp:`MLMG::setNoGpuSync`).
 
-Inside a no-sync region, all GPU work should be launched on a single stream
-(e.g., by also using :cpp:`Gpu::SingleStreamRegion`) unless the ordering
-between streams is managed explicitly.  When a :cpp:`MultiFab` or
-:cpp:`FArrayBox` is destroyed inside the region, its data are released in a
+.. warning::
+
+   To skip the implicit synchronizations, use :cpp:`Gpu::DeferredSyncRegion`
+   or :cpp:`Gpu::StreamOrderedRegion` (described below), and do not switch
+   AMReX's GPU stream explicitly.  Inside such a region, AMReX does not
+   always wait for the GPU before calling your functions (e.g., boundary,
+   derive and tagging functions).  If they access data on the host, they must
+   call :cpp:`Gpu::streamSynchronize()` first.
+
+Inside a no-sync region (but not a stream-ordered region, i.e.,
+:cpp:`Gpu::StreamOrderedRegion` or :cpp:`Gpu::DeferredSyncRegion`), all GPU
+work should be launched on a single stream (e.g., by also using
+:cpp:`Gpu::SingleStreamRegion`) unless the ordering between streams is managed
+explicitly.  In any no-sync region, when a :cpp:`MultiFab` or
+:cpp:`FArrayBox` is destroyed, its data are released in a
 stream-ordered fashion, whatever arena they were allocated from.  Such a
 temporary can therefore go out of scope while kernels using it are still
 queued on the current stream.  Other device memory that is allocated and
@@ -2059,6 +2070,12 @@ it is called inside a no-sync region.
 
    } // The host waits here, unless the caller is in a no-sync region.
 
+The two regions differ only at the end of the scope.
+:cpp:`Gpu::StreamOrderedRegion` does not wait there, so GPU work may still be
+running afterward, whereas :cpp:`Gpu::DeferredSyncRegion` waits unless it is
+inside another no-sync region (e.g., an outer :cpp:`Gpu::DeferredSyncRegion`).
+If unsure, use :cpp:`Gpu::DeferredSyncRegion`.
+
 Async output (``amrex.async_out=1``, see :ref:`sec:io:async`) started inside
 any no-sync region, including a :cpp:`Gpu::StreamOrderedRegion`, waits for
 all GPU streams to finish before handing the data to the output thread.
@@ -2103,9 +2120,9 @@ is complete or ordered before the work queued afterward on stream 0.
 So GPU work you queue afterward, including the next AMReX function or loop,
 sees the results, and :cpp:`Gpu::streamSynchronize()` is enough before the
 host reads them. The rule does not hold in a plain :cpp:`Gpu::NoSyncRegion`
-that uses more than one stream. Code that queues work on other streams
-itself (with :cpp:`Gpu::Device::setStreamIndex` or a library's own stream)
-must order that work before stream 0, or wait for it, to keep the rule.
+that uses more than one stream, or if you switch AMReX's stream explicitly.
+Code that queues work on a library's own stream must order that work before
+stream 0, or wait for it, to keep the rule.
 
 Do not start an :cpp:`MFIter` loop, or call a :cpp:`MultiFab`-level function,
 inside an iteration of another :cpp:`MFIter` loop. Nested :cpp:`MFIter`
