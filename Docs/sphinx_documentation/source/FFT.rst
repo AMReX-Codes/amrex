@@ -171,6 +171,32 @@ Below is an example of using :cpp:`FFT::LocalR2C`.
     }
 
 
+.. _sec:FFT:r2x:
+
+FFT::R2X Class
+==============
+
+Class template :cpp:`FFT::R2X` performs parallel real-to-real and mixed
+periodic/cosine/sine transforms on AMReX :cpp:`MultiFab` containers. Each
+coordinate direction takes a low/high pair of :cpp:`FFT::Boundary` values:
+
+- :cpp:`(periodic, periodic)`: standard DFT (logical period :math:`n`).
+- :cpp:`(even, even)`: DCT-II forward / DCT-III backward, mirror symmetry
+  half a cell outside the endpoints (logical period :math:`2n`).
+- :cpp:`(odd, odd)`: DST-II forward / DST-III backward, anti-symmetry half a
+  cell outside the endpoints (logical period :math:`2n`).
+- :cpp:`(even, odd)` and :cpp:`(odd, even)`: DCT-IV and DST-IV (logical period
+  :math:`2n`).
+- :cpp:`(even_node, even_node)`: DCT-I (:cpp:`FFTW_REDFT00`), mirror symmetry
+  about the first and last data points themselves (logical period
+  :math:`2(n-1)`). It is self-inverse up to :cpp:`scalingFactor()`, requires at
+  least 2 points in any transformed direction, and performs best when
+  :math:`n-1` (rather than :math:`n`) is a fast FFT length.
+
+:cpp:`FFT::R2X::scalingFactor()` returns the reciprocal of the product of the
+logical periods over all transformed directions.
+
+
 Poisson Solver
 ==============
 
@@ -182,7 +208,8 @@ AMReX provides FFT-based Poisson solvers. Here, Poisson's equation is
 
 :cpp:`FFT::Poisson` supports periodic (:cpp:`FFT::Boundary::periodic`),
 homogeneous Neumann (:cpp:`FFT::Boundary::even`), and homogeneous Dirichlet
-(:cpp:`FFT::Boundary::odd`) boundaries using FFT. Below is an example of
+(:cpp:`FFT::Boundary::odd`) boundaries using FFT; :cpp:`FFT::Boundary::even_node`
+is not supported by :cpp:`FFT::Poisson` or :cpp:`FFT::PoissonHybrid`. Below is an example of
 using the solver.
 
 .. highlight:: c++

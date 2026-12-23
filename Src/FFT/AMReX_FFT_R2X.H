@@ -42,7 +42,9 @@ public:
      * \brief Build an FFT plan for the given domain and boundary types.
      *
      * \param domain Cell-centered or nodal domain describing the real data layout.
-     * \param bc     Boundary pair for each direction (periodic/even/odd).
+     * \param bc     Boundary pair for each direction (periodic/even/odd/even_node).
+     *               Boundary::even_node must be used on both sides and requires
+     *               at least 2 points in any transformed direction.
      * \param info   Optional tuning flags (domain strategy, batching, etc.).
      */
     R2X (Box const& domain,
@@ -62,7 +64,9 @@ public:
     /**
      * \brief Normalization applied after a forward/backward sequence.
      *
-     * \return Reciprocal of the total number of real-space points.
+     * \return Reciprocal of the product of logical DFT lengths over all
+     *         transformed directions (n for periodic, 2*n for even/odd,
+     *         2*(n-1) for even_node).
      */
     [[nodiscard]] T scalingFactor () const;
 
@@ -245,6 +249,12 @@ R2X<T>::R2X (Box const& domain,
         if (bc[idim].first == Boundary::periodic ||
             bc[idim].second == Boundary::periodic) {
             AMREX_ALWAYS_ASSERT(bc[idim].first == bc[idim].second);
+        }
+        if (bc[idim].first == Boundary::even_node ||
+            bc[idim].second == Boundary::even_node) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                bc[idim].first == bc[idim].second,
+                "FFT::R2X: Boundary::even_node must be used on both sides");
         }
     }
 
@@ -486,6 +496,13 @@ R2X<T>::R2X (Box const& domain,
     //
 
     using VendorComplex = typename Plan<T>::VendorComplex;
+#if defined(AMREX_USE_GPU)
+    auto is_self_inverse = [] (std::pair<Boundary,Boundary> const& b) noexcept {
+        return (b.first == Boundary::even && b.second == Boundary::odd)
+            || (b.first == Boundary::odd && b.second == Boundary::even)
+            || (b.first == Boundary::even_node && b.second == Boundary::even_node);
+    };
+#endif
 
     if (myproc < m_rx.size())
     {
@@ -502,8 +519,7 @@ R2X<T>::R2X (Box const& domain,
         } else {
             m_fft_fwd_x.template init_r2r<Direction::forward>(box, pf, bc[0]);
 #if defined(AMREX_USE_GPU)
-            if ((bc[0].first == Boundary::even && bc[0].second == Boundary::odd) ||
-                (bc[0].first == Boundary::odd && bc[0].second == Boundary::even)) {
+            if (is_self_inverse(bc[0])) {
                 m_fft_bwd_x = m_fft_fwd_x;
             } else
 #endif
@@ -543,8 +559,7 @@ R2X<T>::R2X (Box const& domain,
             auto* p = (VendorComplex*) m_cy[myproc].dataPtr();
             m_fft_fwd_y.template init_r2r<Direction::forward>(box, p, bc[1]);
 #if defined(AMREX_USE_GPU)
-            if ((bc[1].first == Boundary::even && bc[1].second == Boundary::odd) ||
-                (bc[1].first == Boundary::odd && bc[1].second == Boundary::even)) {
+            if (is_self_inverse(bc[1])) {
                 m_fft_bwd_y = m_fft_fwd_y;
             } else
 #endif
@@ -558,8 +573,7 @@ R2X<T>::R2X (Box const& domain,
             auto* p = m_ry[myproc].dataPtr();
             m_fft_fwd_y.template init_r2r<Direction::forward>(box, p, bc[1]);
 #if defined(AMREX_USE_GPU)
-            if ((bc[1].first == Boundary::even && bc[1].second == Boundary::odd) ||
-                (bc[1].first == Boundary::odd && bc[1].second == Boundary::even)) {
+            if (is_self_inverse(bc[1])) {
                 m_fft_bwd_y = m_fft_fwd_y;
             } else
 #endif
@@ -600,8 +614,7 @@ R2X<T>::R2X (Box const& domain,
             auto* p = (VendorComplex*) m_cz[myproc].dataPtr();
             m_fft_fwd_z.template init_r2r<Direction::forward>(box, p, bc[2]);
 #if defined(AMREX_USE_GPU)
-            if ((bc[2].first == Boundary::even && bc[2].second == Boundary::odd) ||
-                (bc[2].first == Boundary::odd && bc[2].second == Boundary::even)) {
+            if (is_self_inverse(bc[2])) {
                 m_fft_bwd_z = m_fft_fwd_z;
             } else
 #endif
@@ -615,8 +628,7 @@ R2X<T>::R2X (Box const& domain,
             auto* p = m_rz[myproc].dataPtr();
             m_fft_fwd_z.template init_r2r<Direction::forward>(box, p, bc[2]);
 #if defined(AMREX_USE_GPU)
-            if ((bc[2].first == Boundary::even && bc[2].second == Boundary::odd) ||
-                (bc[2].first == Boundary::odd && bc[2].second == Boundary::even)) {
+            if (is_self_inverse(bc[2])) {
                 m_fft_bwd_z = m_fft_fwd_z;
             } else
 #endif
@@ -660,7 +672,9 @@ T R2X<T>::scalingFactor () const
         if ((idim == 1 && m_info.oned_mode) ||
             (idim == 2 && m_info.twod_mode) ||
             (m_dom_0.length(idim) == 1)) { continue; }
-        r *= m_dom_0.length(idim);
+        Long n = m_dom_0.length(idim);
+        if (m_bc[idim].first == Boundary::even_node) { --n; } // logical DFT length 2*(n-1)
+        r *= n;
         if (m_bc[idim].first != Boundary::periodic) { r *= 2; }
     }
     return T(1)/T(r);
