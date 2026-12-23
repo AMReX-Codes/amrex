@@ -176,25 +176,81 @@ Below is an example of using :cpp:`FFT::LocalR2C`.
 FFT::R2X Class
 ==============
 
-Class template :cpp:`FFT::R2X` performs parallel real-to-real and mixed
-periodic/cosine/sine transforms on AMReX :cpp:`MultiFab` containers. Each
-coordinate direction takes a low/high pair of :cpp:`FFT::Boundary` values:
+Class template :cpp:`FFT::R2X` supports Fourier, cosine and sine transforms
+of real data. The transform in each direction is chosen by a pair of
+:cpp:`FFT::Boundary` values, which give the symmetry of the data at the low
+and high ends.
 
-- :cpp:`(periodic, periodic)`: standard DFT (logical period :math:`n`).
-- :cpp:`(even, even)`: DCT-II forward / DCT-III backward, mirror symmetry
-  half a cell outside the endpoints (logical period :math:`2n`).
-- :cpp:`(odd, odd)`: DST-II forward / DST-III backward, anti-symmetry half a
-  cell outside the endpoints (logical period :math:`2n`).
-- :cpp:`(even, odd)` and :cpp:`(odd, even)`: DCT-IV and DST-IV (logical period
-  :math:`2n`).
-- :cpp:`(even_node, even_node)`: DCT-I (:cpp:`FFTW_REDFT00`), mirror symmetry
-  about the first and last data points themselves (logical period
-  :math:`2(n-1)`). It is self-inverse up to :cpp:`scalingFactor()`, requires at
-  least 2 points in any transformed direction, and performs best when
-  :math:`n-1` (rather than :math:`n`) is a fast FFT length.
+- :cpp:`even` and :cpp:`odd`: even or odd about the point half a grid
+  spacing outside the first or last data point, such as a domain face for
+  cell-centered data.
+- :cpp:`even_node`: even about the first or last data point.
+- :cpp:`odd_node`: odd about the point one grid spacing outside the first or
+  last data point. The data are zero there and are not stored.
 
-:cpp:`FFT::R2X::scalingFactor()` returns the reciprocal of the product of the
-logical periods over all transformed directions.
+The table below lists the pairs and their transforms, using the names of
+FFTW's real-to-real kinds.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Boundary pair
+     - Forward transform
+     - Backward transform
+   * - :cpp:`periodic`, :cpp:`periodic`
+     - DFT
+     - inverse DFT
+   * - :cpp:`even`, :cpp:`even`
+     - REDFT10 (DCT-II)
+     - REDFT01 (DCT-III)
+   * - :cpp:`odd`, :cpp:`odd`
+     - RODFT10 (DST-II)
+     - RODFT01 (DST-III)
+   * - :cpp:`even`, :cpp:`odd`
+     - REDFT11 (DCT-IV)
+     - REDFT11 (DCT-IV)
+   * - :cpp:`odd`, :cpp:`even`
+     - RODFT11 (DST-IV)
+     - RODFT11 (DST-IV)
+   * - :cpp:`even_node`, :cpp:`even_node`
+     - REDFT00 (DCT-I)
+     - REDFT00 (DCT-I)
+   * - :cpp:`odd_node`, :cpp:`odd_node`
+     - RODFT00 (DST-I)
+     - RODFT00 (DST-I)
+   * - :cpp:`even_node`, :cpp:`odd_node`
+     - REDFT01 (DCT-III)
+     - REDFT10 (DCT-II)
+   * - :cpp:`odd_node`, :cpp:`even_node`
+     - RODFT01 (DST-III)
+     - RODFT10 (DST-II)
+
+Other pairings are not supported. DCT-I requires at least 2 points. It
+performs best when :math:`n-1`, rather than :math:`n`, is a fast FFT length,
+and DST-I when :math:`n+1` is. A forward transform followed by a backward
+transform scales the data by :math:`n` in a periodic direction with
+:math:`n` points, :math:`2(n-1)` for DCT-I, :math:`2(n+1)` for DST-I, and
+:math:`2n` otherwise. :cpp:`R2X::scalingFactor()` returns the inverse of the
+product over the transformed directions. Below is an example.
+
+.. highlight:: c++
+
+::
+
+    Array<std::pair<FFT::Boundary,FFT::Boundary>,AMREX_SPACEDIM> bc
+        {AMREX_D_DECL(std::make_pair(FFT::Boundary::even_node, FFT::Boundary::even_node),
+                      std::make_pair(FFT::Boundary::odd, FFT::Boundary::odd),
+                      std::make_pair(FFT::Boundary::periodic, FFT::Boundary::periodic))};
+    FFT::R2X r2x(geom.Domain(), bc);
+    auto scaling = r2x.scalingFactor();
+    r2x.forwardThenBackward(mfin, mfout,
+        [=] AMREX_GPU_DEVICE (int, int, int, auto& sp)
+        {
+            sp *= scaling;
+        });
+
+The spectral data passed to the function are real unless a direction is
+periodic.
 
 
 Poisson Solver
@@ -209,7 +265,8 @@ AMReX provides FFT-based Poisson solvers. Here, Poisson's equation is
 :cpp:`FFT::Poisson` supports periodic (:cpp:`FFT::Boundary::periodic`),
 homogeneous Neumann (:cpp:`FFT::Boundary::even`), and homogeneous Dirichlet
 (:cpp:`FFT::Boundary::odd`) boundaries using FFT; :cpp:`FFT::Boundary::even_node`
-is not supported by :cpp:`FFT::Poisson` or :cpp:`FFT::PoissonHybrid`. Below is an example of
+and :cpp:`FFT::Boundary::odd_node` are not supported by :cpp:`FFT::Poisson` or
+:cpp:`FFT::PoissonHybrid`. Below is an example of
 using the solver.
 
 .. highlight:: c++

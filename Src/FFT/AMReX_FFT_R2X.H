@@ -42,9 +42,9 @@ public:
      * \brief Build an FFT plan for the given domain and boundary types.
      *
      * \param domain Cell-centered or nodal domain describing the real data layout.
-     * \param bc     Boundary pair for each direction (periodic/even/odd/even_node).
-     *               Boundary::even_node must be used on both sides and requires
-     *               at least 2 points in any transformed direction.
+     * \param bc     Boundary pair for each direction (see FFT::Boundary).
+     *               (even_node,even_node) requires at least 2 points in any
+     *               transformed direction.
      * \param info   Optional tuning flags (domain strategy, batching, etc.).
      */
     R2X (Box const& domain,
@@ -65,8 +65,9 @@ public:
      * \brief Normalization applied after a forward/backward sequence.
      *
      * \return Reciprocal of the product of logical DFT lengths over all
-     *         transformed directions (n for periodic, 2*n for even/odd,
-     *         2*(n-1) for even_node).
+     *         transformed directions (n for periodic, 2*(n-1) for
+     *         (even_node,even_node), 2*(n+1) for (odd_node,odd_node),
+     *         and 2*n otherwise).
      */
     [[nodiscard]] T scalingFactor () const;
 
@@ -250,12 +251,12 @@ R2X<T>::R2X (Box const& domain,
             bc[idim].second == Boundary::periodic) {
             AMREX_ALWAYS_ASSERT(bc[idim].first == bc[idim].second);
         }
-        if (bc[idim].first == Boundary::even_node ||
-            bc[idim].second == Boundary::even_node) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                bc[idim].first == bc[idim].second,
-                "FFT::R2X: Boundary::even_node must be used on both sides");
-        }
+        bool node_lo = (bc[idim].first == Boundary::even_node) ||
+                       (bc[idim].first == Boundary::odd_node);
+        bool node_hi = (bc[idim].second == Boundary::even_node) ||
+                       (bc[idim].second == Boundary::odd_node);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(node_lo == node_hi,
+            "FFT::R2X: even_node and odd_node can only be paired with even_node or odd_node");
     }
 
     {
@@ -500,7 +501,8 @@ R2X<T>::R2X (Box const& domain,
     auto is_self_inverse = [] (std::pair<Boundary,Boundary> const& b) noexcept {
         return (b.first == Boundary::even && b.second == Boundary::odd)
             || (b.first == Boundary::odd && b.second == Boundary::even)
-            || (b.first == Boundary::even_node && b.second == Boundary::even_node);
+            || (b.first == Boundary::even_node && b.second == Boundary::even_node)
+            || (b.first == Boundary::odd_node && b.second == Boundary::odd_node);
     };
 #endif
 
@@ -673,9 +675,17 @@ T R2X<T>::scalingFactor () const
             (idim == 2 && m_info.twod_mode) ||
             (m_dom_0.length(idim) == 1)) { continue; }
         Long n = m_dom_0.length(idim);
-        if (m_bc[idim].first == Boundary::even_node) { --n; } // logical DFT length 2*(n-1)
-        r *= n;
-        if (m_bc[idim].first != Boundary::periodic) { r *= 2; }
+        if (m_bc[idim].first == Boundary::periodic) {
+            r *= n;
+        } else if (m_bc[idim].first == Boundary::even_node &&
+                   m_bc[idim].second == Boundary::even_node) {
+            r *= 2*(n-1); // DCT-I
+        } else if (m_bc[idim].first == Boundary::odd_node &&
+                   m_bc[idim].second == Boundary::odd_node) {
+            r *= 2*(n+1); // DST-I
+        } else {
+            r *= 2*n;
+        }
     }
     return T(1)/T(r);
 }
