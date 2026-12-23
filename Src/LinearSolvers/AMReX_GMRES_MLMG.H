@@ -346,16 +346,14 @@ void GMRESMLMGT<MF>::solve (Vector<MF*> const& a_sol, Vector<MF const*> const& a
     // res = L(sol) - rhs
     bool need_to_scale_rhs = m_linop->scaleRHS(0,nullptr);
     for (int ilev = 0; ilev < m_nlevels; ++ilev) {
-        MF const* prhs;
+        // the rhs as MLMG::solve sees it
+        LocalCopy(cor[ilev], *a_rhs[ilev], 0, 0, nComp(cor[ilev]), IntVect(0));
+        m_linop->unimposeNeumannBC(ilev, cor[ilev]);
         if (need_to_scale_rhs) {
-            LocalCopy(cor[ilev], *a_rhs[ilev], 0, 0, nComp(cor[ilev]), IntVect(0));
             auto r = m_linop->scaleRHS(ilev, &(cor[ilev]));
             amrex::ignore_unused(r);
-            prhs = &(cor[ilev]);
-        } else {
-            prhs = a_rhs[ilev];
         }
-        Saxpy(res[ilev], RT(-1), *prhs, 0, 0, nComp(res[ilev]), IntVect(0));
+        Saxpy(res[ilev], RT(-1), cor[ilev], 0, 0, nComp(res[ilev]), IntVect(0));
     }
     for (int ilev = 0; ilev < m_nlevels; ++ilev) {
         m_linop->setDirichletNodesToZero(ilev,0,res[ilev]);
