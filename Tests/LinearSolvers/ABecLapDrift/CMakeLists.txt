@@ -20,7 +20,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
     #   through coarse/fine faces at refinement ratio 4, or with maxorder 4,
     #   and through Dirichlet faces moved out of the domain;
     # - redefine: one box, with the operator used periodic in x, then defined
-    #   again through MLABecLaplacian's define (release builds);
+    #   again through MLABecLaplacian's define;
     # - onecell, smallbox: boxes one cell wide, and two cells wide split into
     #   tiles one cell wide, so that tiles end inside the boxes in every
     #   direction (the default tile size never splits a box in x);

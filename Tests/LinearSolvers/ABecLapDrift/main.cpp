@@ -28,8 +28,7 @@
 //   bc_loc = 0.
 // - redefine = 1 first defines and uses the operator with x periodic, then
 //   defines it again through MLABecLaplacian::define, which keeps the drift
-//   coefficients, with the real boundaries (skipped with assertions on, where
-//   a second define of MLCellLinOp aborts).
+//   coefficients, with the real boundaries.
 
 #include <AMReX.H>
 #include <AMReX_MLABecLapDrift.H>
@@ -214,12 +213,6 @@ int main (int argc, char* argv[])
 
         LPInfo info;
         MLABecLapDrift mlabec;
-#if defined(AMREX_DEBUG) || defined(AMREX_USE_ASSERTION)
-        if (redefine != 0) {
-            amrex::Print() << "ABecLapDrift: redefine skipped with assertions on\n";
-            redefine = 0;
-        }
-#endif
         if (redefine != 0) {
             // Periodic in x, with the same grids, set up and used
             Vector<Geometry> pgeom(nlevels);

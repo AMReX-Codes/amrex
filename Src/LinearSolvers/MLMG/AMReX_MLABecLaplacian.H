@@ -370,7 +370,7 @@ MLABecLaplacianT<MF>::define (const Vector<Geometry>& a_geom,
     if (typeid(*this) == typeid(MLABecLaplacianT<MF>)) { // a derived operator builds its own copy
         this->makeSPLinOp(a_info, [&] (auto const& sp_info) {
             return std::make_unique<MLABecLaplacianT<fMultiFab>>
-                (this->spGeom(a_geom), a_grids, a_dmap, a_overset_mask, sp_info,
+                (this->spGeom(a_geom), a_grids, a_dmap, this->topOversetMasks(), sp_info,
                  Vector<FabFactory<BaseFab<float>> const*>{}, a_ncomp);
         });
     }

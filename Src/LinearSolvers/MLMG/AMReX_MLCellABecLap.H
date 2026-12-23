@@ -5,6 +5,8 @@
 #include <AMReX_MLCellLinOp.H>
 #include <AMReX_MLCellABecLap_K.H>
 
+#include <utility>
+
 namespace amrex {
 
 /**
@@ -150,6 +152,14 @@ public:
 protected:
     Vector<Vector<std::unique_ptr<iMultiFab> > > m_overset_mask;
 
+    //! This operator's copies of the masks given to define, for the single
+    //! precision copy.  The user's may be gone after a re-define.
+    [[nodiscard]] Vector<iMultiFab const*> topOversetMasks () const {
+        Vector<iMultiFab const*> r;
+        for (auto const& m : m_overset_mask) { r.push_back(m[0].get()); }
+        return r;
+    }
+
     LPInfo m_lpinfo_arg;
 
     [[nodiscard]] bool supportInhomogNeumannBC () const noexcept override { return true; }
@@ -163,6 +173,8 @@ MLCellABecLapT<MF>::define (const Vector<Geometry>& a_geom,
                             const LPInfo& a_info,
                             const Vector<FabFactory<FAB> const*>& a_factory)
 {
+    this->m_overset_mask.clear(); // a re-define drops the masks of the previous define
+
     MLCellLinOpT<MF>::define(a_geom, a_grids, a_dmap, a_info, a_factory);
 
     this->m_overset_mask.resize(this->m_num_amr_levels);
@@ -187,6 +199,9 @@ MLCellABecLapT<MF>::define (const Vector<Geometry>& a_geom,
     this->m_lpinfo_arg = a_info;
 
     auto namrlevs = static_cast<int>(a_geom.size());
+    // A re-define drops the masks of the previous define, after the copy
+    // below: a_overset_mask may point to them.
+    auto const old_overset_mask = std::exchange(this->m_overset_mask, {});
     this->m_overset_mask.resize(namrlevs);
     for (int amrlev = 0; amrlev < namrlevs; ++amrlev)
     {

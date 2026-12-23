@@ -52,6 +52,7 @@ MLTensorOpT<MF>::define (const Vector<Geometry>& a_geom,
                             AMREX_SPACEDIM);
 
     m_kappa.clear();
+    m_has_kappa = false;
     m_mapfac.clear();
     m_use_mapped = false;
     m_kappa.resize(this->NAMRLevels());
@@ -88,6 +89,7 @@ MLTensorOpT<MF>::define (const Vector<Geometry>& a_geom,
                             a_factory, AMREX_SPACEDIM);
 
     m_kappa.clear();
+    m_has_kappa = false;
     m_mapfac.clear();
     m_use_mapped = false;
     m_kappa.resize(this->NAMRLevels());
@@ -106,7 +108,7 @@ MLTensorOpT<MF>::define (const Vector<Geometry>& a_geom,
 
     this->makeSPLinOp(a_info, [&] (auto const& sp_info) {
         return std::make_unique<MLTensorOpT<fMultiFab>>(this->spGeom(a_geom), a_grids, a_dmap,
-                                                        a_overset_mask, sp_info);
+                                                        this->topOversetMasks(), sp_info);
     });
 }
 
