@@ -31,8 +31,51 @@ namespace nodelap_detail {
     constexpr Real almostone  = almostone_v<Real>;
     constexpr Real almostzero = almostzero_v<Real>;
 
+    // Components of the RAP stencil. Component 0 is the diagonal.
+    //
+    // The compact layout is used on the finest MG level. It stores the
+    // coupling with node (i+di,j+dj,k+dk), for di, dj and dk zero or one,
+    // in component di+2*dj+4*dk. That value also serves the other diagonal
+    // of the face, or the other three diagonals of the cell.
+    //
+    // The full layout is used on the coarser levels. It stores the coupling
+    // with node (i+di,j+dj,k+dk) in component di+3*dj+9*dk, for the half of
+    // the neighbors for which that is positive.
+    constexpr int ist_000 = 0;
+    constexpr int ist_p00 = 1;
+    constexpr int ist_0p0 = 2;
+    constexpr int ist_pp0 = 3;
+    constexpr int ist_00p = 4;
+    constexpr int ist_p0p = 5;
+    constexpr int ist_0pp = 6;
+    constexpr int ist_ppp = 7;
+    constexpr int n_sten      = AMREX_D_PICK(2,4,8);
+    constexpr int n_sten_full = AMREX_D_PICK(2,5,14);
+
+    // Number of fine nodes a coarse node interpolates to.
+    constexpr int n_interp = AMREX_D_PICK(3,9,27);
 }
 /// \endcond
+
+// Coupling between nodes (i,j,k) and (i+di,j+dj,k+dk) in the RAP stencil, in
+// either layout. di, dj and dk are -1, 0 or 1.
+template <typename T>
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+T mlndlap_sten (Array4<T const> const& sten, int i, int j, int k,
+                int di, int dj, int dk) noexcept
+{
+    if (dk < 0 || (dk == 0 && (dj < 0 || (dj == 0 && di < 0)))) {
+        i += di; j += dj; k += dk;
+        di = -di; dj = -dj; dk = -dk;
+    }
+    if (sten.nComp() == nodelap_detail::n_sten_full) {
+        return sten(i,j,k,di+3*dj+9*dk);
+    } else {
+        if (di < 0) { --i; di = 1; }
+        if (dj < 0) { --j; dj = 1; }
+        return sten(i,j,k,di+2*dj+4*dk);
+    }
+}
 
 // A domain face that mlndlap_divu and mlndlap_scale_neumann_bc treat as a wall: Neumann or inflow.
 // The control volumes of its nodes are cut in half.
@@ -338,6 +381,324 @@ void mlndlap_for_each_wall_node (Box const& bx, Box const& nddom,
 #endif
 
 namespace amrex {
+
+#if (AMREX_SPACEDIM > 1)
+
+/// \cond DOXYGEN_IGNORE
+namespace nodelap_detail {
+    constexpr int rap_kd = (AMREX_SPACEDIM == 3) ? 1 : 0;
+
+    // Component of the interpolation weight to the fine node at offset
+    // (dx,dy,dz) from the coarse node.
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    constexpr int interp_comp (int dx, int dy, int dz) noexcept
+    {
+        return (dx+1) + 3*(dy+1) + 9*(dz+rap_kd);
+    }
+}
+/// \endcond
+
+// Apply the RAP stencil in the full layout.
+template <typename T>
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+T mlndlap_adotx_sten_full (int i, int j, int k, Array4<T const> const& x,
+                           Array4<std::type_identity_t<T> const> const& sten) noexcept
+{
+    return x(i,j,k)*sten(i,j,k,0)
+#if (AMREX_SPACEDIM == 2)
+        + x(i+1,j  ,k  )*sten(i  ,j  ,k  , 1) + x(i-1,j  ,k  )*sten(i-1,j  ,k  , 1)
+        + x(i-1,j+1,k  )*sten(i  ,j  ,k  , 2) + x(i+1,j-1,k  )*sten(i+1,j-1,k  , 2)
+        + x(i  ,j+1,k  )*sten(i  ,j  ,k  , 3) + x(i  ,j-1,k  )*sten(i  ,j-1,k  , 3)
+        + x(i+1,j+1,k  )*sten(i  ,j  ,k  , 4) + x(i-1,j-1,k  )*sten(i-1,j-1,k  , 4)
+#else
+        + x(i+1,j  ,k  )*sten(i  ,j  ,k  , 1) + x(i-1,j  ,k  )*sten(i-1,j  ,k  , 1)
+        + x(i-1,j+1,k  )*sten(i  ,j  ,k  , 2) + x(i+1,j-1,k  )*sten(i+1,j-1,k  , 2)
+        + x(i  ,j+1,k  )*sten(i  ,j  ,k  , 3) + x(i  ,j-1,k  )*sten(i  ,j-1,k  , 3)
+        + x(i+1,j+1,k  )*sten(i  ,j  ,k  , 4) + x(i-1,j-1,k  )*sten(i-1,j-1,k  , 4)
+        + x(i-1,j-1,k+1)*sten(i  ,j  ,k  , 5) + x(i+1,j+1,k-1)*sten(i+1,j+1,k-1, 5)
+        + x(i  ,j-1,k+1)*sten(i  ,j  ,k  , 6) + x(i  ,j+1,k-1)*sten(i  ,j+1,k-1, 6)
+        + x(i+1,j-1,k+1)*sten(i  ,j  ,k  , 7) + x(i-1,j+1,k-1)*sten(i-1,j+1,k-1, 7)
+        + x(i-1,j  ,k+1)*sten(i  ,j  ,k  , 8) + x(i+1,j  ,k-1)*sten(i+1,j  ,k-1, 8)
+        + x(i  ,j  ,k+1)*sten(i  ,j  ,k  , 9) + x(i  ,j  ,k-1)*sten(i  ,j  ,k-1, 9)
+        + x(i+1,j  ,k+1)*sten(i  ,j  ,k  ,10) + x(i-1,j  ,k-1)*sten(i-1,j  ,k-1,10)
+        + x(i-1,j+1,k+1)*sten(i  ,j  ,k  ,11) + x(i+1,j-1,k-1)*sten(i+1,j-1,k-1,11)
+        + x(i  ,j+1,k+1)*sten(i  ,j  ,k  ,12) + x(i  ,j-1,k-1)*sten(i  ,j-1,k-1,12)
+        + x(i+1,j+1,k+1)*sten(i  ,j  ,k  ,13) + x(i-1,j-1,k-1)*sten(i-1,j-1,k-1,13)
+#endif
+        ;
+}
+
+template <typename T>
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+T mlndlap_adotx_sten_doit (int i, int j, int k, Array4<T const> const& x,
+                           Array4<std::type_identity_t<T> const> const& sten) noexcept
+{
+    if (sten.nComp() == nodelap_detail::n_sten_full) {
+        return mlndlap_adotx_sten_full(i,j,k,x,sten);
+    } else {
+        return mlndlap_adotx_sten_compact(i,j,k,x,sten);
+    }
+}
+
+template <typename T>
+[[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+T mlndlap_adotx_sten (int i, int j, int k, Array4<T const> const& x,
+                      Array4<std::type_identity_t<T> const> const& sten,
+                      Array4<int const> const& msk) noexcept
+{
+    if (msk(i,j,k)) {
+        return T(0.0);
+    } else {
+        return mlndlap_adotx_sten_doit(i,j,k,x,sten);
+    }
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_gauss_seidel_sten (int i, int j, int k, Array4<T> const& sol,
+                                Array4<std::type_identity_t<T> const> const& rhs,
+                                Array4<std::type_identity_t<T> const> const& sten,
+                                Array4<int const> const& msk) noexcept
+{
+    if (msk(i,j,k)) {
+        sol(i,j,k) = T(0.0);
+    } else if (sten(i,j,k,0) != T(0.0)) {
+        T Ax = mlndlap_adotx_sten_doit<T>(i,j,k,sol,sten);
+        sol(i,j,k) += (rhs(i,j,k) - Ax) / sten(i,j,k,0);
+    }
+}
+
+template <typename T>
+inline
+void mlndlap_gauss_seidel_sten (Box const& bx, Array4<T> const& sol,
+                                Array4<std::type_identity_t<T> const> const& rhs,
+                                Array4<std::type_identity_t<T> const> const& sten,
+                                Array4<int const> const& msk) noexcept
+{
+    AMREX_LOOP_3D(bx, i, j, k,
+    {
+        mlndlap_gauss_seidel_sten(i,j,k,sol,rhs,sten,msk);
+    });
+}
+
+// Interpolation weights, stored in p at the coarse node, of the fine nodes
+// 2*(i,j,k)+o that have nnz odd indices, o being zero or one in each
+// direction. A fine node's weights come from solving the fine equation at
+// that node for its value, with the stencil summed over the directions in
+// which the node lies on a coarse plane and with couplings of the wrong
+// sign dropped. They use the weights of the fine nodes with fewer odd
+// indices, so this must be called for nnz = 1, 2, ... in turn. The weights
+// of a fine node add up to one over its coarse neighbors, which the
+// restriction needs to conserve the residual.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_set_interp_rap (int i, int j, int k, int nnz, Array4<T> const& p,
+                             Array4<std::type_identity_t<T> const> const& fsten,
+                             Dim3 const& r) noexcept
+{
+    using namespace nodelap_detail;
+
+    const auto plo = amrex::lbound(p);
+
+    for (int oz = 0; oz < r.z; ++oz) {
+    for (int oy = 0; oy < r.y; ++oy) {
+    for (int ox = 0; ox < r.x; ++ox) {
+        if (ox+oy+oz != nnz) { continue; }
+
+        // Skip a fine node below the box that has no coarse neighbor in it.
+        if (!p.contains(ox ? std::max(i,plo.x) : i,
+                        oy ? std::max(j,plo.y) : j,
+                        oz ? std::max(k,plo.z) : k)) { continue; }
+
+        // Couplings summed over the directions with an even index
+        T cs[n_interp];
+        for (T& x : cs) { x = T(0.0); }
+        for (int ez = -rap_kd; ez <= rap_kd; ++ez) {
+        for (int ey = -1; ey <= 1; ++ey) {
+        for (int ex = -1; ex <= 1; ++ex) {
+            if (ex == 0 && ey == 0 && ez == 0) { continue; }
+            cs[interp_comp(ox*ex,oy*ey,oz*ez)]
+                += mlndlap_sten(fsten,r.x*i+ox,r.y*j+oy,r.z*k+oz,ex,ey,ez);
+        }}}
+
+        // The couplings in the coarse planes are summed onto the node itself.
+        cs[interp_comp(0,0,0)] = T(0.0);
+
+        T den(0.0);
+        for (T const& c : cs) {
+            if (c > T(0.0)) { den += c; }
+        }
+
+        // The coarse neighbors of the fine node
+        for (int sz = 0; sz <= oz; ++sz) {
+        for (int sy = 0; sy <= oy; ++sy) {
+        for (int sx = 0; sx <= ox; ++sx) {
+            const int ic = i+sx;
+            const int jc = j+sy;
+            const int kc = k+sz;
+            if (!p.contains(ic,jc,kc)) { continue; }
+            // Offset of the fine node from this coarse node
+            const int dx = ox-2*sx;
+            const int dy = oy-2*sy;
+            const int dz = oz-2*sz;
+            T num(0.0);
+            for (int qz = -rap_kd; qz <= rap_kd; ++qz) {
+            for (int qy = -1; qy <= 1; ++qy) {
+            for (int qx = -1; qx <= 1; ++qx) {
+                const T c = cs[interp_comp(qx,qy,qz)];
+                // Only neighbors toward the coarse node count.
+                if (c > T(0.0) && qx*dx <= 0 && qy*dy <= 0 && qz*dz <= 0) {
+                    num += (dx+qx == 0 && dy+qy == 0 && dz+qz == 0) ? c
+                        : c * p(ic,jc,kc,interp_comp(dx+qx,dy+qy,dz+qz));
+                }
+            }}}
+            // Without a coupling toward the coarse neighbors, weight them equally.
+            p(ic,jc,kc,interp_comp(dx,dy,dz)) = (den > T(0.0)) ? num/den
+                                                               : T(1.0)/T(1 << nnz);
+        }}}
+    }}}
+}
+
+// Finish the weights of coarse node (i,j,k) after mlndlap_set_interp_rap.
+// A fine node with a zero stencil is covered or outside the domain, where
+// the data to restrict may not be set, so it gets no weight.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_finish_interp_rap (int i, int j, int k, Array4<T> const& p,
+                                Array4<std::type_identity_t<T> const> const& fsten,
+                                Dim3 const& r) noexcept
+{
+    using namespace nodelap_detail;
+
+    for (int dz = -rap_kd; dz <= rap_kd; ++dz) {
+    for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+        if (dx == 0 && dy == 0 && dz == 0) {
+            p(i,j,k,interp_comp(0,0,0)) = T(1.0);
+        } else if ((r.x == 1 && dx != 0) || (r.y == 1 && dy != 0) || (r.z == 1 && dz != 0) ||
+                   fsten(r.x*i+dx,r.y*j+dy,r.z*k+dz,ist_000) == T(0.0)) {
+            // No interpolation in a direction that is not coarsened
+            p(i,j,k,interp_comp(dx,dy,dz)) = T(0.0);
+        }
+    }}}
+}
+
+// Coarse stencil at coarse node (i,j,k): R A P with the interpolation P in p
+// and the restriction R, which is the transpose of P divided by 2^d. The
+// diagonal is set to minus the sum of the rest of the row.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
+                          Array4<std::type_identity_t<T> const> const& fsten,
+                          Array4<std::type_identity_t<T> const> const& p,
+                          Dim3 const& r) noexcept
+{
+    using namespace nodelap_detail;
+
+    const int ii = r.x*i;
+    const int jj = r.y*j;
+    const int kk = r.z*k;
+
+    // v is A P applied to the unit vector of this coarse node. It is
+    // nonzero at the fine nodes within two of the coarse node.
+    constexpr int nv = 25*(1+4*rap_kd);
+    T v[nv];
+    for (T& x : v) { x = T(0.0); }
+    auto iv = [] (int ox, int oy, int oz) noexcept -> int
+    {
+        return (ox+2) + 5*(oy+2) + 25*(oz+2*rap_kd);
+    };
+
+    for (int dz = -rap_kd; dz <= rap_kd; ++dz) {
+    for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+        const T pd = p(i,j,k,interp_comp(dx,dy,dz));
+        if (pd != T(0.0)) {
+            for (int ez = -rap_kd; ez <= rap_kd; ++ez) {
+            for (int ey = -1; ey <= 1; ++ey) {
+            for (int ex = -1; ex <= 1; ++ex) {
+                v[iv(dx+ex,dy+ey,dz+ez)] += pd * mlndlap_sten(fsten,ii+dx,jj+dy,kk+dz,ex,ey,ez);
+            }}}
+        }
+    }}}
+
+    const T fac = T(1.0) / T(r.x*r.y*r.z);
+    T s0(0.0);
+    for (int cz = -rap_kd; cz <= rap_kd; ++cz) {
+    for (int cy = -1; cy <= 1; ++cy) {
+    for (int cx = -1; cx <= 1; ++cx) {
+        if (cx == 0 && cy == 0 && cz == 0) { continue; }
+        T s(0.0);
+        for (int ez = -rap_kd; ez <= rap_kd; ++ez) {
+        for (int ey = -1; ey <= 1; ++ey) {
+        for (int ex = -1; ex <= 1; ++ex) {
+            const int ox = r.x*cx + ex;
+            const int oy = r.y*cy + ey;
+            const int oz = r.z*cz + ez;
+            if (std::abs(ox) <= 2 && std::abs(oy) <= 2 && std::abs(oz) <= 2) {
+                s += v[iv(ox,oy,oz)] * p(i+cx,j+cy,k+cz,interp_comp(ex,ey,ez));
+            }
+        }}}
+        s *= fac;
+        s0 -= s;
+        const int n = cx + 3*cy + 9*cz;
+        if (n > 0) { csten(i,j,k,n) = s; }
+    }}}
+    csten(i,j,k,0) = s0;
+}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_interpadd_rap (int i, int j, int k, Array4<T> const& fine,
+                            Array4<std::type_identity_t<T> const> const& crse,
+                            Array4<std::type_identity_t<T> const> const& p,
+                            Array4<int const> const& msk, Dim3 const& r) noexcept
+{
+    using namespace nodelap_detail;
+
+    if (!msk(i,j,k)) {
+        const int ic = amrex::coarsen(i,r.x);
+        const int jc = amrex::coarsen(j,r.y);
+        const int kc = amrex::coarsen(k,r.z);
+        const int ox = i - r.x*ic;
+        const int oy = j - r.y*jc;
+        const int oz = k - r.z*kc;
+        T fv(0.0);
+        for (int dk = 0; dk <= oz; ++dk) {
+        for (int dj = 0; dj <= oy; ++dj) {
+        for (int di = 0; di <= ox; ++di) {
+            fv += p(ic+di,jc+dj,kc+dk,interp_comp(ox-2*di,oy-2*dj,oz-2*dk))
+                * crse(ic+di,jc+dj,kc+dk);
+        }}}
+        fine(i,j,k) += fv;
+    }
+}
+
+// The fine data are zero at Dirichlet nodes.
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
+                              Array4<std::type_identity_t<T> const> const& fine,
+                              Array4<std::type_identity_t<T> const> const& p,
+                              Dim3 const& r) noexcept
+{
+    using namespace nodelap_detail;
+
+    const int ii = r.x*i;
+    const int jj = r.y*j;
+    const int kk = r.z*k;
+    T cv(0.0);
+    for (int dz = -rap_kd; dz <= rap_kd; ++dz) {
+    for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+        const T w = p(i,j,k,interp_comp(dx,dy,dz));
+        // The data may not be set at a node with no weight, outside the domain.
+        if (w != T(0.0)) { cv += w * fine(ii+dx,jj+dy,kk+dz); }
+    }}}
+    crse(i,j,k) = cv / T(r.x*r.y*r.z);
+}
+
+#endif
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE

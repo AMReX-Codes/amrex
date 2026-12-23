@@ -2341,22 +2341,6 @@ void mlndlap_res_cf_contrib_cs (int i, int j, int k, Array4<T> const& res,
 // RAP
 //
 
-/// \cond DOXYGEN_IGNORE
-namespace nodelap_detail {
-
-    constexpr int ist_000 = 0;
-    constexpr int ist_p00 = 1;
-    constexpr int ist_0p0 = 2;
-    constexpr int ist_00p = 3;
-    constexpr int ist_pp0 = 4;
-    constexpr int ist_p0p = 5;
-    constexpr int ist_0pp = 6;
-    constexpr int ist_ppp = 7;
-    constexpr int ist_inv = 8;
-    constexpr int n_sten  = 9;
-}
-/// \endcond
-
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlndlap_set_stencil (Box const& bx, Array4<T> const& sten,
@@ -2439,2627 +2423,11 @@ void mlndlap_set_stencil_s0 (int i, int j, int k, Array4<T> const& sten) noexcep
                           + sten(i-1,j,k-1,ist_ppp) + sten(i,j,k-1,ist_ppp)
                           + sten(i-1,j-1,k,ist_ppp) + sten(i,j-1,k,ist_ppp)
                           + sten(i-1,j,k,ist_ppp) + sten(i,j,k,ist_ppp));
-    sten(i,j,k,ist_inv) = T(1.0) /
-        (  std::abs(sten(i-1,j,k,ist_p00)) + std::abs(sten(i,j,k,ist_p00))
-         + std::abs(sten(i,j-1,k,ist_0p0)) + std::abs(sten(i,j,k,ist_0p0))
-         + std::abs(sten(i,j,k-1,ist_00p)) + std::abs(sten(i,j,k,ist_00p))
-         + std::abs(sten(i-1,j-1,k,ist_pp0)) + std::abs(sten(i,j-1,k,ist_pp0))
-         + std::abs(sten(i-1,j,k,ist_pp0)) + std::abs(sten(i,j,k,ist_pp0))
-         + std::abs(sten(i-1,j,k-1,ist_p0p)) + std::abs(sten(i,j,k-1,ist_p0p))
-         + std::abs(sten(i-1,j,k,ist_p0p)) + std::abs(sten(i,j,k,ist_p0p))
-         + std::abs(sten(i,j-1,k-1,ist_0pp)) + std::abs(sten(i,j,k-1,ist_0pp))
-         + std::abs(sten(i,j-1,k,ist_0pp)) + std::abs(sten(i,j,k,ist_0pp))
-         + std::abs(sten(i-1,j-1,k-1,ist_ppp)) + std::abs(sten(i,j-1,k-1,ist_ppp))
-         + std::abs(sten(i-1,j,k-1,ist_ppp)) + std::abs(sten(i,j,k-1,ist_ppp))
-         + std::abs(sten(i-1,j-1,k,ist_ppp)) + std::abs(sten(i,j-1,k,ist_ppp))
-         + std::abs(sten(i-1,j,k,ist_ppp)) + std::abs(sten(i,j,k,ist_ppp)) + eps_v<T>);
 }
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
-                          Array4<std::type_identity_t<T> const> const& fsten) noexcept
-{
-    using namespace nodelap_detail;
-
-    auto interp_from_mmm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-    amrex::ignore_unused(interp_from_mmm_to);
-
-    auto interp_from_pmm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_mpm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_ppm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_mmp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_-1,k_,ist_pp0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_,ist_p0p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_pmp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_  ,j_  ,k_,ist_p00)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_,ist_pp0)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_,ist_p0p)) /
-           ( std::abs(fsten(i_  ,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_-1,k_,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_-1,k_,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp)) * fsten(i_,j_  ,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_mpp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_-1,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_ppp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T p = T(1.);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) /
-           ( std::abs(fsten(i_  ,j_-1,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) /
-           ( std::abs(fsten(i_-1,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) /
-           ( std::abs(fsten(i_-1,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) /
-           ( std::abs(fsten(i_  ,j_  ,k_-1,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) /
-           ( std::abs(fsten(i_  ,j_-1,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p += std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) /
-           ( std::abs(fsten(i_-1,j_  ,k_  ,ist_ppp))
-           + std::abs(fsten(i_  ,j_  ,k_  ,ist_ppp)) + eps_v<T>);
-        p *= std::abs(fsten(i_  ,j_  ,k_,ist_ppp)) * fsten(i_,j_,k_,ist_inv);
-        return p;
-    };
-
-    auto interp_from_0mm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_0mp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_0pm_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_0pp_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_  ,j_-1,k_-1,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_  ,j_-1,k_  ,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_m0m_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_p0m_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_m0p_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_p0p_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_  ,k_-1,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_  ,k_-1,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_mm0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) + eps_v<T>);
-      T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0))
-                                                            +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_mp0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_pm0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_pp0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1m = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00)) / (std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0)) / (std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0))
-                                                             +std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_-1,k_  ,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(i_  ,j_-1,k_  ,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(i_-1,j_  ,k_  ,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(i_  ,j_  ,k_  ,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto interp_from_00m_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto interp_from_00p_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto interp_from_0m0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto interp_from_0p0_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto interp_from_m00_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto interp_from_p00_to = [&fsten] (int i_, int j_, int k_) -> T {
-        T w1 = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00));
-        T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto Ammm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_-1,k_-1,ist_ppp);
-    };
-    amrex::ignore_unused(Ammm);
-
-    auto A0mm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_-1,ist_0pp);
-    };
-
-    auto Apmm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_-1,ist_ppp);
-    };
-
-    auto Am0m = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_-1,ist_p0p);
-    };
-
-    auto A00m = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_-1,ist_00p);
-    };
-
-    auto Ap0m = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_-1,ist_p0p);
-    };
-
-    auto Ampm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_-1,ist_ppp);
-    };
-
-    auto A0pm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_-1,ist_0pp);
-    };
-
-    auto Appm = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_-1,ist_ppp);
-    };
-
-    auto Amm0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_-1,k_  ,ist_pp0);
-    };
-
-    auto A0m0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_  ,ist_0p0);
-    };
-
-    auto Apm0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_  ,ist_pp0);
-    };
-
-    auto Am00 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_  ,ist_p00);
-    };
-
-    auto A000 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_000);
-    };
-
-    auto Ap00 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_p00);
-    };
-
-    auto Amp0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_  ,ist_pp0);
-    };
-
-    auto A0p0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_0p0);
-    };
-
-    auto App0 = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_pp0);
-    };
-
-    auto Ammp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_-1,k_  ,ist_ppp);
-    };
-
-    auto A0mp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_  ,ist_0pp);
-    };
-
-    auto Apmp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_-1,k_  ,ist_ppp);
-    };
-
-    auto Am0p = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_  ,ist_p0p);
-    };
-
-    auto A00p = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_00p);
-    };
-
-    auto Ap0p = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_p0p);
-    };
-
-    auto Ampp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_-1,j_  ,k_  ,ist_ppp);
-    };
-
-    auto A0pp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_0pp);
-    };
-
-    auto Appp = [&fsten] (int i_, int j_, int k_) -> T {
-        return fsten(i_  ,j_  ,k_  ,ist_ppp);
-    };
-
-    auto restrict_from_mmm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_p00)) /
-           ( std::abs(fsten(ii_-1,jj_-2,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_0p0)) /
-           ( std::abs(fsten(ii_-2,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_00p)) /
-           ( std::abs(fsten(ii_-2,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_pp0)) /
-           ( std::abs(fsten(ii_-1,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_p0p)) /
-           ( std::abs(fsten(ii_-1,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_0pp)) /
-           ( std::abs(fsten(ii_-2,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_-1,jj_-1,kk_-1,ist_ppp)) * fsten(ii_-1,jj_-1,kk_-1,ist_inv);
-        return r;
-    };
-    amrex::ignore_unused(restrict_from_mmm_to);
-
-    auto restrict_from_0mm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_,jj_-2,kk_-1,ist_0p0)) / (std::abs(fsten(ii_,jj_-2,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-2,kk_-1,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_,jj_-1,kk_-1,ist_0p0)) / (std::abs(fsten(ii_,jj_-1,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_-1,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_,jj_-1,kk_-2,ist_00p)) / (std::abs(fsten(ii_,jj_-2,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_-2,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_,jj_-1,kk_-1,ist_00p)) / (std::abs(fsten(ii_,jj_-2,kk_-1,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_-1,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_,jj_-2,kk_-2,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_,jj_-1,kk_-2,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_,jj_-2,kk_-1,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_,jj_-1,kk_-1,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_pmm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_p00)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_0p0)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_00p)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_pp0)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_p0p)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_0pp)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_-1,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_  ,jj_-1,kk_-1,ist_ppp)) * fsten(ii_+1,jj_-1,kk_-1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_m0m_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_-2,jj_,kk_-1,ist_p00)) / (std::abs(fsten(ii_-2,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_-2,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_-1,jj_,kk_-1,ist_p00)) / (std::abs(fsten(ii_-1,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_-1,jj_,kk_-2,ist_00p)) / (std::abs(fsten(ii_-2,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_-2,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_-1,jj_,kk_-1,ist_00p)) / (std::abs(fsten(ii_-2,jj_,kk_-1,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_-2,jj_,kk_-2,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_-1,jj_,kk_-2,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_-2,jj_,kk_-1,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_-1,jj_,kk_-1,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_00m_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_,jj_,kk_-2,ist_00p));
-        T w2 = std::abs(fsten(ii_,jj_,kk_-1,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_p0m_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_  ,jj_,kk_-1,ist_p00)) / (std::abs(fsten(ii_  ,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_  ,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_+1,jj_,kk_-1,ist_p00)) / (std::abs(fsten(ii_+1,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_+1,jj_,kk_-2,ist_00p)) / (std::abs(fsten(ii_  ,jj_,kk_-2,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_-2,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_+1,jj_,kk_-1,ist_00p)) / (std::abs(fsten(ii_  ,jj_,kk_-1,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_-1,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_  ,jj_,kk_-2,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_+1,jj_,kk_-2,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_  ,jj_,kk_-1,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_+1,jj_,kk_-1,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_mpm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_p00)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_0p0)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_00p)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_+1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_pp0)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_p0p)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_0pp)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_-1,jj_  ,kk_-1,ist_ppp)) * fsten(ii_-1,jj_+1,kk_-1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_0pm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_,jj_  ,kk_-1,ist_0p0)) / (std::abs(fsten(ii_,jj_  ,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_  ,kk_-1,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_,jj_+1,kk_-1,ist_0p0)) / (std::abs(fsten(ii_,jj_+1,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_-1,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_,jj_+1,kk_-2,ist_00p)) / (std::abs(fsten(ii_,jj_  ,kk_-2,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_-2,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_,jj_+1,kk_-1,ist_00p)) / (std::abs(fsten(ii_,jj_  ,kk_-1,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_-1,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_,jj_  ,kk_-2,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_,jj_+1,kk_-2,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_,jj_  ,kk_-1,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_,jj_+1,kk_-1,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_ppm_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_  ,jj_+1,kk_-1,ist_p00)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_  ,kk_-1,ist_0p0)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_+1,kk_-1,ist_00p)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_pp0)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-2,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_+1,kk_-1,ist_p0p)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_-1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_  ,kk_-1,ist_0pp)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_-1,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_  ,jj_  ,kk_-1,ist_ppp)) * fsten(ii_+1,jj_+1,kk_-1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_mm0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_-2,jj_-1,kk_,ist_p00)) / (std::abs(fsten(ii_-2,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-2,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_-1,jj_-1,kk_,ist_p00)) / (std::abs(fsten(ii_-1,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_-1,jj_-2,kk_,ist_0p0)) / (std::abs(fsten(ii_-2,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_-2,kk_,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_-1,jj_-1,kk_,ist_0p0)) / (std::abs(fsten(ii_-2,jj_-1,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_-2,jj_-2,kk_,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_-1,jj_-2,kk_,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_-2,jj_-1,kk_,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_-1,jj_-1,kk_,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wpp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_0m0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_,jj_-2,kk_,ist_0p0));
-        T w2 = std::abs(fsten(ii_,jj_-1,kk_,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_pm0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_  ,jj_-1,kk_,ist_p00)) / (std::abs(fsten(ii_  ,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_  ,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_+1,jj_-1,kk_,ist_p00)) / (std::abs(fsten(ii_+1,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_+1,jj_-2,kk_,ist_0p0)) / (std::abs(fsten(ii_  ,jj_-2,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_-2,kk_,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_+1,jj_-1,kk_,ist_0p0)) / (std::abs(fsten(ii_  ,jj_-1,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_-1,kk_,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_  ,jj_-2,kk_,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_+1,jj_-2,kk_,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_  ,jj_-1,kk_,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_+1,jj_-1,kk_,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wmp / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_m00_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_-2,jj_,kk_,ist_p00));
-        T w2 = std::abs(fsten(ii_-1,jj_,kk_,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w2 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_000_to = [] (int /*ii_*/, int /*jj_*/, int /*kk_*/) -> T {
-        return T(1.);
-    };
-
-    auto restrict_from_p00_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_  ,jj_,kk_,ist_p00));
-        T w2 = std::abs(fsten(ii_+1,jj_,kk_,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_mp0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_-2,jj_+1,kk_,ist_p00)) / (std::abs(fsten(ii_-2,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-2,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_-1,jj_+1,kk_,ist_p00)) / (std::abs(fsten(ii_-1,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_-1,jj_  ,kk_,ist_0p0)) / (std::abs(fsten(ii_-2,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_  ,kk_,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_-1,jj_+1,kk_,ist_0p0)) / (std::abs(fsten(ii_-2,jj_+1,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_-1,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_-2,jj_  ,kk_,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_-1,jj_  ,kk_,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_-2,jj_+1,kk_,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_-1,jj_+1,kk_,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_0p0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_,jj_  ,kk_,ist_0p0));
-        T w2 = std::abs(fsten(ii_,jj_+1,kk_,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_pp0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_  ,jj_+1,kk_,ist_p00)) / (std::abs(fsten(ii_  ,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_  ,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_+1,jj_+1,kk_,ist_p00)) / (std::abs(fsten(ii_+1,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_+1,jj_  ,kk_,ist_0p0)) / (std::abs(fsten(ii_  ,jj_  ,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_  ,kk_,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_+1,jj_+1,kk_,ist_0p0)) / (std::abs(fsten(ii_  ,jj_+1,kk_,ist_pp0))
-                                                              +std::abs(fsten(ii_+1,jj_+1,kk_,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_  ,jj_  ,kk_,ist_pp0)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_+1,jj_  ,kk_,ist_pp0)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_  ,jj_+1,kk_,ist_pp0)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_+1,jj_+1,kk_,ist_pp0)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_mmp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_p00)) /
-           ( std::abs(fsten(ii_-1,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-2,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_0p0)) /
-           ( std::abs(fsten(ii_-2,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_-1,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_00p)) /
-           ( std::abs(fsten(ii_-2,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_pp0)) /
-           ( std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_p0p)) /
-           ( std::abs(fsten(ii_-1,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_0pp)) /
-           ( std::abs(fsten(ii_-2,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_-1,jj_-1,kk_  ,ist_ppp)) * fsten(ii_-1,jj_-1,kk_+1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_0mp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_,jj_-2,kk_+1,ist_0p0)) / (std::abs(fsten(ii_,jj_-2,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-2,kk_+1,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_,jj_-1,kk_+1,ist_0p0)) / (std::abs(fsten(ii_,jj_-1,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_+1,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_,jj_-1,kk_  ,ist_00p)) / (std::abs(fsten(ii_,jj_-2,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_  ,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_,jj_-1,kk_+1,ist_00p)) / (std::abs(fsten(ii_,jj_-2,kk_+1,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_-1,kk_+1,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_,jj_-2,kk_  ,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_,jj_-1,kk_  ,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_,jj_-2,kk_+1,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_,jj_-1,kk_+1,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_pmp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_+1,ist_p00)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-2,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_+1,ist_0p0)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_  ,ist_00p)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_+1,ist_pp0)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_p0p)) /
-           ( std::abs(fsten(ii_  ,jj_-2,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_-1,kk_  ,ist_0pp)) /
-           ( std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_-1,kk_  ,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_  ,jj_-1,kk_  ,ist_ppp)) * fsten(ii_+1,jj_-1,kk_+1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_m0p_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_-2,jj_,kk_+1,ist_p00)) / (std::abs(fsten(ii_-2,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_-2,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_-1,jj_,kk_+1,ist_p00)) / (std::abs(fsten(ii_-1,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_-1,jj_,kk_  ,ist_00p)) / (std::abs(fsten(ii_-2,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_  ,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_-1,jj_,kk_+1,ist_00p)) / (std::abs(fsten(ii_-2,jj_,kk_+1,ist_p0p))
-                                                              +std::abs(fsten(ii_-1,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_-2,jj_,kk_  ,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_-1,jj_,kk_  ,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_-2,jj_,kk_+1,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_-1,jj_,kk_+1,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wpm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_00p_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1 = std::abs(fsten(ii_,jj_,kk_  ,ist_00p));
-        T w2 = std::abs(fsten(ii_,jj_,kk_+1,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
-            return T(0.5);
-        } else {
-            return w1 / (w1+w2);
-        }
-    };
-
-    auto restrict_from_p0p_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_  ,jj_,kk_+1,ist_p00)) / (std::abs(fsten(ii_  ,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_  ,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_+1,jj_,kk_+1,ist_p00)) / (std::abs(fsten(ii_+1,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_+1,jj_,kk_  ,ist_00p)) / (std::abs(fsten(ii_  ,jj_,kk_  ,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_  ,ist_p0p)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_+1,jj_,kk_+1,ist_00p)) / (std::abs(fsten(ii_  ,jj_,kk_+1,ist_p0p))
-                                                              +std::abs(fsten(ii_+1,jj_,kk_+1,ist_p0p)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_  ,jj_,kk_  ,ist_p0p)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_+1,jj_,kk_  ,ist_p0p)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_  ,jj_,kk_+1,ist_p0p)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_+1,jj_,kk_+1,ist_p0p)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_mpp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_+1,ist_p00)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_+1,ist_0p0)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_  ,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_  ,ist_00p)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-2,jj_+1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_+1,ist_pp0)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_+1,kk_  ,ist_p0p)) /
-           ( std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_+1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_0pp)) /
-           ( std::abs(fsten(ii_-2,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_-1,jj_  ,kk_  ,ist_ppp)) * fsten(ii_-1,jj_+1,kk_+1,ist_inv);
-        return r;
-    };
-
-    auto restrict_from_0pp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T w1m = std::abs(fsten(ii_,jj_  ,kk_+1,ist_0p0)) / (std::abs(fsten(ii_,jj_  ,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_  ,kk_+1,ist_0pp)) + eps_v<T>);
-        T w1p = std::abs(fsten(ii_,jj_+1,kk_+1,ist_0p0)) / (std::abs(fsten(ii_,jj_+1,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_+1,ist_0pp)) + eps_v<T>);
-        T w2m = std::abs(fsten(ii_,jj_+1,kk_  ,ist_00p)) / (std::abs(fsten(ii_,jj_  ,kk_  ,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_  ,ist_0pp)) + eps_v<T>);
-        T w2p = std::abs(fsten(ii_,jj_+1,kk_+1,ist_00p)) / (std::abs(fsten(ii_,jj_  ,kk_+1,ist_0pp))
-                                                              +std::abs(fsten(ii_,jj_+1,kk_+1,ist_0pp)) + eps_v<T>);
-        T wmm = std::abs(fsten(ii_,jj_  ,kk_  ,ist_0pp)) * (T(1.) + w1m + w2m);
-        T wpm = std::abs(fsten(ii_,jj_+1,kk_  ,ist_0pp)) * (T(1.) + w1p + w2m);
-        T wmp = std::abs(fsten(ii_,jj_  ,kk_+1,ist_0pp)) * (T(1.) + w1m + w2p);
-        T wpp = std::abs(fsten(ii_,jj_+1,kk_+1,ist_0pp)) * (T(1.) + w1p + w2p);
-        return wmm / (wmm+wpm+wmp+wpp+eps_v<T>);
-    };
-
-    auto restrict_from_ppp_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
-        T r = T(1.);
-        r += std::abs(fsten(ii_  ,jj_+1,kk_+1,ist_p00)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_  ,kk_+1,ist_0p0)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_+1,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_+1,kk_  ,ist_00p)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_+1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_  ,kk_+1,ist_pp0)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_  ,kk_+1,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_  ,jj_+1,kk_  ,ist_p0p)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_  ,jj_+1,kk_  ,ist_ppp)) + eps_v<T>);
-        r += std::abs(fsten(ii_+1,jj_  ,kk_  ,ist_0pp)) /
-           ( std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp))
-           + std::abs(fsten(ii_+1,jj_  ,kk_  ,ist_ppp)) + eps_v<T>);
-        r *= std::abs(fsten(ii_  ,jj_  ,kk_  ,ist_ppp)) * fsten(ii_+1,jj_+1,kk_+1,ist_inv);
-        return r;
-    };
-
-    int ii = 2*i;
-    int jj = 2*j;
-    int kk = 2*k;
-    Array3D<T,-1,1,-1,1,-1,1> p;
-    Array3D<T,-1,1,-1,1,-1,1> ap;
-    T cs1, cs2, cs3, cs4;
-
-    // csten(i,j,k,ist_p00)
-    int iii = ii;
-    int jjj = jj;
-    int kkk = kk;;
-    p(-1,-1,-1) = interp_from_ppp_to(iii+1,jjj-1,kkk-1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii+2,jjj-1,kkk-1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii+1,jjj  ,kkk-1);
-    p( 0, 0,-1) = interp_from_00p_to(iii+2,jjj  ,kkk-1);
-    p(-1,+1,-1) = interp_from_pmp_to(iii+1,jjj+1,kkk-1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii+2,jjj+1,kkk-1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii+1,jjj-1,kkk  );
-    p( 0,-1, 0) = interp_from_0p0_to(iii+2,jjj-1,kkk  );
-    p(-1, 0, 0) = interp_from_p00_to(iii+1,jjj  ,kkk  );
-    p( 0, 0, 0) = T(1.);
-    p(-1,+1, 0) = interp_from_pm0_to(iii+1,jjj+1,kkk  );
-    p( 0,+1, 0) = interp_from_0m0_to(iii+2,jjj+1,kkk  );
-    p(-1,-1,+1) = interp_from_ppm_to(iii+1,jjj-1,kkk+1);
-    p( 0,-1,+1) = interp_from_0pm_to(iii+2,jjj-1,kkk+1);
-    p(-1, 0,+1) = interp_from_p0m_to(iii+1,jjj  ,kkk+1);
-    p( 0, 0,+1) = interp_from_00m_to(iii+2,jjj  ,kkk+1);
-    p(-1,+1,+1) = interp_from_pmm_to(iii+1,jjj+1,kkk+1);
-    p( 0,+1,+1) = interp_from_0mm_to(iii+2,jjj+1,kkk+1);
-    ap(0,-1,-1) =
-                     Ap00(iii,jjj-1,kkk-1) * p(-1,-1,-1)
-      +              App0(iii,jjj-1,kkk-1) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj-1,kkk-1) * p(-1,-1, 0)
-      +              Appp(iii,jjj-1,kkk-1) * p(-1, 0, 0);
-    ap(1,-1,-1) =
-                     A000(iii+1,jjj-1,kkk-1) * p(-1,-1,-1)
-      +              Ap00(iii+1,jjj-1,kkk-1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj-1,kkk-1) * p(-1, 0,-1)
-      +              App0(iii+1,jjj-1,kkk-1) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj-1,kkk-1) * p(-1,-1, 0)
-      +              Ap0p(iii+1,jjj-1,kkk-1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj-1,kkk-1) * p(-1, 0, 0)
-      +              Appp(iii+1,jjj-1,kkk-1) * p( 0, 0, 0);
-    ap(0,0,-1) =
-                     Apm0(iii,jjj,kkk-1) * p(-1,-1,-1)
-      +              Ap00(iii,jjj,kkk-1) * p(-1, 0,-1)
-      +              App0(iii,jjj,kkk-1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj,kkk-1) * p(-1,-1, 0)
-      +              Ap0p(iii,jjj,kkk-1) * p(-1, 0, 0)
-      +              Appp(iii,jjj,kkk-1) * p(-1,+1, 0);
-    ap(1,0,-1) =
-                     A0m0(iii+1,jjj,kkk-1) * p(-1,-1,-1)
-      +              Apm0(iii+1,jjj,kkk-1) * p( 0,-1,-1)
-      +              A000(iii+1,jjj,kkk-1) * p(-1, 0,-1)
-      +              Ap00(iii+1,jjj,kkk-1) * p( 0, 0,-1)
-      +              A0p0(iii+1,jjj,kkk-1) * p(-1,+1,-1)
-      +              App0(iii+1,jjj,kkk-1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj,kkk-1) * p(-1,-1, 0)
-      +              Apmp(iii+1,jjj,kkk-1) * p( 0,-1, 0)
-      +              A00p(iii+1,jjj,kkk-1) * p(-1, 0, 0)
-      +              Ap0p(iii+1,jjj,kkk-1) * p( 0, 0, 0)
-      +              A0pp(iii+1,jjj,kkk-1) * p(-1,+1, 0)
-      +              Appp(iii+1,jjj,kkk-1) * p( 0,+1, 0);
-    ap(0,1,-1) =
-                     Apm0(iii,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              Ap00(iii,jjj+1,kkk-1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj+1,kkk-1) * p(-1, 0, 0)
-      +              Ap0p(iii,jjj+1,kkk-1) * p(-1,+1, 0);
-    ap(1,1,-1) =
-                     A0m0(iii+1,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              Apm0(iii+1,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              A000(iii+1,jjj+1,kkk-1) * p(-1,+1,-1)
-      +              Ap00(iii+1,jjj+1,kkk-1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj+1,kkk-1) * p(-1, 0, 0)
-      +              Apmp(iii+1,jjj+1,kkk-1) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj+1,kkk-1) * p(-1,+1, 0)
-      +              Ap0p(iii+1,jjj+1,kkk-1) * p( 0,+1, 0);
-    ap(0,-1,0) =
-                     Ap0m(iii,jjj-1,kkk) * p(-1,-1,-1)
-      +              Appm(iii,jjj-1,kkk) * p(-1, 0,-1)
-      +              Ap00(iii,jjj-1,kkk) * p(-1,-1, 0)
-      +              App0(iii,jjj-1,kkk) * p(-1, 0, 0)
-      +              Ap0p(iii,jjj-1,kkk) * p(-1,-1,+1)
-      +              Appp(iii,jjj-1,kkk) * p(-1, 0,+1);
-    ap(1,-1,0) =
-                     A00m(iii+1,jjj-1,kkk) * p(-1,-1,-1)
-      +              Ap0m(iii+1,jjj-1,kkk) * p( 0,-1,-1)
-      +              A0pm(iii+1,jjj-1,kkk) * p(-1, 0,-1)
-      +              Appm(iii+1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A000(iii+1,jjj-1,kkk) * p(-1,-1, 0)
-      +              Ap00(iii+1,jjj-1,kkk) * p( 0,-1, 0)
-      +              A0p0(iii+1,jjj-1,kkk) * p(-1, 0, 0)
-      +              App0(iii+1,jjj-1,kkk) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj-1,kkk) * p(-1,-1,+1)
-      +              Ap0p(iii+1,jjj-1,kkk) * p( 0,-1,+1)
-      +              A0pp(iii+1,jjj-1,kkk) * p(-1, 0,+1)
-      +              Appp(iii+1,jjj-1,kkk) * p( 0, 0,+1);
-    ap(0,0,0) =
-                     Apmm(iii,jjj,kkk) * p(-1,-1,-1)
-      +              Ap0m(iii,jjj,kkk) * p(-1, 0,-1)
-      +              Appm(iii,jjj,kkk) * p(-1,+1,-1)
-      +              Apm0(iii,jjj,kkk) * p(-1,-1, 0)
-      +              Ap00(iii,jjj,kkk) * p(-1, 0, 0)
-      +              App0(iii,jjj,kkk) * p(-1,+1, 0)
-      +              Apmp(iii,jjj,kkk) * p(-1,-1,+1)
-      +              Ap0p(iii,jjj,kkk) * p(-1, 0,+1)
-      +              Appp(iii,jjj,kkk) * p(-1,+1,+1);
-    ap(1,0,0) =
-                     A0mm(iii+1,jjj,kkk) * p(-1,-1,-1)
-      +              Apmm(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A00m(iii+1,jjj,kkk) * p(-1, 0,-1)
-      +              Ap0m(iii+1,jjj,kkk) * p( 0, 0,-1)
-      +              A0pm(iii+1,jjj,kkk) * p(-1,+1,-1)
-      +              Appm(iii+1,jjj,kkk) * p( 0,+1,-1)
-      +              A0m0(iii+1,jjj,kkk) * p(-1,-1, 0)
-      +              Apm0(iii+1,jjj,kkk) * p( 0,-1, 0)
-      +              A000(iii+1,jjj,kkk) * p(-1, 0, 0)
-      +              Ap00(iii+1,jjj,kkk) * p( 0, 0, 0)
-      +              A0p0(iii+1,jjj,kkk) * p(-1,+1, 0)
-      +              App0(iii+1,jjj,kkk) * p( 0,+1, 0)
-      +              A0mp(iii+1,jjj,kkk) * p(-1,-1,+1)
-      +              Apmp(iii+1,jjj,kkk) * p( 0,-1,+1)
-      +              A00p(iii+1,jjj,kkk) * p(-1, 0,+1)
-      +              Ap0p(iii+1,jjj,kkk) * p( 0, 0,+1)
-      +              A0pp(iii+1,jjj,kkk) * p(-1,+1,+1)
-      +              Appp(iii+1,jjj,kkk) * p( 0,+1,+1);
-    ap(0,1,0) =
-                     Apmm(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              Ap0m(iii,jjj+1,kkk) * p(-1,+1,-1)
-      +              Apm0(iii,jjj+1,kkk) * p(-1, 0, 0)
-      +              Ap00(iii,jjj+1,kkk) * p(-1,+1, 0)
-      +              Apmp(iii,jjj+1,kkk) * p(-1, 0,+1)
-      +              Ap0p(iii,jjj+1,kkk) * p(-1,+1,+1);
-    ap(1,1,0) =
-                     A0mm(iii+1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Apmm(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A00m(iii+1,jjj+1,kkk) * p(-1,+1,-1)
-      +              Ap0m(iii+1,jjj+1,kkk) * p( 0,+1,-1)
-      +              A0m0(iii+1,jjj+1,kkk) * p(-1, 0, 0)
-      +              Apm0(iii+1,jjj+1,kkk) * p( 0, 0, 0)
-      +              A000(iii+1,jjj+1,kkk) * p(-1,+1, 0)
-      +              Ap00(iii+1,jjj+1,kkk) * p( 0,+1, 0)
-      +              A0mp(iii+1,jjj+1,kkk) * p(-1, 0,+1)
-      +              Apmp(iii+1,jjj+1,kkk) * p( 0, 0,+1)
-      +              A00p(iii+1,jjj+1,kkk) * p(-1,+1,+1)
-      +              Ap0p(iii+1,jjj+1,kkk) * p( 0,+1,+1);
-    ap(0,-1,1) =
-                     Ap0m(iii,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              Appm(iii,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Ap00(iii,jjj-1,kkk+1) * p(-1,-1,+1)
-      +              App0(iii,jjj-1,kkk+1) * p(-1, 0,+1);
-    ap(1,-1,1) =
-                     A00m(iii+1,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              Ap0m(iii+1,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              A0pm(iii+1,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Appm(iii+1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A000(iii+1,jjj-1,kkk+1) * p(-1,-1,+1)
-      +              Ap00(iii+1,jjj-1,kkk+1) * p( 0,-1,+1)
-      +              A0p0(iii+1,jjj-1,kkk+1) * p(-1, 0,+1)
-      +              App0(iii+1,jjj-1,kkk+1) * p( 0, 0,+1);
-    ap(0,0,1) =
-                     Apmm(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              Ap0m(iii,jjj,kkk+1) * p(-1, 0, 0)
-      +              Appm(iii,jjj,kkk+1) * p(-1,+1, 0)
-      +              Apm0(iii,jjj,kkk+1) * p(-1,-1,+1)
-      +              Ap00(iii,jjj,kkk+1) * p(-1, 0,+1)
-      +              App0(iii,jjj,kkk+1) * p(-1,+1,+1);
-    ap(1,0,1) =
-                     A0mm(iii+1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Apmm(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A00m(iii+1,jjj,kkk+1) * p(-1, 0, 0)
-      +              Ap0m(iii+1,jjj,kkk+1) * p( 0, 0, 0)
-      +              A0pm(iii+1,jjj,kkk+1) * p(-1,+1, 0)
-      +              Appm(iii+1,jjj,kkk+1) * p( 0,+1, 0)
-      +              A0m0(iii+1,jjj,kkk+1) * p(-1,-1,+1)
-      +              Apm0(iii+1,jjj,kkk+1) * p( 0,-1,+1)
-      +              A000(iii+1,jjj,kkk+1) * p(-1, 0,+1)
-      +              Ap00(iii+1,jjj,kkk+1) * p( 0, 0,+1)
-      +              A0p0(iii+1,jjj,kkk+1) * p(-1,+1,+1)
-      +              App0(iii+1,jjj,kkk+1) * p( 0,+1,+1);
-    ap(0,1,1) =
-                     Apmm(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Ap0m(iii,jjj+1,kkk+1) * p(-1,+1, 0)
-      +              Apm0(iii,jjj+1,kkk+1) * p(-1, 0,+1)
-      +              Ap00(iii,jjj+1,kkk+1) * p(-1,+1,+1);
-    ap(1,1,1) =
-                     A0mm(iii+1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Apmm(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A00m(iii+1,jjj+1,kkk+1) * p(-1,+1, 0)
-      +              Ap0m(iii+1,jjj+1,kkk+1) * p( 0,+1, 0)
-      +              A0m0(iii+1,jjj+1,kkk+1) * p(-1, 0,+1)
-      +              Apm0(iii+1,jjj+1,kkk+1) * p( 0, 0,+1)
-      +              A000(iii+1,jjj+1,kkk+1) * p(-1,+1,+1)
-      +              Ap00(iii+1,jjj+1,kkk+1) * p( 0,+1,+1);
-    csten(i,j,k,ist_p00) = T(0.125) *
-      ( restrict_from_0mm_to(iii,jjj,kkk) * ap( 0,-1,-1)
-      + restrict_from_pmm_to(iii,jjj,kkk) * ap(+1,-1,-1)
-      + restrict_from_00m_to(iii,jjj,kkk) * ap( 0, 0,-1)
-      + restrict_from_p0m_to(iii,jjj,kkk) * ap(+1, 0,-1)
-      + restrict_from_0pm_to(iii,jjj,kkk) * ap( 0,+1,-1)
-      + restrict_from_ppm_to(iii,jjj,kkk) * ap(+1,+1,-1)
-      + restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_pm0_to(iii,jjj,kkk) * ap(+1,-1, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_pmp_to(iii,jjj,kkk) * ap(+1,-1,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // csten(i,j,k,ist_0p0)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii-1,jjj+1,kkk-1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii  ,jjj+1,kkk-1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii+1,jjj+1,kkk-1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii-1,jjj+2,kkk-1);
-    p( 0, 0,-1) = interp_from_00p_to(iii  ,jjj+2,kkk-1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii+1,jjj+2,kkk-1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii-1,jjj+1,kkk  );
-    p( 0,-1, 0) = interp_from_0p0_to(iii  ,jjj+1,kkk  );
-    p(+1,-1, 0) = interp_from_mp0_to(iii+1,jjj+1,kkk  );
-    p(-1, 0, 0) = interp_from_p00_to(iii-1,jjj+2,kkk  );
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii+1,jjj+2,kkk  );
-    p(-1,-1,+1) = interp_from_ppm_to(iii-1,jjj+1,kkk+1);
-    p( 0,-1,+1) = interp_from_0pm_to(iii  ,jjj+1,kkk+1);
-    p(+1,-1,+1) = interp_from_mpm_to(iii+1,jjj+1,kkk+1);
-    p(-1, 0,+1) = interp_from_p0m_to(iii-1,jjj+2,kkk+1);
-    p( 0, 0,+1) = interp_from_00m_to(iii  ,jjj+2,kkk+1);
-    p(+1, 0,+1) = interp_from_m0m_to(iii+1,jjj+2,kkk+1);
-    ap(-1,0,-1) =
-                     A0p0(iii-1,jjj,kkk-1) * p(-1,-1,-1)
-      +              App0(iii-1,jjj,kkk-1) * p( 0,-1,-1)
-      +              A0pp(iii-1,jjj,kkk-1) * p(-1,-1, 0)
-      +              Appp(iii-1,jjj,kkk-1) * p( 0,-1, 0);
-    ap(0,0,-1) =
-                     Amp0(iii,jjj,kkk-1) * p(-1,-1,-1)
-      +              A0p0(iii,jjj,kkk-1) * p( 0,-1,-1)
-      +              App0(iii,jjj,kkk-1) * p(+1,-1,-1)
-      +              Ampp(iii,jjj,kkk-1) * p(-1,-1, 0)
-      +              A0pp(iii,jjj,kkk-1) * p( 0,-1, 0)
-      +              Appp(iii,jjj,kkk-1) * p(+1,-1, 0);
-    ap(1,0,-1) =
-                     Amp0(iii+1,jjj,kkk-1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj,kkk-1) * p(+1,-1,-1)
-      +              Ampp(iii+1,jjj,kkk-1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj,kkk-1) * p(+1,-1, 0);
-    ap(-1,1,-1) =
-                     A000(iii-1,jjj+1,kkk-1) * p(-1,-1,-1)
-      +              Ap00(iii-1,jjj+1,kkk-1) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              App0(iii-1,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj+1,kkk-1) * p(-1,-1, 0)
-      +              Ap0p(iii-1,jjj+1,kkk-1) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj+1,kkk-1) * p(-1, 0, 0)
-      +              Appp(iii-1,jjj+1,kkk-1) * p( 0, 0, 0);
-    ap(0,1,-1) =
-                     Am00(iii,jjj+1,kkk-1) * p(-1,-1,-1)
-      +              A000(iii,jjj+1,kkk-1) * p( 0,-1,-1)
-      +              Ap00(iii,jjj+1,kkk-1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              A0p0(iii,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              App0(iii,jjj+1,kkk-1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk-1) * p(-1,-1, 0)
-      +              A00p(iii,jjj+1,kkk-1) * p( 0,-1, 0)
-      +              Ap0p(iii,jjj+1,kkk-1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj+1,kkk-1) * p(-1, 0, 0)
-      +              A0pp(iii,jjj+1,kkk-1) * p( 0, 0, 0)
-      +              Appp(iii,jjj+1,kkk-1) * p(+1, 0, 0);
-    ap(1,1,-1) =
-                     Am00(iii+1,jjj+1,kkk-1) * p( 0,-1,-1)
-      +              A000(iii+1,jjj+1,kkk-1) * p(+1,-1,-1)
-      +              Amp0(iii+1,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              A0p0(iii+1,jjj+1,kkk-1) * p(+1, 0,-1)
-      +              Am0p(iii+1,jjj+1,kkk-1) * p( 0,-1, 0)
-      +              A00p(iii+1,jjj+1,kkk-1) * p(+1,-1, 0)
-      +              Ampp(iii+1,jjj+1,kkk-1) * p( 0, 0, 0)
-      +              A0pp(iii+1,jjj+1,kkk-1) * p(+1, 0, 0);
-    ap(-1,0,0) =
-                     A0pm(iii-1,jjj,kkk) * p(-1,-1,-1)
-      +              Appm(iii-1,jjj,kkk) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj,kkk) * p(-1,-1, 0)
-      +              App0(iii-1,jjj,kkk) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj,kkk) * p(-1,-1,+1)
-      +              Appp(iii-1,jjj,kkk) * p( 0,-1,+1);
-    ap(0,0,0) =
-                     Ampm(iii,jjj,kkk) * p(-1,-1,-1)
-      +              A0pm(iii,jjj,kkk) * p( 0,-1,-1)
-      +              Appm(iii,jjj,kkk) * p(+1,-1,-1)
-      +              Amp0(iii,jjj,kkk) * p(-1,-1, 0)
-      +              A0p0(iii,jjj,kkk) * p( 0,-1, 0)
-      +              App0(iii,jjj,kkk) * p(+1,-1, 0)
-      +              Ampp(iii,jjj,kkk) * p(-1,-1,+1)
-      +              A0pp(iii,jjj,kkk) * p( 0,-1,+1)
-      +              Appp(iii,jjj,kkk) * p(+1,-1,+1);
-    ap(1,0,0) =
-                     Ampm(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A0pm(iii+1,jjj,kkk) * p(+1,-1,-1)
-      +              Amp0(iii+1,jjj,kkk) * p( 0,-1, 0)
-      +              A0p0(iii+1,jjj,kkk) * p(+1,-1, 0)
-      +              Ampp(iii+1,jjj,kkk) * p( 0,-1,+1)
-      +              A0pp(iii+1,jjj,kkk) * p(+1,-1,+1);
-    ap(-1,1,0) =
-                     A00m(iii-1,jjj+1,kkk) * p(-1,-1,-1)
-      +              Ap0m(iii-1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A0pm(iii-1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Appm(iii-1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A000(iii-1,jjj+1,kkk) * p(-1,-1, 0)
-      +              Ap00(iii-1,jjj+1,kkk) * p( 0,-1, 0)
-      +              A0p0(iii-1,jjj+1,kkk) * p(-1, 0, 0)
-      +              App0(iii-1,jjj+1,kkk) * p( 0, 0, 0)
-      +              A00p(iii-1,jjj+1,kkk) * p(-1,-1,+1)
-      +              Ap0p(iii-1,jjj+1,kkk) * p( 0,-1,+1)
-      +              A0pp(iii-1,jjj+1,kkk) * p(-1, 0,+1)
-      +              Appp(iii-1,jjj+1,kkk) * p( 0, 0,+1);
-    ap(0,1,0) =
-                     Am0m(iii,jjj+1,kkk) * p(-1,-1,-1)
-      +              A00m(iii,jjj+1,kkk) * p( 0,-1,-1)
-      +              Ap0m(iii,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampm(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              A0pm(iii,jjj+1,kkk) * p( 0, 0,-1)
-      +              Appm(iii,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am00(iii,jjj+1,kkk) * p(-1,-1, 0)
-      +              A000(iii,jjj+1,kkk) * p( 0,-1, 0)
-      +              Ap00(iii,jjj+1,kkk) * p(+1,-1, 0)
-      +              Amp0(iii,jjj+1,kkk) * p(-1, 0, 0)
-      +              A0p0(iii,jjj+1,kkk) * p( 0, 0, 0)
-      +              App0(iii,jjj+1,kkk) * p(+1, 0, 0)
-      +              Am0p(iii,jjj+1,kkk) * p(-1,-1,+1)
-      +              A00p(iii,jjj+1,kkk) * p( 0,-1,+1)
-      +              Ap0p(iii,jjj+1,kkk) * p(+1,-1,+1)
-      +              Ampp(iii,jjj+1,kkk) * p(-1, 0,+1)
-      +              A0pp(iii,jjj+1,kkk) * p( 0, 0,+1)
-      +              Appp(iii,jjj+1,kkk) * p(+1, 0,+1);
-    ap(1,1,0) =
-                     Am0m(iii+1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A00m(iii+1,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampm(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0pm(iii+1,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am00(iii+1,jjj+1,kkk) * p( 0,-1, 0)
-      +              A000(iii+1,jjj+1,kkk) * p(+1,-1, 0)
-      +              Amp0(iii+1,jjj+1,kkk) * p( 0, 0, 0)
-      +              A0p0(iii+1,jjj+1,kkk) * p(+1, 0, 0)
-      +              Am0p(iii+1,jjj+1,kkk) * p( 0,-1,+1)
-      +              A00p(iii+1,jjj+1,kkk) * p(+1,-1,+1)
-      +              Ampp(iii+1,jjj+1,kkk) * p( 0, 0,+1)
-      +              A0pp(iii+1,jjj+1,kkk) * p(+1, 0,+1);
-    ap(-1,0,1) =
-                     A0pm(iii-1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Appm(iii-1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0p0(iii-1,jjj,kkk+1) * p(-1,-1,+1)
-      +              App0(iii-1,jjj,kkk+1) * p( 0,-1,+1);
-    ap(0,0,1) =
-                     Ampm(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              A0pm(iii,jjj,kkk+1) * p( 0,-1, 0)
-      +              Appm(iii,jjj,kkk+1) * p(+1,-1, 0)
-      +              Amp0(iii,jjj,kkk+1) * p(-1,-1,+1)
-      +              A0p0(iii,jjj,kkk+1) * p( 0,-1,+1)
-      +              App0(iii,jjj,kkk+1) * p(+1,-1,+1);
-    ap(1,0,1) =
-                     Ampm(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0pm(iii+1,jjj,kkk+1) * p(+1,-1, 0)
-      +              Amp0(iii+1,jjj,kkk+1) * p( 0,-1,+1)
-      +              A0p0(iii+1,jjj,kkk+1) * p(+1,-1,+1);
-    ap(-1,1,1) =
-                     A00m(iii-1,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Ap0m(iii-1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A0pm(iii-1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Appm(iii-1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A000(iii-1,jjj+1,kkk+1) * p(-1,-1,+1)
-      +              Ap00(iii-1,jjj+1,kkk+1) * p( 0,-1,+1)
-      +              A0p0(iii-1,jjj+1,kkk+1) * p(-1, 0,+1)
-      +              App0(iii-1,jjj+1,kkk+1) * p( 0, 0,+1);
-    ap(0,1,1) =
-                     Am0m(iii,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              A00m(iii,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              Ap0m(iii,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampm(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              A0pm(iii,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              Appm(iii,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am00(iii,jjj+1,kkk+1) * p(-1,-1,+1)
-      +              A000(iii,jjj+1,kkk+1) * p( 0,-1,+1)
-      +              Ap00(iii,jjj+1,kkk+1) * p(+1,-1,+1)
-      +              Amp0(iii,jjj+1,kkk+1) * p(-1, 0,+1)
-      +              A0p0(iii,jjj+1,kkk+1) * p( 0, 0,+1)
-      +              App0(iii,jjj+1,kkk+1) * p(+1, 0,+1);
-    ap(1,1,1) =
-                     Am0m(iii+1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A00m(iii+1,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampm(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0pm(iii+1,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am00(iii+1,jjj+1,kkk+1) * p( 0,-1,+1)
-      +              A000(iii+1,jjj+1,kkk+1) * p(+1,-1,+1)
-      +              Amp0(iii+1,jjj+1,kkk+1) * p( 0, 0,+1)
-      +              A0p0(iii+1,jjj+1,kkk+1) * p(+1, 0,+1);
-    csten(i,j,k,ist_0p0) = T(0.125) *
-      ( restrict_from_m0m_to(iii,jjj,kkk) * ap(-1, 0,-1)
-      + restrict_from_00m_to(iii,jjj,kkk) * ap( 0, 0,-1)
-      + restrict_from_p0m_to(iii,jjj,kkk) * ap(+1, 0,-1)
-      + restrict_from_mpm_to(iii,jjj,kkk) * ap(-1,+1,-1)
-      + restrict_from_0pm_to(iii,jjj,kkk) * ap( 0,+1,-1)
-      + restrict_from_ppm_to(iii,jjj,kkk) * ap(+1,+1,-1)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // csten(i,j,k,ist_00p)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii-1,jjj-1,kkk+1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii  ,jjj-1,kkk+1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii+1,jjj-1,kkk+1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii-1,jjj  ,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii  ,jjj  ,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii+1,jjj  ,kkk+1);
-    p(-1,+1,-1) = interp_from_pmp_to(iii-1,jjj+1,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii  ,jjj+1,kkk+1);
-    p(+1,+1,-1) = interp_from_mmp_to(iii+1,jjj+1,kkk+1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii-1,jjj-1,kkk+2);
-    p( 0,-1, 0) = interp_from_0p0_to(iii  ,jjj-1,kkk+2);
-    p(+1,-1, 0) = interp_from_mp0_to(iii+1,jjj-1,kkk+2);
-    p(-1, 0, 0) = interp_from_p00_to(iii-1,jjj  ,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii+1,jjj  ,kkk+2);
-    p(-1,+1, 0) = interp_from_pm0_to(iii-1,jjj+1,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii  ,jjj+1,kkk+2);
-    p(+1,+1, 0) = interp_from_mm0_to(iii+1,jjj+1,kkk+2);
-    ap(-1,-1,0) =
-                     A00p(iii-1,jjj-1,kkk) * p(-1,-1,-1)
-      +              Ap0p(iii-1,jjj-1,kkk) * p( 0,-1,-1)
-      +              A0pp(iii-1,jjj-1,kkk) * p(-1, 0,-1)
-      +              Appp(iii-1,jjj-1,kkk) * p( 0, 0,-1);
-    ap(0,-1,0) =
-                     Am0p(iii,jjj-1,kkk) * p(-1,-1,-1)
-      +              A00p(iii,jjj-1,kkk) * p( 0,-1,-1)
-      +              Ap0p(iii,jjj-1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii,jjj-1,kkk) * p(-1, 0,-1)
-      +              A0pp(iii,jjj-1,kkk) * p( 0, 0,-1)
-      +              Appp(iii,jjj-1,kkk) * p(+1, 0,-1);
-    ap(1,-1,0) =
-                     Am0p(iii+1,jjj-1,kkk) * p( 0,-1,-1)
-      +              A00p(iii+1,jjj-1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii+1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A0pp(iii+1,jjj-1,kkk) * p(+1, 0,-1);
-    ap(-1,0,0) =
-                     A0mp(iii-1,jjj,kkk) * p(-1,-1,-1)
-      +              Apmp(iii-1,jjj,kkk) * p( 0,-1,-1)
-      +              A00p(iii-1,jjj,kkk) * p(-1, 0,-1)
-      +              Ap0p(iii-1,jjj,kkk) * p( 0, 0,-1)
-      +              A0pp(iii-1,jjj,kkk) * p(-1,+1,-1)
-      +              Appp(iii-1,jjj,kkk) * p( 0,+1,-1);
-    ap(0,0,0) =
-                     Ammp(iii,jjj,kkk) * p(-1,-1,-1)
-      +              A0mp(iii,jjj,kkk) * p( 0,-1,-1)
-      +              Apmp(iii,jjj,kkk) * p(+1,-1,-1)
-      +              Am0p(iii,jjj,kkk) * p(-1, 0,-1)
-      +              A00p(iii,jjj,kkk) * p( 0, 0,-1)
-      +              Ap0p(iii,jjj,kkk) * p(+1, 0,-1)
-      +              Ampp(iii,jjj,kkk) * p(-1,+1,-1)
-      +              A0pp(iii,jjj,kkk) * p( 0,+1,-1)
-      +              Appp(iii,jjj,kkk) * p(+1,+1,-1);
-    ap(1,0,0) =
-                     Ammp(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A0mp(iii+1,jjj,kkk) * p(+1,-1,-1)
-      +              Am0p(iii+1,jjj,kkk) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj,kkk) * p(+1, 0,-1)
-      +              Ampp(iii+1,jjj,kkk) * p( 0,+1,-1)
-      +              A0pp(iii+1,jjj,kkk) * p(+1,+1,-1);
-    ap(-1,1,0) =
-                     A0mp(iii-1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Apmp(iii-1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj+1,kkk) * p(-1,+1,-1)
-      +              Ap0p(iii-1,jjj+1,kkk) * p( 0,+1,-1);
-    ap(0,1,0) =
-                     Ammp(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              A0mp(iii,jjj+1,kkk) * p( 0, 0,-1)
-      +              Apmp(iii,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk) * p(-1,+1,-1)
-      +              A00p(iii,jjj+1,kkk) * p( 0,+1,-1)
-      +              Ap0p(iii,jjj+1,kkk) * p(+1,+1,-1);
-    ap(1,1,0) =
-                     Ammp(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0mp(iii+1,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii+1,jjj+1,kkk) * p( 0,+1,-1)
-      +              A00p(iii+1,jjj+1,kkk) * p(+1,+1,-1);
-    ap(-1,-1,1) =
-                     A000(iii-1,jjj-1,kkk+1) * p(-1,-1,-1)
-      +              Ap00(iii-1,jjj-1,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              App0(iii-1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              Ap0p(iii-1,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Appp(iii-1,jjj-1,kkk+1) * p( 0, 0, 0);
-    ap(0,-1,1) =
-                     Am00(iii,jjj-1,kkk+1) * p(-1,-1,-1)
-      +              A000(iii,jjj-1,kkk+1) * p( 0,-1,-1)
-      +              Ap00(iii,jjj-1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              A0p0(iii,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              App0(iii,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              A00p(iii,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              Ap0p(iii,jjj-1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              A0pp(iii,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              Appp(iii,jjj-1,kkk+1) * p(+1, 0, 0);
-    ap(1,-1,1) =
-                     Am00(iii+1,jjj-1,kkk+1) * p( 0,-1,-1)
-      +              A000(iii+1,jjj-1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii+1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii+1,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii+1,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii+1,jjj-1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii+1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii+1,jjj-1,kkk+1) * p(+1, 0, 0);
-    ap(-1,0,1) =
-                     A0m0(iii-1,jjj,kkk+1) * p(-1,-1,-1)
-      +              Apm0(iii-1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A000(iii-1,jjj,kkk+1) * p(-1, 0,-1)
-      +              Ap00(iii-1,jjj,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii-1,jjj,kkk+1) * p(-1,+1,-1)
-      +              App0(iii-1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii-1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Apmp(iii-1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii-1,jjj,kkk+1) * p(-1, 0, 0)
-      +              Ap0p(iii-1,jjj,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii-1,jjj,kkk+1) * p(-1,+1, 0)
-      +              Appp(iii-1,jjj,kkk+1) * p( 0,+1, 0);
-    ap(0,0,1) =
-                     Amm0(iii,jjj,kkk+1) * p(-1,-1,-1)
-      +              A0m0(iii,jjj,kkk+1) * p( 0,-1,-1)
-      +              Apm0(iii,jjj,kkk+1) * p(+1,-1,-1)
-      +              Am00(iii,jjj,kkk+1) * p(-1, 0,-1)
-      +              A000(iii,jjj,kkk+1) * p( 0, 0,-1)
-      +              Ap00(iii,jjj,kkk+1) * p(+1, 0,-1)
-      +              Amp0(iii,jjj,kkk+1) * p(-1,+1,-1)
-      +              A0p0(iii,jjj,kkk+1) * p( 0,+1,-1)
-      +              App0(iii,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              A0mp(iii,jjj,kkk+1) * p( 0,-1, 0)
-      +              Apmp(iii,jjj,kkk+1) * p(+1,-1, 0)
-      +              Am0p(iii,jjj,kkk+1) * p(-1, 0, 0)
-      +              A00p(iii,jjj,kkk+1) * p( 0, 0, 0)
-      +              Ap0p(iii,jjj,kkk+1) * p(+1, 0, 0)
-      +              Ampp(iii,jjj,kkk+1) * p(-1,+1, 0)
-      +              A0pp(iii,jjj,kkk+1) * p( 0,+1, 0)
-      +              Appp(iii,jjj,kkk+1) * p(+1,+1, 0);
-    ap(1,0,1) =
-                     Amm0(iii+1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0m0(iii+1,jjj,kkk+1) * p(+1,-1,-1)
-      +              Am00(iii+1,jjj,kkk+1) * p( 0, 0,-1)
-      +              A000(iii+1,jjj,kkk+1) * p(+1, 0,-1)
-      +              Amp0(iii+1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0p0(iii+1,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0mp(iii+1,jjj,kkk+1) * p(+1,-1, 0)
-      +              Am0p(iii+1,jjj,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj,kkk+1) * p(+1, 0, 0)
-      +              Ampp(iii+1,jjj,kkk+1) * p( 0,+1, 0)
-      +              A0pp(iii+1,jjj,kkk+1) * p(+1,+1, 0);
-    ap(-1,1,1) =
-                     A0m0(iii-1,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              Apm0(iii-1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A000(iii-1,jjj+1,kkk+1) * p(-1,+1,-1)
-      +              Ap00(iii-1,jjj+1,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii-1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Apmp(iii-1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii-1,jjj+1,kkk+1) * p(-1,+1, 0)
-      +              Ap0p(iii-1,jjj+1,kkk+1) * p( 0,+1, 0);
-    ap(0,1,1) =
-                     Amm0(iii,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              A0m0(iii,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              Apm0(iii,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii,jjj+1,kkk+1) * p(-1,+1,-1)
-      +              A000(iii,jjj+1,kkk+1) * p( 0,+1,-1)
-      +              Ap00(iii,jjj+1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              A0mp(iii,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              Apmp(iii,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii,jjj+1,kkk+1) * p(-1,+1, 0)
-      +              A00p(iii,jjj+1,kkk+1) * p( 0,+1, 0)
-      +              Ap0p(iii,jjj+1,kkk+1) * p(+1,+1, 0);
-    ap(1,1,1) =
-                     Amm0(iii+1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A0m0(iii+1,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii+1,jjj+1,kkk+1) * p( 0,+1,-1)
-      +              A000(iii+1,jjj+1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0mp(iii+1,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii+1,jjj+1,kkk+1) * p( 0,+1, 0)
-      +              A00p(iii+1,jjj+1,kkk+1) * p(+1,+1, 0);
-    csten(i,j,k,ist_00p) = T(0.125) *
-      ( restrict_from_mm0_to(iii,jjj,kkk) * ap(-1,-1, 0)
-      + restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_pm0_to(iii,jjj,kkk) * ap(+1,-1, 0)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_mmp_to(iii,jjj,kkk) * ap(-1,-1,+1)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_pmp_to(iii,jjj,kkk) * ap(+1,-1,+1)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // csten(i,j,k,ist_pp0)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii+1,jjj+1,kkk-1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii+2,jjj+1,kkk-1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii+1,jjj+2,kkk-1);
-    p( 0, 0,-1) = interp_from_00p_to(iii+2,jjj+2,kkk-1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii+1,jjj+1,kkk  );
-    p( 0,-1, 0) = interp_from_0p0_to(iii+2,jjj+1,kkk  );
-    p(-1, 0, 0) = interp_from_p00_to(iii+1,jjj+2,kkk  );
-    p( 0, 0, 0) = T(1.);
-    p(-1,-1,+1) = interp_from_ppm_to(iii+1,jjj+1,kkk+1);
-    p( 0,-1,+1) = interp_from_0pm_to(iii+2,jjj+1,kkk+1);
-    p(-1, 0,+1) = interp_from_p0m_to(iii+1,jjj+2,kkk+1);
-    p( 0, 0,+1) = interp_from_00m_to(iii+2,jjj+2,kkk+1);
-    ap(0,0,-1) =
-                     App0(iii,jjj,kkk-1) * p(-1,-1,-1)
-      +              Appp(iii,jjj,kkk-1) * p(-1,-1, 0);
-    ap(1,0,-1) =
-                     A0p0(iii+1,jjj,kkk-1) * p(-1,-1,-1)
-      +              App0(iii+1,jjj,kkk-1) * p( 0,-1,-1)
-      +              A0pp(iii+1,jjj,kkk-1) * p(-1,-1, 0)
-      +              Appp(iii+1,jjj,kkk-1) * p( 0,-1, 0);
-    ap(0,1,-1) =
-                     Ap00(iii,jjj+1,kkk-1) * p(-1,-1,-1)
-      +              App0(iii,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj+1,kkk-1) * p(-1,-1, 0)
-      +              Appp(iii,jjj+1,kkk-1) * p(-1, 0, 0);
-    ap(1,1,-1) =
-                     A000(iii+1,jjj+1,kkk-1) * p(-1,-1,-1)
-      +              Ap00(iii+1,jjj+1,kkk-1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj+1,kkk-1) * p(-1, 0,-1)
-      +              App0(iii+1,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj+1,kkk-1) * p(-1,-1, 0)
-      +              Ap0p(iii+1,jjj+1,kkk-1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj+1,kkk-1) * p(-1, 0, 0)
-      +              Appp(iii+1,jjj+1,kkk-1) * p( 0, 0, 0);
-    ap(0,0,0) =
-                     Appm(iii,jjj,kkk) * p(-1,-1,-1)
-      +              App0(iii,jjj,kkk) * p(-1,-1, 0)
-      +              Appp(iii,jjj,kkk) * p(-1,-1,+1);
-    ap(1,0,0) =
-                     A0pm(iii+1,jjj,kkk) * p(-1,-1,-1)
-      +              Appm(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj,kkk) * p(-1,-1, 0)
-      +              App0(iii+1,jjj,kkk) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj,kkk) * p(-1,-1,+1)
-      +              Appp(iii+1,jjj,kkk) * p( 0,-1,+1);
-    ap(0,1,0) =
-                     Ap0m(iii,jjj+1,kkk) * p(-1,-1,-1)
-      +              Appm(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              Ap00(iii,jjj+1,kkk) * p(-1,-1, 0)
-      +              App0(iii,jjj+1,kkk) * p(-1, 0, 0)
-      +              Ap0p(iii,jjj+1,kkk) * p(-1,-1,+1)
-      +              Appp(iii,jjj+1,kkk) * p(-1, 0,+1);
-    ap(1,1,0) =
-                     A00m(iii+1,jjj+1,kkk) * p(-1,-1,-1)
-      +              Ap0m(iii+1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A0pm(iii+1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Appm(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A000(iii+1,jjj+1,kkk) * p(-1,-1, 0)
-      +              Ap00(iii+1,jjj+1,kkk) * p( 0,-1, 0)
-      +              A0p0(iii+1,jjj+1,kkk) * p(-1, 0, 0)
-      +              App0(iii+1,jjj+1,kkk) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj+1,kkk) * p(-1,-1,+1)
-      +              Ap0p(iii+1,jjj+1,kkk) * p( 0,-1,+1)
-      +              A0pp(iii+1,jjj+1,kkk) * p(-1, 0,+1)
-      +              Appp(iii+1,jjj+1,kkk) * p( 0, 0,+1);
-    ap(0,0,1) =
-                     Appm(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              App0(iii,jjj,kkk+1) * p(-1,-1,+1);
-    ap(1,0,1) =
-                     A0pm(iii+1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Appm(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0p0(iii+1,jjj,kkk+1) * p(-1,-1,+1)
-      +              App0(iii+1,jjj,kkk+1) * p( 0,-1,+1);
-    ap(0,1,1) =
-                     Ap0m(iii,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Appm(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Ap00(iii,jjj+1,kkk+1) * p(-1,-1,+1)
-      +              App0(iii,jjj+1,kkk+1) * p(-1, 0,+1);
-    ap(1,1,1) =
-                     A00m(iii+1,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Ap0m(iii+1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A0pm(iii+1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Appm(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A000(iii+1,jjj+1,kkk+1) * p(-1,-1,+1)
-      +              Ap00(iii+1,jjj+1,kkk+1) * p( 0,-1,+1)
-      +              A0p0(iii+1,jjj+1,kkk+1) * p(-1, 0,+1)
-      +              App0(iii+1,jjj+1,kkk+1) * p( 0, 0,+1);
-    cs1 = T(0.125) *
-      ( restrict_from_00m_to(iii,jjj,kkk) * ap( 0, 0,-1)
-      + restrict_from_p0m_to(iii,jjj,kkk) * ap(+1, 0,-1)
-      + restrict_from_0pm_to(iii,jjj,kkk) * ap( 0,+1,-1)
-      + restrict_from_ppm_to(iii,jjj,kkk) * ap(+1,+1,-1)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // alternative: csten(i+1,j,k,ist_mp0)
-    iii = ii+2;
-    jjj = jj;
-    kkk = kk;
-    p( 0,-1,-1) = interp_from_0pp_to(iii-2,jjj+1,kkk-1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii-1,jjj+1,kkk-1);
-    p( 0, 0,-1) = interp_from_00p_to(iii-2,jjj+2,kkk-1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii-1,jjj+2,kkk-1);
-    p( 0,-1, 0) = interp_from_0p0_to(iii-2,jjj+1,kkk  );
-    p(+1,-1, 0) = interp_from_mp0_to(iii-1,jjj+1,kkk  );
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii-1,jjj+2,kkk  );
-    p( 0,-1,+1) = interp_from_0pm_to(iii-2,jjj+1,kkk+1);
-    p(+1,-1,+1) = interp_from_mpm_to(iii-1,jjj+1,kkk+1);
-    p( 0, 0,+1) = interp_from_00m_to(iii-2,jjj+2,kkk+1);
-    p(+1, 0,+1) = interp_from_m0m_to(iii-1,jjj+2,kkk+1);
-    ap(-1,0,-1) =
-                     Amp0(iii-1,jjj,kkk-1) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj,kkk-1) * p(+1,-1,-1)
-      +              Ampp(iii-1,jjj,kkk-1) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj,kkk-1) * p(+1,-1, 0);
-    ap(0,0,-1) =
-                     Amp0(iii,jjj,kkk-1) * p(+1,-1,-1)
-      +              Ampp(iii,jjj,kkk-1) * p(+1,-1, 0);
-    ap(-1,1,-1) =
-                     Am00(iii-1,jjj+1,kkk-1) * p( 0,-1,-1)
-      +              A000(iii-1,jjj+1,kkk-1) * p(+1,-1,-1)
-      +              Amp0(iii-1,jjj+1,kkk-1) * p( 0, 0,-1)
-      +              A0p0(iii-1,jjj+1,kkk-1) * p(+1, 0,-1)
-      +              Am0p(iii-1,jjj+1,kkk-1) * p( 0,-1, 0)
-      +              A00p(iii-1,jjj+1,kkk-1) * p(+1,-1, 0)
-      +              Ampp(iii-1,jjj+1,kkk-1) * p( 0, 0, 0)
-      +              A0pp(iii-1,jjj+1,kkk-1) * p(+1, 0, 0);
-    ap(0,1,-1) =
-                     Am00(iii,jjj+1,kkk-1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj+1,kkk-1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk-1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj+1,kkk-1) * p(+1, 0, 0);
-    ap(-1,0,0) =
-                     Ampm(iii-1,jjj,kkk) * p( 0,-1,-1)
-      +              A0pm(iii-1,jjj,kkk) * p(+1,-1,-1)
-      +              Amp0(iii-1,jjj,kkk) * p( 0,-1, 0)
-      +              A0p0(iii-1,jjj,kkk) * p(+1,-1, 0)
-      +              Ampp(iii-1,jjj,kkk) * p( 0,-1,+1)
-      +              A0pp(iii-1,jjj,kkk) * p(+1,-1,+1);
-    ap(0,0,0) =
-                     Ampm(iii,jjj,kkk) * p(+1,-1,-1)
-      +              Amp0(iii,jjj,kkk) * p(+1,-1, 0)
-      +              Ampp(iii,jjj,kkk) * p(+1,-1,+1);
-    ap(-1,1,0) =
-                     Am0m(iii-1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A00m(iii-1,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampm(iii-1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0pm(iii-1,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am00(iii-1,jjj+1,kkk) * p( 0,-1, 0)
-      +              A000(iii-1,jjj+1,kkk) * p(+1,-1, 0)
-      +              Amp0(iii-1,jjj+1,kkk) * p( 0, 0, 0)
-      +              A0p0(iii-1,jjj+1,kkk) * p(+1, 0, 0)
-      +              Am0p(iii-1,jjj+1,kkk) * p( 0,-1,+1)
-      +              A00p(iii-1,jjj+1,kkk) * p(+1,-1,+1)
-      +              Ampp(iii-1,jjj+1,kkk) * p( 0, 0,+1)
-      +              A0pp(iii-1,jjj+1,kkk) * p(+1, 0,+1);
-    ap(0,1,0) =
-                     Am0m(iii,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampm(iii,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am00(iii,jjj+1,kkk) * p(+1,-1, 0)
-      +              Amp0(iii,jjj+1,kkk) * p(+1, 0, 0)
-      +              Am0p(iii,jjj+1,kkk) * p(+1,-1,+1)
-      +              Ampp(iii,jjj+1,kkk) * p(+1, 0,+1);
-    ap(-1,0,1) =
-                     Ampm(iii-1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0pm(iii-1,jjj,kkk+1) * p(+1,-1, 0)
-      +              Amp0(iii-1,jjj,kkk+1) * p( 0,-1,+1)
-      +              A0p0(iii-1,jjj,kkk+1) * p(+1,-1,+1);
-    ap(0,0,1) =
-                     Ampm(iii,jjj,kkk+1) * p(+1,-1, 0)
-      +              Amp0(iii,jjj,kkk+1) * p(+1,-1,+1);
-    ap(-1,1,1) =
-                     Am0m(iii-1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A00m(iii-1,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampm(iii-1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0pm(iii-1,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am00(iii-1,jjj+1,kkk+1) * p( 0,-1,+1)
-      +              A000(iii-1,jjj+1,kkk+1) * p(+1,-1,+1)
-      +              Amp0(iii-1,jjj+1,kkk+1) * p( 0, 0,+1)
-      +              A0p0(iii-1,jjj+1,kkk+1) * p(+1, 0,+1);
-    ap(0,1,1) =
-                     Am0m(iii,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampm(iii,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am00(iii,jjj+1,kkk+1) * p(+1,-1,+1)
-      +              Amp0(iii,jjj+1,kkk+1) * p(+1, 0,+1);
-    cs2 = T(0.125) *
-      ( restrict_from_m0m_to(iii,jjj,kkk) * ap(-1, 0,-1)
-      + restrict_from_00m_to(iii,jjj,kkk) * ap( 0, 0,-1)
-      + restrict_from_mpm_to(iii,jjj,kkk) * ap(-1,+1,-1)
-      + restrict_from_0pm_to(iii,jjj,kkk) * ap( 0,+1,-1)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1));
-
-    csten(i,j,k,ist_pp0) = T(0.5)*(cs1 + cs2);
-
-    // csten(i,j,k,ist_p0p)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii+1,jjj-1,kkk+1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii+2,jjj-1,kkk+1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii+1,jjj  ,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii+2,jjj  ,kkk+1);
-    p(-1,+1,-1) = interp_from_pmp_to(iii+1,jjj+1,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii+2,jjj+1,kkk+1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii+1,jjj-1,kkk+2);
-    p( 0,-1, 0) = interp_from_0p0_to(iii+2,jjj-1,kkk+2);
-    p(-1, 0, 0) = interp_from_p00_to(iii+1,jjj  ,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(-1,+1, 0) = interp_from_pm0_to(iii+1,jjj+1,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii+2,jjj+1,kkk+2);
-    ap(0,-1,0) =
-                     Ap0p(iii,jjj-1,kkk) * p(-1,-1,-1)
-      +              Appp(iii,jjj-1,kkk) * p(-1, 0,-1);
-    ap(1,-1,0) =
-                     A00p(iii+1,jjj-1,kkk) * p(-1,-1,-1)
-      +              Ap0p(iii+1,jjj-1,kkk) * p( 0,-1,-1)
-      +              A0pp(iii+1,jjj-1,kkk) * p(-1, 0,-1)
-      +              Appp(iii+1,jjj-1,kkk) * p( 0, 0,-1);
-    ap(0,0,0) =
-                     Apmp(iii,jjj,kkk) * p(-1,-1,-1)
-      +              Ap0p(iii,jjj,kkk) * p(-1, 0,-1)
-      +              Appp(iii,jjj,kkk) * p(-1,+1,-1);
-    ap(1,0,0) =
-                     A0mp(iii+1,jjj,kkk) * p(-1,-1,-1)
-      +              Apmp(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A00p(iii+1,jjj,kkk) * p(-1, 0,-1)
-      +              Ap0p(iii+1,jjj,kkk) * p( 0, 0,-1)
-      +              A0pp(iii+1,jjj,kkk) * p(-1,+1,-1)
-      +              Appp(iii+1,jjj,kkk) * p( 0,+1,-1);
-    ap(0,1,0) =
-                     Apmp(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj+1,kkk) * p(-1,+1,-1);
-    ap(1,1,0) =
-                     A0mp(iii+1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Apmp(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj+1,kkk) * p(-1,+1,-1)
-      +              Ap0p(iii+1,jjj+1,kkk) * p( 0,+1,-1);
-    ap(0,-1,1) =
-                     Ap00(iii,jjj-1,kkk+1) * p(-1,-1,-1)
-      +              App0(iii,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              Appp(iii,jjj-1,kkk+1) * p(-1, 0, 0);
-    ap(1,-1,1) =
-                     A000(iii+1,jjj-1,kkk+1) * p(-1,-1,-1)
-      +              Ap00(iii+1,jjj-1,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              App0(iii+1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj-1,kkk+1) * p(-1,-1, 0)
-      +              Ap0p(iii+1,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Appp(iii+1,jjj-1,kkk+1) * p( 0, 0, 0);
-    ap(0,0,1) =
-                     Apm0(iii,jjj,kkk+1) * p(-1,-1,-1)
-      +              Ap00(iii,jjj,kkk+1) * p(-1, 0,-1)
-      +              App0(iii,jjj,kkk+1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              Ap0p(iii,jjj,kkk+1) * p(-1, 0, 0)
-      +              Appp(iii,jjj,kkk+1) * p(-1,+1, 0);
-    ap(1,0,1) =
-                     A0m0(iii+1,jjj,kkk+1) * p(-1,-1,-1)
-      +              Apm0(iii+1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A000(iii+1,jjj,kkk+1) * p(-1, 0,-1)
-      +              Ap00(iii+1,jjj,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii+1,jjj,kkk+1) * p(-1,+1,-1)
-      +              App0(iii+1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Apmp(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii+1,jjj,kkk+1) * p(-1, 0, 0)
-      +              Ap0p(iii+1,jjj,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii+1,jjj,kkk+1) * p(-1,+1, 0)
-      +              Appp(iii+1,jjj,kkk+1) * p( 0,+1, 0);
-    ap(0,1,1) =
-                     Apm0(iii,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              Ap00(iii,jjj+1,kkk+1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Ap0p(iii,jjj+1,kkk+1) * p(-1,+1, 0);
-    ap(1,1,1) =
-                     A0m0(iii+1,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              Apm0(iii+1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A000(iii+1,jjj+1,kkk+1) * p(-1,+1,-1)
-      +              Ap00(iii+1,jjj+1,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Apmp(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj+1,kkk+1) * p(-1,+1, 0)
-      +              Ap0p(iii+1,jjj+1,kkk+1) * p( 0,+1, 0);
-    cs1 = T(0.125) *
-      ( restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_pm0_to(iii,jjj,kkk) * ap(+1,-1, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_pmp_to(iii,jjj,kkk) * ap(+1,-1,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // alternative: csten(i+1,j,k,ist_m0p)
-    iii = ii+2;
-    jjj = jj;
-    kkk = kk;
-    p( 0,-1,-1) = interp_from_0pp_to(iii-2,jjj-1,kkk+1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii-1,jjj-1,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii-2,jjj  ,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii-1,jjj  ,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii-2,jjj+1,kkk+1);
-    p(+1,+1,-1) = interp_from_mmp_to(iii-1,jjj+1,kkk+1);
-    p( 0,-1, 0) = interp_from_0p0_to(iii-2,jjj-1,kkk+2);
-    p(+1,-1, 0) = interp_from_mp0_to(iii-1,jjj-1,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii-1,jjj  ,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii-2,jjj+1,kkk+2);
-    p(+1,+1, 0) = interp_from_mm0_to(iii-1,jjj+1,kkk+2);
-
-    ap(-1,-1,0) =
-                     Am0p(iii-1,jjj-1,kkk) * p( 0,-1,-1)
-      +              A00p(iii-1,jjj-1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii-1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A0pp(iii-1,jjj-1,kkk) * p(+1, 0,-1);
-    ap(0,-1,0) =
-                     Am0p(iii,jjj-1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii,jjj-1,kkk) * p(+1, 0,-1);
-    ap(-1,0,0) =
-                     Ammp(iii-1,jjj,kkk) * p( 0,-1,-1)
-      +              A0mp(iii-1,jjj,kkk) * p(+1,-1,-1)
-      +              Am0p(iii-1,jjj,kkk) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj,kkk) * p(+1, 0,-1)
-      +              Ampp(iii-1,jjj,kkk) * p( 0,+1,-1)
-      +              A0pp(iii-1,jjj,kkk) * p(+1,+1,-1);
-    ap(0,0,0) =
-                     Ammp(iii,jjj,kkk) * p(+1,-1,-1)
-      +              Am0p(iii,jjj,kkk) * p(+1, 0,-1)
-      +              Ampp(iii,jjj,kkk) * p(+1,+1,-1);
-    ap(-1,1,0) =
-                     Ammp(iii-1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0mp(iii-1,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii-1,jjj+1,kkk) * p( 0,+1,-1)
-      +              A00p(iii-1,jjj+1,kkk) * p(+1,+1,-1);
-    ap(0,1,0) =
-                     Ammp(iii,jjj+1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk) * p(+1,+1,-1);
-    ap(-1,-1,1) =
-                     Am00(iii-1,jjj-1,kkk+1) * p( 0,-1,-1)
-      +              A000(iii-1,jjj-1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii-1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii-1,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii-1,jjj-1,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii-1,jjj-1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii-1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii-1,jjj-1,kkk+1) * p(+1, 0, 0);
-    ap(0,-1,1) =
-                     Am00(iii,jjj-1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj-1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj-1,kkk+1) * p(+1, 0, 0);
-    ap(-1,0,1) =
-                     Amm0(iii-1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0m0(iii-1,jjj,kkk+1) * p(+1,-1,-1)
-      +              Am00(iii-1,jjj,kkk+1) * p( 0, 0,-1)
-      +              A000(iii-1,jjj,kkk+1) * p(+1, 0,-1)
-      +              Amp0(iii-1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0p0(iii-1,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii-1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0mp(iii-1,jjj,kkk+1) * p(+1,-1, 0)
-      +              Am0p(iii-1,jjj,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii-1,jjj,kkk+1) * p(+1, 0, 0)
-      +              Ampp(iii-1,jjj,kkk+1) * p( 0,+1, 0)
-      +              A0pp(iii-1,jjj,kkk+1) * p(+1,+1, 0);
-    ap(0,0,1) =
-                     Amm0(iii,jjj,kkk+1) * p(+1,-1,-1)
-      +              Am00(iii,jjj,kkk+1) * p(+1, 0,-1)
-      +              Amp0(iii,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj,kkk+1) * p(+1,-1, 0)
-      +              Am0p(iii,jjj,kkk+1) * p(+1, 0, 0)
-      +              Ampp(iii,jjj,kkk+1) * p(+1,+1, 0);
-    ap(-1,1,1) =
-                     Amm0(iii-1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A0m0(iii-1,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii-1,jjj+1,kkk+1) * p( 0,+1,-1)
-      +              A000(iii-1,jjj+1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii-1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0mp(iii-1,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii-1,jjj+1,kkk+1) * p( 0,+1, 0)
-      +              A00p(iii-1,jjj+1,kkk+1) * p(+1,+1, 0);
-    ap(0,1,1) =
-                     Amm0(iii,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii,jjj+1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj+1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii,jjj+1,kkk+1) * p(+1,+1, 0);
-    cs2 = T(0.125) *
-      ( restrict_from_mm0_to(iii,jjj,kkk) * ap(-1,-1, 0)
-      + restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_mmp_to(iii,jjj,kkk) * ap(-1,-1,+1)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1));
-
-    csten(i,j,k,ist_p0p) = T(0.5)*(cs1+cs2);
-
-    // csten(i,j,k,ist_0pp)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii-1,jjj+1,kkk+1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii  ,jjj+1,kkk+1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii+1,jjj+1,kkk+1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii-1,jjj+2,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii  ,jjj+2,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii+1,jjj+2,kkk+1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii-1,jjj+1,kkk+2);
-    p( 0,-1, 0) = interp_from_0p0_to(iii  ,jjj+1,kkk+2);
-    p(+1,-1, 0) = interp_from_mp0_to(iii+1,jjj+1,kkk+2);
-    p(-1, 0, 0) = interp_from_p00_to(iii-1,jjj+2,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii+1,jjj+2,kkk+2);
-    ap(-1,0,0) =
-                     A0pp(iii-1,jjj,kkk) * p(-1,-1,-1)
-      +              Appp(iii-1,jjj,kkk) * p( 0,-1,-1);
-    ap(0,0,0) =
-                     Ampp(iii,jjj,kkk) * p(-1,-1,-1)
-      +              A0pp(iii,jjj,kkk) * p( 0,-1,-1)
-      +              Appp(iii,jjj,kkk) * p(+1,-1,-1);
-    ap(1,0,0) =
-                     Ampp(iii+1,jjj,kkk) * p( 0,-1,-1)
-      +              A0pp(iii+1,jjj,kkk) * p(+1,-1,-1);
-    ap(-1,1,0) =
-                     A00p(iii-1,jjj+1,kkk) * p(-1,-1,-1)
-      +              Ap0p(iii-1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A0pp(iii-1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Appp(iii-1,jjj+1,kkk) * p( 0, 0,-1);
-    ap(0,1,0) =
-                     Am0p(iii,jjj+1,kkk) * p(-1,-1,-1)
-      +              A00p(iii,jjj+1,kkk) * p( 0,-1,-1)
-      +              Ap0p(iii,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii,jjj+1,kkk) * p(-1, 0,-1)
-      +              A0pp(iii,jjj+1,kkk) * p( 0, 0,-1)
-      +              Appp(iii,jjj+1,kkk) * p(+1, 0,-1);
-    ap(1,1,0) =
-                     Am0p(iii+1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A00p(iii+1,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii+1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0pp(iii+1,jjj+1,kkk) * p(+1, 0,-1);
-    ap(-1,0,1) =
-                     A0p0(iii-1,jjj,kkk+1) * p(-1,-1,-1)
-      +              App0(iii-1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0pp(iii-1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Appp(iii-1,jjj,kkk+1) * p( 0,-1, 0);
-    ap(0,0,1) =
-                     Amp0(iii,jjj,kkk+1) * p(-1,-1,-1)
-      +              A0p0(iii,jjj,kkk+1) * p( 0,-1,-1)
-      +              App0(iii,jjj,kkk+1) * p(+1,-1,-1)
-      +              Ampp(iii,jjj,kkk+1) * p(-1,-1, 0)
-      +              A0pp(iii,jjj,kkk+1) * p( 0,-1, 0)
-      +              Appp(iii,jjj,kkk+1) * p(+1,-1, 0);
-    ap(1,0,1) =
-                     Amp0(iii+1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj,kkk+1) * p(+1,-1,-1)
-      +              Ampp(iii+1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj,kkk+1) * p(+1,-1, 0);
-    ap(-1,1,1) =
-                     A000(iii-1,jjj+1,kkk+1) * p(-1,-1,-1)
-      +              Ap00(iii-1,jjj+1,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              App0(iii-1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Ap0p(iii-1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Appp(iii-1,jjj+1,kkk+1) * p( 0, 0, 0);
-    ap(0,1,1) =
-                     Am00(iii,jjj+1,kkk+1) * p(-1,-1,-1)
-      +              A000(iii,jjj+1,kkk+1) * p( 0,-1,-1)
-      +              Ap00(iii,jjj+1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              A0p0(iii,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              App0(iii,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              A00p(iii,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              Ap0p(iii,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              A0pp(iii,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              Appp(iii,jjj+1,kkk+1) * p(+1, 0, 0);
-    ap(1,1,1) =
-                     Am00(iii+1,jjj+1,kkk+1) * p( 0,-1,-1)
-      +              A000(iii+1,jjj+1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii+1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii+1,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii+1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii+1,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii+1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii+1,jjj+1,kkk+1) * p(+1, 0, 0);
-    cs1 = T(0.125) *
-      ( restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // alternative: csten(i,j+1,k,ist_0mp)
-    iii = ii;
-    jjj = jj+2;
-    kkk = kk;
-    p(-1, 0,-1) = interp_from_p0p_to(iii-1,jjj-2,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii  ,jjj-2,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii+1,jjj-2,kkk+1);
-    p(-1,+1,-1) = interp_from_pmp_to(iii-1,jjj-1,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii  ,jjj-1,kkk+1);
-    p(+1,+1,-1) = interp_from_mmp_to(iii+1,jjj-1,kkk+1);
-    p(-1, 0, 0) = interp_from_p00_to(iii-1,jjj-2,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii+1,jjj-2,kkk+2);
-    p(-1,+1, 0) = interp_from_pm0_to(iii-1,jjj-1,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii  ,jjj-1,kkk+2);
-    p(+1,+1, 0) = interp_from_mm0_to(iii+1,jjj-1,kkk+2);
-    ap(-1,-1,0) =
-                     A0mp(iii-1,jjj-1,kkk) * p(-1, 0,-1)
-      +              Apmp(iii-1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A00p(iii-1,jjj-1,kkk) * p(-1,+1,-1)
-      +              Ap0p(iii-1,jjj-1,kkk) * p( 0,+1,-1);
-    ap(0,-1,0) =
-                     Ammp(iii,jjj-1,kkk) * p(-1, 0,-1)
-      +              A0mp(iii,jjj-1,kkk) * p( 0, 0,-1)
-      +              Apmp(iii,jjj-1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii,jjj-1,kkk) * p(-1,+1,-1)
-      +              A00p(iii,jjj-1,kkk) * p( 0,+1,-1)
-      +              Ap0p(iii,jjj-1,kkk) * p(+1,+1,-1);
-    ap(1,-1,0) =
-                     Ammp(iii+1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A0mp(iii+1,jjj-1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii+1,jjj-1,kkk) * p( 0,+1,-1)
-      +              A00p(iii+1,jjj-1,kkk) * p(+1,+1,-1);
-    ap(-1,0,0) =
-                     A0mp(iii-1,jjj,kkk) * p(-1,+1,-1)
-      +              Apmp(iii-1,jjj,kkk) * p( 0,+1,-1);
-    ap(0,0,0) =
-                     Ammp(iii,jjj,kkk) * p(-1,+1,-1)
-      +              A0mp(iii,jjj,kkk) * p( 0,+1,-1)
-      +              Apmp(iii,jjj,kkk) * p(+1,+1,-1);
-    ap(1,0,0) =
-                     Ammp(iii+1,jjj,kkk) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj,kkk) * p(+1,+1,-1);
-    ap(-1,-1,1) =
-                     A0m0(iii-1,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              Apm0(iii-1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A000(iii-1,jjj-1,kkk+1) * p(-1,+1,-1)
-      +              Ap00(iii-1,jjj-1,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii-1,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Apmp(iii-1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii-1,jjj-1,kkk+1) * p(-1,+1, 0)
-      +              Ap0p(iii-1,jjj-1,kkk+1) * p( 0,+1, 0);
-    ap(0,-1,1) =
-                     Amm0(iii,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              A0m0(iii,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              Apm0(iii,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii,jjj-1,kkk+1) * p(-1,+1,-1)
-      +              A000(iii,jjj-1,kkk+1) * p( 0,+1,-1)
-      +              Ap00(iii,jjj-1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              A0mp(iii,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              Apmp(iii,jjj-1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii,jjj-1,kkk+1) * p(-1,+1, 0)
-      +              A00p(iii,jjj-1,kkk+1) * p( 0,+1, 0)
-      +              Ap0p(iii,jjj-1,kkk+1) * p(+1,+1, 0);
-    ap(1,-1,1) =
-                     Amm0(iii+1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A0m0(iii+1,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii+1,jjj-1,kkk+1) * p( 0,+1,-1)
-      +              A000(iii+1,jjj-1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii+1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A0mp(iii+1,jjj-1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii+1,jjj-1,kkk+1) * p( 0,+1, 0)
-      +              A00p(iii+1,jjj-1,kkk+1) * p(+1,+1, 0);
-    ap(-1,0,1) =
-                     A0m0(iii-1,jjj,kkk+1) * p(-1,+1,-1)
-      +              Apm0(iii-1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii-1,jjj,kkk+1) * p(-1,+1, 0)
-      +              Apmp(iii-1,jjj,kkk+1) * p( 0,+1, 0);
-    ap(0,0,1) =
-                     Amm0(iii,jjj,kkk+1) * p(-1,+1,-1)
-      +              A0m0(iii,jjj,kkk+1) * p( 0,+1,-1)
-      +              Apm0(iii,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj,kkk+1) * p(-1,+1, 0)
-      +              A0mp(iii,jjj,kkk+1) * p( 0,+1, 0)
-      +              Apmp(iii,jjj,kkk+1) * p(+1,+1, 0);
-    ap(1,0,1) =
-                     Amm0(iii+1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0m0(iii+1,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii+1,jjj,kkk+1) * p( 0,+1, 0)
-      +              A0mp(iii+1,jjj,kkk+1) * p(+1,+1, 0);
-    cs2 = T(0.125) *
-      ( restrict_from_mm0_to(iii,jjj,kkk) * ap(-1,-1, 0)
-      + restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_pm0_to(iii,jjj,kkk) * ap(+1,-1, 0)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_mmp_to(iii,jjj,kkk) * ap(-1,-1,+1)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_pmp_to(iii,jjj,kkk) * ap(+1,-1,+1)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1));
-
-    csten(i,j,k,ist_0pp) = T(0.5)*(cs1+cs2);
-
-    // csten(i,j,k,ist_ppp)
-    iii = ii;
-    jjj = jj;
-    kkk = kk;
-    p(-1,-1,-1) = interp_from_ppp_to(iii+1,jjj+1,kkk+1);
-    p( 0,-1,-1) = interp_from_0pp_to(iii+2,jjj+1,kkk+1);
-    p(-1, 0,-1) = interp_from_p0p_to(iii+1,jjj+2,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii+2,jjj+2,kkk+1);
-    p(-1,-1, 0) = interp_from_pp0_to(iii+1,jjj+1,kkk+2);
-    p( 0,-1, 0) = interp_from_0p0_to(iii+2,jjj+1,kkk+2);
-    p(-1, 0, 0) = interp_from_p00_to(iii+1,jjj+2,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    ap(0,0,0) =
-                     Appp(iii,jjj,kkk) * p(-1,-1,-1);
-    ap(1,0,0) =
-                     A0pp(iii+1,jjj,kkk) * p(-1,-1,-1)
-      +              Appp(iii+1,jjj,kkk) * p( 0,-1,-1);
-    ap(0,1,0) =
-                     Ap0p(iii,jjj+1,kkk) * p(-1,-1,-1)
-      +              Appp(iii,jjj+1,kkk) * p(-1, 0,-1);
-    ap(1,1,0) =
-                     A00p(iii+1,jjj+1,kkk) * p(-1,-1,-1)
-      +              Ap0p(iii+1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A0pp(iii+1,jjj+1,kkk) * p(-1, 0,-1)
-      +              Appp(iii+1,jjj+1,kkk) * p( 0, 0,-1);
-    ap(0,0,1) =
-                     App0(iii,jjj,kkk+1) * p(-1,-1,-1)
-      +              Appp(iii,jjj,kkk+1) * p(-1,-1, 0);
-    ap(1,0,1) =
-                     A0p0(iii+1,jjj,kkk+1) * p(-1,-1,-1)
-      +              App0(iii+1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0pp(iii+1,jjj,kkk+1) * p(-1,-1, 0)
-      +              Appp(iii+1,jjj,kkk+1) * p( 0,-1, 0);
-    ap(0,1,1) =
-                     Ap00(iii,jjj+1,kkk+1) * p(-1,-1,-1)
-      +              App0(iii,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Appp(iii,jjj+1,kkk+1) * p(-1, 0, 0);
-    ap(1,1,1) =
-                     A000(iii+1,jjj+1,kkk+1) * p(-1,-1,-1)
-      +              Ap00(iii+1,jjj+1,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii+1,jjj+1,kkk+1) * p(-1, 0,-1)
-      +              App0(iii+1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj+1,kkk+1) * p(-1,-1, 0)
-      +              Ap0p(iii+1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii+1,jjj+1,kkk+1) * p(-1, 0, 0)
-      +              Appp(iii+1,jjj+1,kkk+1) * p( 0, 0, 0);
-    cs1 = T(0.125) *
-      ( restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_pp0_to(iii,jjj,kkk) * ap(+1,+1, 0)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1)
-      + restrict_from_ppp_to(iii,jjj,kkk) * ap(+1,+1,+1));
-
-    // alternative: csten(i+1,j,k,ist_mpp)
-    iii = ii+2;
-    jjj = jj;
-    kkk = kk;
-    p( 0,-1,-1) = interp_from_0pp_to(iii-2,jjj+1,kkk+1);
-    p(+1,-1,-1) = interp_from_mpp_to(iii-1,jjj+1,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii-2,jjj+2,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii-1,jjj+2,kkk+1);
-    p( 0,-1, 0) = interp_from_0p0_to(iii-2,jjj+1,kkk+2);
-    p(+1,-1, 0) = interp_from_mp0_to(iii-1,jjj+1,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii-1,jjj+2,kkk+2);
-    ap(-1,0,0) =
-                     Ampp(iii-1,jjj,kkk) * p( 0,-1,-1)
-      +              A0pp(iii-1,jjj,kkk) * p(+1,-1,-1);
-    ap(0,0,0) =
-                     Ampp(iii,jjj,kkk) * p(+1,-1,-1);
-    ap(-1,1,0) =
-                     Am0p(iii-1,jjj+1,kkk) * p( 0,-1,-1)
-      +              A00p(iii-1,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii-1,jjj+1,kkk) * p( 0, 0,-1)
-      +              A0pp(iii-1,jjj+1,kkk) * p(+1, 0,-1);
-    ap(0,1,0) =
-                     Am0p(iii,jjj+1,kkk) * p(+1,-1,-1)
-      +              Ampp(iii,jjj+1,kkk) * p(+1, 0,-1);
-    ap(-1,0,1) =
-                     Amp0(iii-1,jjj,kkk+1) * p( 0,-1,-1)
-      +              A0p0(iii-1,jjj,kkk+1) * p(+1,-1,-1)
-      +              Ampp(iii-1,jjj,kkk+1) * p( 0,-1, 0)
-      +              A0pp(iii-1,jjj,kkk+1) * p(+1,-1, 0);
-    ap(0,0,1) =
-                     Amp0(iii,jjj,kkk+1) * p(+1,-1,-1)
-      +              Ampp(iii,jjj,kkk+1) * p(+1,-1, 0);
-    ap(-1,1,1) =
-                     Am00(iii-1,jjj+1,kkk+1) * p( 0,-1,-1)
-      +              A000(iii-1,jjj+1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii-1,jjj+1,kkk+1) * p( 0, 0,-1)
-      +              A0p0(iii-1,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii-1,jjj+1,kkk+1) * p( 0,-1, 0)
-      +              A00p(iii-1,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii-1,jjj+1,kkk+1) * p( 0, 0, 0)
-      +              A0pp(iii-1,jjj+1,kkk+1) * p(+1, 0, 0);
-    ap(0,1,1) =
-                     Am00(iii,jjj+1,kkk+1) * p(+1,-1,-1)
-      +              Amp0(iii,jjj+1,kkk+1) * p(+1, 0,-1)
-      +              Am0p(iii,jjj+1,kkk+1) * p(+1,-1, 0)
-      +              Ampp(iii,jjj+1,kkk+1) * p(+1, 0, 0);
-    cs2 = T(0.125) *
-      ( restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_mp0_to(iii,jjj,kkk) * ap(-1,+1, 0)
-      + restrict_from_0p0_to(iii,jjj,kkk) * ap( 0,+1, 0)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_mpp_to(iii,jjj,kkk) * ap(-1,+1,+1)
-      + restrict_from_0pp_to(iii,jjj,kkk) * ap( 0,+1,+1));
-
-    // alternative: csten(i,j+1,k,ist_pmp)
-    iii = ii;
-    jjj = jj+2;
-    kkk = kk;
-    p(-1, 0,-1) = interp_from_p0p_to(iii+1,jjj-2,kkk+1);
-    p( 0, 0,-1) = interp_from_00p_to(iii+2,jjj-2,kkk+1);
-    p(-1,+1,-1) = interp_from_pmp_to(iii+1,jjj-1,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii+2,jjj-1,kkk+1);
-    p(-1, 0, 0) = interp_from_p00_to(iii+1,jjj-2,kkk+2);
-    p( 0, 0, 0) = T(1.);
-    p(-1,+1, 0) = interp_from_pm0_to(iii+1,jjj-1,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii+2,jjj-1,kkk+2);
-    ap(0,-1,0) =
-                     Apmp(iii,jjj-1,kkk) * p(-1, 0,-1)
-      +              Ap0p(iii,jjj-1,kkk) * p(-1,+1,-1);
-    ap(1,-1,0) =
-                     A0mp(iii+1,jjj-1,kkk) * p(-1, 0,-1)
-      +              Apmp(iii+1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A00p(iii+1,jjj-1,kkk) * p(-1,+1,-1)
-      +              Ap0p(iii+1,jjj-1,kkk) * p( 0,+1,-1);
-    ap(0,0,0) =
-                     Apmp(iii,jjj,kkk) * p(-1,+1,-1);
-    ap(1,0,0) =
-                     A0mp(iii+1,jjj,kkk) * p(-1,+1,-1)
-      +              Apmp(iii+1,jjj,kkk) * p( 0,+1,-1);
-    ap(0,-1,1) =
-                     Apm0(iii,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              Ap00(iii,jjj-1,kkk+1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Ap0p(iii,jjj-1,kkk+1) * p(-1,+1, 0);
-    ap(1,-1,1) =
-                     A0m0(iii+1,jjj-1,kkk+1) * p(-1, 0,-1)
-      +              Apm0(iii+1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A000(iii+1,jjj-1,kkk+1) * p(-1,+1,-1)
-      +              Ap00(iii+1,jjj-1,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj-1,kkk+1) * p(-1, 0, 0)
-      +              Apmp(iii+1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A00p(iii+1,jjj-1,kkk+1) * p(-1,+1, 0)
-      +              Ap0p(iii+1,jjj-1,kkk+1) * p( 0,+1, 0);
-    ap(0,0,1) =
-                     Apm0(iii,jjj,kkk+1) * p(-1,+1,-1)
-      +              Apmp(iii,jjj,kkk+1) * p(-1,+1, 0);
-    ap(1,0,1) =
-                     A0m0(iii+1,jjj,kkk+1) * p(-1,+1,-1)
-      +              Apm0(iii+1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0mp(iii+1,jjj,kkk+1) * p(-1,+1, 0)
-      +              Apmp(iii+1,jjj,kkk+1) * p( 0,+1, 0);
-    cs3 = T(0.125) *
-      ( restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_pm0_to(iii,jjj,kkk) * ap(+1,-1, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_p00_to(iii,jjj,kkk) * ap(+1, 0, 0)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_pmp_to(iii,jjj,kkk) * ap(+1,-1,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1)
-      + restrict_from_p0p_to(iii,jjj,kkk) * ap(+1, 0,+1));
-
-    // alternative: csten(i+1,j+1,k,ist_mmp)
-    iii = ii+2;
-    jjj = jj+2;
-    kkk = kk;
-    p( 0, 0,-1) = interp_from_00p_to(iii-2,jjj-2,kkk+1);
-    p(+1, 0,-1) = interp_from_m0p_to(iii-1,jjj-2,kkk+1);
-    p( 0,+1,-1) = interp_from_0mp_to(iii-2,jjj-1,kkk+1);
-    p(+1,+1,-1) = interp_from_mmp_to(iii-1,jjj-1,kkk+1);
-    p( 0, 0, 0) = T(1.);
-    p(+1, 0, 0) = interp_from_m00_to(iii-1,jjj-2,kkk+2);
-    p( 0,+1, 0) = interp_from_0m0_to(iii-2,jjj-1,kkk+2);
-    p(+1,+1, 0) = interp_from_mm0_to(iii-1,jjj-1,kkk+2);
-    ap(-1,-1,0) =
-                     Ammp(iii-1,jjj-1,kkk) * p( 0, 0,-1)
-      +              A0mp(iii-1,jjj-1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii-1,jjj-1,kkk) * p( 0,+1,-1)
-      +              A00p(iii-1,jjj-1,kkk) * p(+1,+1,-1);
-    ap(0,-1,0) =
-                     Ammp(iii,jjj-1,kkk) * p(+1, 0,-1)
-      +              Am0p(iii,jjj-1,kkk) * p(+1,+1,-1);
-    ap(-1,0,0) =
-                     Ammp(iii-1,jjj,kkk) * p( 0,+1,-1)
-      +              A0mp(iii-1,jjj,kkk) * p(+1,+1,-1);
-    ap(0,0,0) =
-                     Ammp(iii,jjj,kkk) * p(+1,+1,-1);
-    ap(-1,-1,1) =
-                     Amm0(iii-1,jjj-1,kkk+1) * p( 0, 0,-1)
-      +              A0m0(iii-1,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii-1,jjj-1,kkk+1) * p( 0,+1,-1)
-      +              A000(iii-1,jjj-1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii-1,jjj-1,kkk+1) * p( 0, 0, 0)
-      +              A0mp(iii-1,jjj-1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii-1,jjj-1,kkk+1) * p( 0,+1, 0)
-      +              A00p(iii-1,jjj-1,kkk+1) * p(+1,+1, 0);
-    ap(0,-1,1) =
-                     Amm0(iii,jjj-1,kkk+1) * p(+1, 0,-1)
-      +              Am00(iii,jjj-1,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj-1,kkk+1) * p(+1, 0, 0)
-      +              Am0p(iii,jjj-1,kkk+1) * p(+1,+1, 0);
-    ap(-1,0,1) =
-                     Amm0(iii-1,jjj,kkk+1) * p( 0,+1,-1)
-      +              A0m0(iii-1,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii-1,jjj,kkk+1) * p( 0,+1, 0)
-      +              A0mp(iii-1,jjj,kkk+1) * p(+1,+1, 0);
-    ap(0,0,1) =
-                     Amm0(iii,jjj,kkk+1) * p(+1,+1,-1)
-      +              Ammp(iii,jjj,kkk+1) * p(+1,+1, 0);
-    cs4 = T(0.125) *
-      ( restrict_from_mm0_to(iii,jjj,kkk) * ap(-1,-1, 0)
-      + restrict_from_0m0_to(iii,jjj,kkk) * ap( 0,-1, 0)
-      + restrict_from_m00_to(iii,jjj,kkk) * ap(-1, 0, 0)
-      + restrict_from_000_to(iii,jjj,kkk) * ap( 0, 0, 0)
-      + restrict_from_mmp_to(iii,jjj,kkk) * ap(-1,-1,+1)
-      + restrict_from_0mp_to(iii,jjj,kkk) * ap( 0,-1,+1)
-      + restrict_from_m0p_to(iii,jjj,kkk) * ap(-1, 0,+1)
-      + restrict_from_00p_to(iii,jjj,kkk) * ap( 0, 0,+1));
-
-    csten(i,j,k,ist_ppp) = T(0.25)*(cs1+cs2+cs3+cs4);
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-T mlndlap_adotx_sten_doit (int i, int j, int k, Array4<T const> const& x,
+T mlndlap_adotx_sten_compact (int i, int j, int k, Array4<T const> const& x,
                               Array4<std::type_identity_t<T> const> const& sten) noexcept
 {
     using namespace nodelap_detail;
@@ -5098,893 +2466,6 @@ T mlndlap_adotx_sten_doit (int i, int j, int k, Array4<T const> const& x,
         +      x(i+1,j-1,k+1) * sten(i  ,j-1,k  ,ist_ppp)
         +      x(i-1,j+1,k+1) * sten(i-1,j  ,k  ,ist_ppp)
         +      x(i+1,j+1,k+1) * sten(i  ,j  ,k  ,ist_ppp);
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-T mlndlap_adotx_sten (int i, int j, int k, Array4<T const> const& x,
-                         Array4<std::type_identity_t<T> const> const& sten, Array4<int const> const& msk) noexcept
-{
-    if (msk(i,j,k)) {
-        return T(0.0);
-    } else {
-        return mlndlap_adotx_sten_doit(i,j,k,x,sten);
-    }
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_gauss_seidel_sten (int i, int j, int k, Array4<T> const& sol,
-                                Array4<std::type_identity_t<T> const> const& rhs,
-                                Array4<std::type_identity_t<T> const> const& sten,
-                                Array4<int const> const& msk) noexcept
-{
-    using namespace nodelap_detail;
-
-    if (msk(i,j,k)) {
-        sol(i,j,k) = T(0.0);
-    } else if (sten(i,j,k,ist_000) != T(0.0)) {
-        T Ax = mlndlap_adotx_sten_doit<T>(i,j,k,sol,sten);
-        sol(i,j,k) += (rhs(i,j,k) - Ax) / sten(i,j,k,ist_000);
-    }
-}
-
-template <typename T>
-inline
-void mlndlap_gauss_seidel_sten (Box const& bx, Array4<T> const& sol,
-                                Array4<std::type_identity_t<T> const> const& rhs,
-                                Array4<std::type_identity_t<T> const> const& sten,
-                                Array4<int const> const& msk) noexcept
-{
-    AMREX_LOOP_3D(bx, i, j, k,
-    {
-        mlndlap_gauss_seidel_sten(i,j,k,sol,rhs,sten,msk);
-    });
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_interpadd_rap (int i, int j, int k, Array4<T> const& fine,
-                            Array4<std::type_identity_t<T> const> const& crse, Array4<std::type_identity_t<T> const> const& sten,
-                            Array4<int const> const& msk) noexcept
-{
-    using namespace nodelap_detail;
-
-    if (!msk(i,j,k) && sten(i,j,k,ist_000) != T(0.0)) {
-        int ic = amrex::coarsen(i,2);
-        int jc = amrex::coarsen(j,2);
-        int kc = amrex::coarsen(k,2);
-        bool ieven = ic*2 == i;
-        bool jeven = jc*2 == j;
-        bool keven = kc*2 == k;
-        T fv;
-        if (ieven && jeven && keven) {
-            fv = crse(ic,jc,kc);
-        } else if (ieven && jeven) {
-            T w1 = std::abs(sten(i,j,k-1,ist_00p));
-            T w2 = std::abs(sten(i,j,k  ,ist_00p));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
-                fv = T(0.5)*(crse(ic,jc,kc)+crse(ic,jc,kc+1));
-            } else {
-                fv = (w1*crse(ic,jc,kc) + w2*crse(ic,jc,kc+1)) / (w1+w2);
-            }
-        } else if (ieven && keven) {
-            T w1 = std::abs(sten(i,j-1,k,ist_0p0));
-            T w2 = std::abs(sten(i,j  ,k,ist_0p0));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
-                fv = T(0.5)*(crse(ic,jc,kc)+crse(ic,jc+1,kc));
-            } else {
-                fv = (w1*crse(ic,jc,kc) + w2*crse(ic,jc+1,kc)) / (w1+w2);
-            }
-        } else if (jeven && keven) {
-            T w1 = std::abs(sten(i-1,j,k,ist_p00));
-            T w2 = std::abs(sten(i  ,j,k,ist_p00));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
-                fv = T(0.5)*(crse(ic,jc,kc)+crse(ic+1,jc,kc));
-            } else {
-                fv = (w1*crse(ic,jc,kc) + w2*crse(ic+1,jc,kc)) / (w1+w2);
-            }
-        } else if (ieven) {
-            T w1m = std::abs(sten(i,j-1,k,ist_0p0)) / (std::abs(sten(i,j-1,k-1,ist_0pp))
-                                                         +std::abs(sten(i,j-1,k  ,ist_0pp)) + eps_v<T>);
-            T w1p = std::abs(sten(i,j  ,k,ist_0p0)) / (std::abs(sten(i,j  ,k-1,ist_0pp))
-                                                         +std::abs(sten(i,j  ,k  ,ist_0pp)) + eps_v<T>);
-            T w2m = std::abs(sten(i,j,k-1,ist_00p)) / (std::abs(sten(i,j-1,k-1,ist_0pp))
-                                                         +std::abs(sten(i,j  ,k-1,ist_0pp)) + eps_v<T>);
-            T w2p = std::abs(sten(i,j,k  ,ist_00p)) / (std::abs(sten(i,j-1,k  ,ist_0pp))
-                                                         +std::abs(sten(i,j  ,k  ,ist_0pp)) + eps_v<T>);
-            T wmm = std::abs(sten(i,j-1,k-1,ist_0pp)) * (T(1.0) + w1m + w2m);
-            T wpm = std::abs(sten(i,j  ,k-1,ist_0pp)) * (T(1.0) + w1p + w2m);
-            T wmp = std::abs(sten(i,j-1,k  ,ist_0pp)) * (T(1.0) + w1m + w2p);
-            T wpp = std::abs(sten(i,j  ,k  ,ist_0pp)) * (T(1.0) + w1p + w2p);
-            fv = (wmm*crse(ic,jc,kc) + wpm*crse(ic,jc+1,kc)
-                  + wmp*crse(ic,jc,kc+1) + wpp*crse(ic,jc+1,kc+1))
-                / (wmm+wpm+wmp+wpp+eps_v<T>);
-        } else if (jeven) {
-            T w1m = std::abs(sten(i-1,j,k,ist_p00)) / (std::abs(sten(i-1,j,k-1,ist_p0p))
-                                                         +std::abs(sten(i-1,j,k  ,ist_p0p)) + eps_v<T>);
-            T w1p = std::abs(sten(i  ,j,k,ist_p00)) / (std::abs(sten(i  ,j,k-1,ist_p0p))
-                                                         +std::abs(sten(i  ,j,k  ,ist_p0p)) + eps_v<T>);
-            T w2m = std::abs(sten(i,j,k-1,ist_00p)) / (std::abs(sten(i-1,j,k-1,ist_p0p))
-                                                         +std::abs(sten(i  ,j,k-1,ist_p0p)) + eps_v<T>);
-            T w2p = std::abs(sten(i,j,k  ,ist_00p)) / (std::abs(sten(i-1,j,k  ,ist_p0p))
-                                                         +std::abs(sten(i  ,j,k  ,ist_p0p)) + eps_v<T>);
-            T wmm = std::abs(sten(i-1,j,k-1,ist_p0p)) * (T(1.0) + w1m + w2m);
-            T wpm = std::abs(sten(i  ,j,k-1,ist_p0p)) * (T(1.0) + w1p + w2m);
-            T wmp = std::abs(sten(i-1,j,k  ,ist_p0p)) * (T(1.0) + w1m + w2p);
-            T wpp = std::abs(sten(i  ,j,k  ,ist_p0p)) * (T(1.0) + w1p + w2p);
-            fv = (wmm*crse(ic,jc,kc) + wpm*crse(ic+1,jc,kc)
-                  + wmp*crse(ic,jc,kc+1) + wpp*crse(ic+1,jc,kc+1))
-                / (wmm+wpm+wmp+wpp+eps_v<T>);
-        } else if (keven) {
-            T w1m = std::abs(sten(i-1,j,k,ist_p00)) / (std::abs(sten(i-1,j-1,k,ist_pp0))
-                                                         +std::abs(sten(i-1,j  ,k,ist_pp0)) + eps_v<T>);
-            T w1p = std::abs(sten(i  ,j,k,ist_p00)) / (std::abs(sten(i  ,j-1,k,ist_pp0))
-                                                         +std::abs(sten(i  ,j  ,k,ist_pp0)) + eps_v<T>);
-            T w2m = std::abs(sten(i,j-1,k,ist_0p0)) / (std::abs(sten(i-1,j-1,k,ist_pp0))
-                                                         +std::abs(sten(i  ,j-1,k,ist_pp0)) + eps_v<T>);
-            T w2p = std::abs(sten(i,j  ,k,ist_0p0)) / (std::abs(sten(i-1,j  ,k,ist_pp0))
-                                                         +std::abs(sten(i  ,j  ,k,ist_pp0)) + eps_v<T>);
-            T wmm = std::abs(sten(i-1,j-1,k,ist_pp0)) * (T(1.0) + w1m + w2m);
-            T wpm = std::abs(sten(i  ,j-1,k,ist_pp0)) * (T(1.0) + w1p + w2m);
-            T wmp = std::abs(sten(i-1,j  ,k,ist_pp0)) * (T(1.0) + w1m + w2p);
-            T wpp = std::abs(sten(i  ,j  ,k,ist_pp0)) * (T(1.0) + w1p + w2p);
-            fv = (wmm*crse(ic,jc,kc) + wpm*crse(ic+1,jc,kc)
-                  + wmp*crse(ic,jc+1,kc) + wpp*crse(ic+1,jc+1,kc))
-                / (wmm+wpm+wmp+wpp+eps_v<T>);
-        } else {
-            T wmmm = T(1.0);
-            T wpmm = T(1.0);
-            T wmpm = T(1.0);
-            T wppm = T(1.0);
-            T wmmp = T(1.0);
-            T wpmp = T(1.0);
-            T wmpp = T(1.0);
-            T wppp = T(1.0);
-
-            T wtmp = std::abs(sten(i-1,j,k,ist_p00)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i-1,j  ,k-1,ist_ppp))
-                + std::abs(sten(i-1,j-1,k  ,ist_ppp))
-                + std::abs(sten(i-1,j  ,k  ,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wmpm += wtmp;
-            wmmp += wtmp;
-            wmpp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_p00)) /
-                ( std::abs(sten(i,j-1,k-1,ist_ppp))
-                + std::abs(sten(i,j  ,k-1,ist_ppp))
-                + std::abs(sten(i,j-1,k  ,ist_ppp))
-                + std::abs(sten(i,j  ,k  ,ist_ppp)) + eps_v<T>);
-            wpmm += wtmp;
-            wppm += wtmp;
-            wpmp += wtmp;
-            wppp += wtmp;
-
-            wtmp = std::abs(sten(i,j-1,k,ist_0p0)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i  ,j-1,k-1,ist_ppp))
-                + std::abs(sten(i-1,j-1,k  ,ist_ppp))
-                + std::abs(sten(i  ,j-1,k  ,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wpmm += wtmp;
-            wmmp += wtmp;
-            wpmp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_0p0)) /
-                ( std::abs(sten(i-1,j,k-1,ist_ppp))
-                + std::abs(sten(i  ,j,k-1,ist_ppp))
-                + std::abs(sten(i-1,j,k  ,ist_ppp))
-                + std::abs(sten(i  ,j,k  ,ist_ppp)) + eps_v<T>);
-            wmpm += wtmp;
-            wppm += wtmp;
-            wmpp += wtmp;
-            wppp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k-1,ist_00p)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i  ,j-1,k-1,ist_ppp))
-                + std::abs(sten(i-1,j  ,k-1,ist_ppp))
-                + std::abs(sten(i  ,j  ,k-1,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wpmm += wtmp;
-            wmpm += wtmp;
-            wppm += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_00p)) /
-                ( std::abs(sten(i-1,j-1,k,ist_ppp))
-                + std::abs(sten(i  ,j-1,k,ist_ppp))
-                + std::abs(sten(i-1,j  ,k,ist_ppp))
-                + std::abs(sten(i  ,j  ,k,ist_ppp)) + eps_v<T>);
-            wmmp += wtmp;
-            wpmp += wtmp;
-            wmpp += wtmp;
-            wppp += wtmp;
-
-            wtmp = std::abs(sten(i-1,j-1,k,ist_pp0)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i-1,j-1,k  ,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wmmp += wtmp;
-
-            wtmp = std::abs(sten(i,j-1,k,ist_pp0)) /
-                ( std::abs(sten(i,j-1,k-1,ist_ppp))
-                + std::abs(sten(i,j-1,k  ,ist_ppp)) + eps_v<T>);
-            wpmm += wtmp;
-            wpmp += wtmp;
-
-            wtmp = std::abs(sten(i-1,j,k,ist_pp0)) /
-                ( std::abs(sten(i-1,j,k-1,ist_ppp))
-                + std::abs(sten(i-1,j,k  ,ist_ppp)) + eps_v<T>);
-            wmpm += wtmp;
-            wmpp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_pp0)) /
-                ( std::abs(sten(i,j,k-1,ist_ppp))
-                + std::abs(sten(i,j,k  ,ist_ppp)) + eps_v<T>);
-            wppm += wtmp;
-            wppp += wtmp;
-
-            wtmp = std::abs(sten(i-1,j,k-1,ist_p0p)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i-1,j  ,k-1,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wmpm += wtmp;
-
-            wtmp = std::abs(sten(i,j,k-1,ist_p0p)) /
-                ( std::abs(sten(i,j-1,k-1,ist_ppp))
-                + std::abs(sten(i,j  ,k-1,ist_ppp)) + eps_v<T>);
-            wpmm += wtmp;
-            wppm += wtmp;
-
-            wtmp = std::abs(sten(i-1,j,k,ist_p0p)) /
-                ( std::abs(sten(i-1,j-1,k,ist_ppp))
-                + std::abs(sten(i-1,j  ,k,ist_ppp)) + eps_v<T>);
-            wmmp += wtmp;
-            wmpp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_p0p)) /
-                ( std::abs(sten(i,j-1,k,ist_ppp))
-                + std::abs(sten(i,j  ,k,ist_ppp)) + eps_v<T>);
-            wpmp += wtmp;
-            wppp += wtmp;
-
-            wtmp = std::abs(sten(i,j-1,k-1,ist_0pp)) /
-                ( std::abs(sten(i-1,j-1,k-1,ist_ppp))
-                + std::abs(sten(i  ,j-1,k-1,ist_ppp)) + eps_v<T>);
-            wmmm += wtmp;
-            wpmm += wtmp;
-
-            wtmp = std::abs(sten(i,j,k-1,ist_0pp)) /
-                ( std::abs(sten(i-1,j,k-1,ist_ppp))
-                + std::abs(sten(i  ,j,k-1,ist_ppp)) + eps_v<T>);
-            wmpm += wtmp;
-            wppm += wtmp;
-
-            wtmp = std::abs(sten(i,j-1,k,ist_0pp)) /
-                ( std::abs(sten(i-1,j-1,k,ist_ppp))
-                + std::abs(sten(i  ,j-1,k,ist_ppp)) + eps_v<T>);
-            wmmp += wtmp;
-            wpmp += wtmp;
-
-            wtmp = std::abs(sten(i,j,k,ist_0pp)) /
-                ( std::abs(sten(i-1,j,k,ist_ppp))
-                + std::abs(sten(i  ,j,k,ist_ppp)) + eps_v<T>);
-            wmpp += wtmp;
-            wppp += wtmp;
-
-            wmmm *= std::abs(sten(i-1,j-1,k-1,ist_ppp));
-            wpmm *= std::abs(sten(i  ,j-1,k-1,ist_ppp));
-            wmpm *= std::abs(sten(i-1,j  ,k-1,ist_ppp));
-            wppm *= std::abs(sten(i  ,j  ,k-1,ist_ppp));
-            wmmp *= std::abs(sten(i-1,j-1,k  ,ist_ppp));
-            wpmp *= std::abs(sten(i  ,j-1,k  ,ist_ppp));
-            wmpp *= std::abs(sten(i-1,j  ,k  ,ist_ppp));
-            wppp *= std::abs(sten(i  ,j  ,k  ,ist_ppp));
-            fv = (wmmm*crse(ic,jc  ,kc  ) + wpmm*crse(ic+1,jc  ,kc  )
-                  + wmpm*crse(ic,jc+1,kc  ) + wppm*crse(ic+1,jc+1,kc  )
-                  + wmmp*crse(ic,jc  ,kc+1) + wpmp*crse(ic+1,jc  ,kc+1)
-                  + wmpp*crse(ic,jc+1,kc+1) + wppp*crse(ic+1,jc+1,kc+1))
-                / (wmmm + wpmm + wmpm + wppm + wmmp + wpmp + wmpp + wppp + eps_v<T>);
-        }
-
-        fine(i,j,k) += fv;
-    }
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
-                              Array4<std::type_identity_t<T> const> const& fine, Array4<std::type_identity_t<T> const> const& sten,
-                              Array4<int const> const& msk) noexcept
-{
-    using namespace nodelap_detail;
-
-    int ii = i*2;
-    int jj = j*2;
-    int kk = k*2;
-    if (msk(ii,jj,kk)) {
-        crse(i,j,k) = T(0.0);
-    } else {
-
-        T cv = fine(ii,jj,kk);
-
-        // ************************************
-        // Adding fine(ii-1,jj,kk)
-        // ************************************
-
-        T sten_lo = std::abs(sten(ii-2,jj,kk,ist_p00));
-        T sten_hi = std::abs(sten(ii-1,jj,kk,ist_p00));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii-1,jj,kk);
-        } else {
-            cv += fine(ii-1,jj,kk) * sten_hi / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii+1,jj,kk)
-        // ************************************
-
-        sten_lo = std::abs(sten(ii  ,jj,kk,ist_p00));
-        sten_hi = std::abs(sten(ii+1,jj,kk,ist_p00));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii+1,jj,kk);
-        } else {
-            cv += fine(ii+1,jj,kk) * sten_lo / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii,jj-1,kk)
-        // ************************************
-
-        sten_lo = std::abs(sten(ii,jj-2,kk,ist_0p0));
-        sten_hi = std::abs(sten(ii,jj-1,kk,ist_0p0));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii,jj-1,kk);
-        } else {
-            cv += fine(ii,jj-1,kk) * sten_hi / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii,jj+1,kk)
-        // ************************************
-
-        sten_lo = std::abs(sten(ii,jj  ,kk,ist_0p0));
-        sten_hi = std::abs(sten(ii,jj+1,kk,ist_0p0));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii,jj+1,kk);
-        } else {
-            cv += fine(ii,jj+1,kk) * sten_lo / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii,jj,kk-1)
-        // ************************************
-
-        sten_lo = std::abs(sten(ii,jj,kk-2,ist_00p));
-        sten_hi = std::abs(sten(ii,jj,kk-1,ist_00p));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii,jj,kk-1);
-        } else {
-            cv += fine(ii,jj,kk-1)*sten_hi / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii,jj,kk+1)
-        // ************************************
-
-        sten_lo = std::abs(sten(ii,jj,kk  ,ist_00p));
-        sten_hi = std::abs(sten(ii,jj,kk+1,ist_00p));
-
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
-            cv += T(0.5)*fine(ii,jj,kk+1);
-        } else {
-            cv += fine(ii,jj,kk+1)*sten_lo  / (sten_lo + sten_hi);
-        }
-
-        // ************************************
-        // Adding fine(ii-1,jj-1,kk)
-        // ************************************
-
-        // keven
-        T w1m = std::abs(sten(ii-2,jj-1,kk,ist_p00))
-            / (    std::abs(sten(ii-2,jj-2,kk,ist_pp0))
-                  +std::abs(sten(ii-2,jj-1,kk,ist_pp0)) + eps_v<T>);
-        T w1p = std::abs(sten(ii-1,jj-1,kk,ist_p00))
-            / (    std::abs(sten(ii-1,jj-2,kk,ist_pp0))
-                  +std::abs(sten(ii-1,jj-1,kk,ist_pp0)) + eps_v<T>);
-        T w2m = std::abs(sten(ii-1,jj-2,kk,ist_0p0))
-            / (    std::abs(sten(ii-2,jj-2,kk,ist_pp0))
-                  +std::abs(sten(ii-1,jj-2,kk,ist_pp0)) + eps_v<T>);
-        T w2p = std::abs(sten(ii-1,jj-1,kk,ist_0p0))
-            / (    std::abs(sten(ii-2,jj-1,kk,ist_pp0))
-                  +std::abs(sten(ii-1,jj-1,kk,ist_pp0)) + eps_v<T>);
-        T wmm = std::abs(sten(ii-2,jj-2,kk,ist_pp0)) * (T(1.0) + w1m + w2m);
-        T wpm = std::abs(sten(ii-1,jj-2,kk,ist_pp0)) * (T(1.0) + w1p + w2m);
-        T wmp = std::abs(sten(ii-2,jj-1,kk,ist_pp0)) * (T(1.0) + w1m + w2p);
-        T wpp = std::abs(sten(ii-1,jj-1,kk,ist_pp0)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii-1,jj-1,kk)*wpp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii+1,jj-1,kk)
-        // ************************************
-
-        w1m = std::abs(sten(ii  ,jj-1,kk,ist_p00))
-           / (std::abs(sten(ii  ,jj-2,kk,ist_pp0))
-             +std::abs(sten(ii  ,jj-1,kk,ist_pp0)) + eps_v<T>);
-        w1p = std::abs(sten(ii+1,jj-1,kk,ist_p00))
-           / (std::abs(sten(ii+1,jj-2,kk,ist_pp0))
-             +std::abs(sten(ii+1,jj-1,kk,ist_pp0)) + eps_v<T>);
-        w2m = std::abs(sten(ii+1,jj-2,kk,ist_0p0))
-           / (std::abs(sten(ii  ,jj-2,kk,ist_pp0))
-             +std::abs(sten(ii+1,jj-2,kk,ist_pp0)) + eps_v<T>);
-        w2p = std::abs(sten(ii+1,jj-1,kk,ist_0p0))
-           / (std::abs(sten(ii  ,jj-1,kk,ist_pp0))
-             +std::abs(sten(ii+1,jj-1,kk,ist_pp0)) + eps_v<T>);
-        wmm = std::abs(sten(ii  ,jj-2,kk,ist_pp0)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii+1,jj-2,kk,ist_pp0)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii  ,jj-1,kk,ist_pp0)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii+1,jj-1,kk,ist_pp0)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii+1,jj-1,kk)*wmp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii-1,jj+1,kk)
-        // ************************************
-
-        w1m = std::abs(sten(ii-2,jj+1,kk,ist_p00))
-           / (std::abs(sten(ii-2,jj  ,kk,ist_pp0))
-             +std::abs(sten(ii-2,jj+1,kk,ist_pp0)) + eps_v<T>);
-        w1p = std::abs(sten(ii-1,jj+1,kk,ist_p00))
-           / (std::abs(sten(ii-1,jj  ,kk,ist_pp0))
-             +std::abs(sten(ii-1,jj+1,kk,ist_pp0)) + eps_v<T>);
-        w2m = std::abs(sten(ii-1,jj  ,kk,ist_0p0))
-           / (std::abs(sten(ii-2,jj  ,kk,ist_pp0))
-             +std::abs(sten(ii-1,jj  ,kk,ist_pp0)) + eps_v<T>);
-        w2p = std::abs(sten(ii-1,jj+1,kk,ist_0p0))
-           / (std::abs(sten(ii-2,jj+1,kk,ist_pp0))
-             +std::abs(sten(ii-1,jj+1,kk,ist_pp0)) + eps_v<T>);
-        wmm = std::abs(sten(ii-2,jj  ,kk,ist_pp0)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii-1,jj  ,kk,ist_pp0)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii-2,jj+1,kk,ist_pp0)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii-1,jj+1,kk,ist_pp0)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii-1,jj+1,kk)*wpm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii+1,jj+1,kk)
-        // ************************************
-
-        w1m = std::abs(sten(ii  ,jj+1,kk,ist_p00))
-           / (std::abs(sten(ii  ,jj+1,kk,ist_pp0))
-             +std::abs(sten(ii  ,jj  ,kk,ist_pp0)) + eps_v<T>);
-        w1p = std::abs(sten(ii+1,jj+1,kk,ist_p00))
-           / (std::abs(sten(ii+1,jj+1,kk,ist_pp0))
-             +std::abs(sten(ii+1,jj  ,kk,ist_pp0)) + eps_v<T>);
-        w2m = std::abs(sten(ii+1,jj  ,kk,ist_0p0))
-           / (std::abs(sten(ii+1,jj  ,kk,ist_pp0))
-             +std::abs(sten(ii  ,jj  ,kk,ist_pp0)) + eps_v<T>);
-        w2p = std::abs(sten(ii+1,jj+1,kk,ist_0p0))
-           / (std::abs(sten(ii+1,jj+1,kk,ist_pp0))
-             +std::abs(sten(ii  ,jj+1,kk,ist_pp0)) + eps_v<T>);
-        wmm = std::abs(sten(ii  ,jj  ,kk,ist_pp0)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii+1,jj  ,kk,ist_pp0)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii  ,jj+1,kk,ist_pp0)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii+1,jj+1,kk,ist_pp0)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii+1,jj+1,kk)*wmm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii-1,jj,kk-1)
-        // ************************************
-
-        // jeven
-        w1m = std::abs(sten(ii-2,jj,kk-1,ist_p00))
-           / (std::abs(sten(ii-2,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii-2,jj,kk-1,ist_p0p)) + eps_v<T>);
-        w1p = std::abs(sten(ii-1,jj,kk-1,ist_p00))
-           / (std::abs(sten(ii-1,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk-1,ist_p0p)) + eps_v<T>);
-        w2m = std::abs(sten(ii-1,jj,kk-2,ist_00p))
-           / (std::abs(sten(ii-2,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk-2,ist_p0p)) + eps_v<T>);
-        w2p = std::abs(sten(ii-1,jj,kk-1,ist_00p))
-           / (std::abs(sten(ii-2,jj,kk-1,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk-1,ist_p0p)) + eps_v<T>);
-        wmm = std::abs(sten(ii-2,jj,kk-2,ist_p0p)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii-1,jj,kk-2,ist_p0p)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii-2,jj,kk-1,ist_p0p)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii-1,jj,kk-1,ist_p0p)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii-1,jj,kk-1)*wpp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii+1,jj,kk-1)
-        // ************************************
-
-        w1m = std::abs(sten(ii  ,jj,kk-1,ist_p00))
-           / (std::abs(sten(ii  ,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk-1,ist_p0p)) + eps_v<T>);
-        w1p = std::abs(sten(ii+1,jj,kk-1,ist_p00))
-           / (std::abs(sten(ii+1,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii+1,jj,kk-1,ist_p0p)) + eps_v<T>);
-        w2m = std::abs(sten(ii+1,jj,kk-2,ist_00p))
-           / (std::abs(sten(ii+1,jj,kk-2,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk-2,ist_p0p)) + eps_v<T>);
-        w2p = std::abs(sten(ii+1,jj,kk-1,ist_00p))
-           / (std::abs(sten(ii+1,jj,kk-1,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk-1,ist_p0p)) + eps_v<T>);
-        wmm = std::abs(sten(ii  ,jj,kk-2,ist_p0p)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii+1,jj,kk-2,ist_p0p)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii  ,jj,kk-1,ist_p0p)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii+1,jj,kk-1,ist_p0p)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii+1,jj,kk-1)*wmp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii-1,jj,kk+1)
-        // ************************************
-
-        w1m = std::abs(sten(ii-2,jj,kk+1,ist_p00))
-           / (std::abs(sten(ii-2,jj,kk+1,ist_p0p))
-             +std::abs(sten(ii-2,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w1p = std::abs(sten(ii-1,jj,kk+1,ist_p00))
-           / (std::abs(sten(ii-1,jj,kk+1,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w2m = std::abs(sten(ii-1,jj,kk  ,ist_00p))
-           / (std::abs(sten(ii-2,jj,kk  ,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w2p = std::abs(sten(ii-1,jj,kk+1,ist_00p))
-           / (std::abs(sten(ii-2,jj,kk+1,ist_p0p))
-             +std::abs(sten(ii-1,jj,kk+1,ist_p0p)) + eps_v<T>);
-        wmm = std::abs(sten(ii-2,jj,kk  ,ist_p0p)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii-1,jj,kk  ,ist_p0p)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii-2,jj,kk+1,ist_p0p)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii-1,jj,kk+1,ist_p0p)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii-1,jj,kk+1)*wpm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii+1,jj,kk+1)
-        // ************************************
-
-        w1m = std::abs(sten(ii  ,jj,kk+1,ist_p00))
-           / (std::abs(sten(ii  ,jj,kk+1,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w1p = std::abs(sten(ii+1,jj,kk+1,ist_p00))
-           / (std::abs(sten(ii+1,jj,kk+1,ist_p0p))
-              +std::abs(sten(ii+1,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w2m = std::abs(sten(ii+1,jj,kk  ,ist_00p))
-           / (std::abs(sten(ii+1,jj,kk  ,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk  ,ist_p0p)) + eps_v<T>);
-        w2p = std::abs(sten(ii+1,jj,kk+1,ist_00p))
-           / (std::abs(sten(ii+1,jj,kk+1,ist_p0p))
-             +std::abs(sten(ii  ,jj,kk+1,ist_p0p)) + eps_v<T>);
-        wmm = std::abs(sten(ii  ,jj,kk  ,ist_p0p)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii+1,jj,kk  ,ist_p0p)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii  ,jj,kk+1,ist_p0p)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii+1,jj,kk+1,ist_p0p)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii+1,jj,kk+1)*wmm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii,jj-1,kk-1)
-        // ************************************
-
-        // ieven
-        w1m = std::abs(sten(ii,jj-2,kk-1,ist_0p0))
-           / (std::abs(sten(ii,jj-2,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj-2,kk-1,ist_0pp)) + eps_v<T>);
-        w2m = std::abs(sten(ii,jj-1,kk-2,ist_00p))
-           / (std::abs(sten(ii,jj-2,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk-2,ist_0pp)) + eps_v<T>);
-        w1p = std::abs(sten(ii,jj-1,kk-1,ist_0p0))
-           / (std::abs(sten(ii,jj-1,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk-1,ist_0pp)) + eps_v<T>);
-        w2p = std::abs(sten(ii,jj-1,kk-1,ist_00p))
-           / (std::abs(sten(ii,jj-2,kk-1,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk-1,ist_0pp)) + eps_v<T>);
-        wmm = std::abs(sten(ii,jj-2,kk-2,ist_0pp)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii,jj-1,kk-2,ist_0pp)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii,jj-2,kk-1,ist_0pp)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii,jj-1,kk-1,ist_0pp)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii,jj-1,kk-1)*wpp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii,jj+1,kk-1)
-        // ************************************
-
-        w1m = std::abs(sten(ii,jj  ,kk-1,ist_0p0))
-           / (std::abs(sten(ii,jj  ,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk-1,ist_0pp)) + eps_v<T>);
-        w1p = std::abs(sten(ii,jj+1,kk-1,ist_0p0))
-           / (std::abs(sten(ii,jj+1,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj+1,kk-1,ist_0pp)) + eps_v<T>);
-        w2m = std::abs(sten(ii,jj+1,kk-2,ist_00p))
-           / (std::abs(sten(ii,jj+1,kk-2,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk-2,ist_0pp)) + eps_v<T>);
-        w2p = std::abs(sten(ii,jj+1,kk-1,ist_00p))
-           / (std::abs(sten(ii,jj+1,kk-1,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk-1,ist_0pp)) + eps_v<T>);
-        wmm = std::abs(sten(ii,jj  ,kk-2,ist_0pp)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii,jj+1,kk-2,ist_0pp)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii,jj  ,kk-1,ist_0pp)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii,jj+1,kk-1,ist_0pp)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii,jj+1,kk-1)*wmp/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii,jj-1,kk+1)
-        // ************************************
-
-        w1m = std::abs(sten(ii,jj-2,kk+1,ist_0p0))
-           / (std::abs(sten(ii,jj-2,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj-2,kk  ,ist_0pp)) + eps_v<T>);
-        w1p = std::abs(sten(ii,jj-1,kk+1,ist_0p0))
-           / (std::abs(sten(ii,jj-1,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk  ,ist_0pp)) + eps_v<T>);
-        w2m = std::abs(sten(ii,jj-1,kk  ,ist_00p))
-           / (std::abs(sten(ii,jj-2,kk  ,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk  ,ist_0pp)) + eps_v<T>);
-        w2p = std::abs(sten(ii,jj-1,kk+1,ist_00p))
-           / (std::abs(sten(ii,jj-2,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj-1,kk+1,ist_0pp)) + eps_v<T>);
-        wmm = std::abs(sten(ii,jj-2,kk  ,ist_0pp)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii,jj-1,kk  ,ist_0pp)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii,jj-2,kk+1,ist_0pp)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii,jj-1,kk+1,ist_0pp)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii,jj-1,kk+1)*wpm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine(ii,jj+1,kk+1)
-        // ************************************
-
-        w1m = std::abs(sten(ii,jj  ,kk+1,ist_0p0))
-           / (std::abs(sten(ii,jj  ,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk  ,ist_0pp)) + eps_v<T>);
-        w1p = std::abs(sten(ii,jj+1,kk+1,ist_0p0))
-           / (std::abs(sten(ii,jj+1,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj+1,kk  ,ist_0pp)) + eps_v<T>);
-        w2m = std::abs(sten(ii,jj+1,kk  ,ist_00p))
-           / (std::abs(sten(ii,jj+1,kk  ,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk  ,ist_0pp)) + eps_v<T>);
-        w2p = std::abs(sten(ii,jj+1,kk+1,ist_00p))
-           / (std::abs(sten(ii,jj+1,kk+1,ist_0pp))
-             +std::abs(sten(ii,jj  ,kk+1,ist_0pp)) + eps_v<T>);
-        wmm = std::abs(sten(ii,jj  ,kk  ,ist_0pp)) * (T(1.0) + w1m + w2m);
-        wpm = std::abs(sten(ii,jj+1,kk  ,ist_0pp)) * (T(1.0) + w1p + w2m);
-        wmp = std::abs(sten(ii,jj  ,kk+1,ist_0pp)) * (T(1.0) + w1m + w2p);
-        wpp = std::abs(sten(ii,jj+1,kk+1,ist_0pp)) * (T(1.0) + w1p + w2p);
-        cv += fine(ii,jj+1,kk+1)*wmm/(wmm+wpm+wmp+wpp+eps_v<T>);
-
-        // ************************************
-        // Adding fine at corners
-        // ************************************
-
-        T wmmm = T(1.0)
-            + std::abs(sten(ii  ,jj+1,kk+1,ist_p00)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk+1,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj  ,kk+1,ist_0p0)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk+1,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj+1,kk  ,ist_00p)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj+1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj  ,kk+1,ist_pp0)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj+1,kk  ,ist_p0p)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj  ,kk  ,ist_0pp)) /
-            ( std::abs(sten(ii  ,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk  ,ist_ppp)) + eps_v<T>);
-        wmmm *= std::abs(sten(ii,jj,kk,ist_ppp));
-        cv += wmmm*fine(ii+1,jj+1,kk+1)*sten(ii+1,jj+1,kk+1,ist_inv);
-
-        T wpmm = T(1.0)
-            + std::abs(sten(ii-1,jj+1,kk+1,ist_p00)) /
-            ( std::abs(sten(ii-1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk+1,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk+1,ist_0p0)) /
-            ( std::abs(sten(ii-2,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-2,jj  ,kk+1,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj+1,kk  ,ist_00p)) /
-            ( std::abs(sten(ii-2,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-2,jj+1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk+1,ist_pp0)) /
-            ( std::abs(sten(ii-1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj+1,kk  ,ist_p0p)) /
-            ( std::abs(sten(ii-1,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk  ,ist_0pp)) /
-            ( std::abs(sten(ii-2,jj  ,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk  ,ist_ppp)) + eps_v<T>);
-        wpmm *= std::abs(sten(ii-1,jj,kk,ist_ppp));
-        cv += wpmm*fine(ii-1,jj+1,kk+1)*sten(ii-1,jj+1,kk+1,ist_inv);
-
-        T wmpm = T(1.0)
-            + std::abs(sten(ii  ,jj-1,kk+1,ist_p00)) /
-            ( std::abs(sten(ii  ,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-2,kk+1,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk+1,ist_0p0)) /
-            ( std::abs(sten(ii  ,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk+1,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk  ,ist_00p)) /
-            ( std::abs(sten(ii  ,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj-1,kk+1,ist_pp0)) /
-            ( std::abs(sten(ii  ,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj-1,kk  ,ist_p0p)) /
-            ( std::abs(sten(ii  ,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk  ,ist_0pp)) /
-            ( std::abs(sten(ii  ,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk  ,ist_ppp)) + eps_v<T>);
-        wmpm *= std::abs(sten(ii  ,jj-1,kk  ,ist_ppp));
-        cv += wmpm*fine(ii+1,jj-1,kk+1)*sten(ii+1,jj-1,kk+1,ist_inv);
-
-        T wppm = T(1.0)
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_p00)) /
-            ( std::abs(sten(ii-1,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-2,kk+1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_0p0)) /
-            ( std::abs(sten(ii-2,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-2,jj-1,kk+1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_00p)) /
-            ( std::abs(sten(ii-2,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii-2,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_pp0)) /
-            ( std::abs(sten(ii-1,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk+1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_p0p)) /
-            ( std::abs(sten(ii-1,jj-2,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_0pp)) /
-            ( std::abs(sten(ii-2,jj-1,kk  ,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk  ,ist_ppp)) + eps_v<T>);
-        wppm *= std::abs(sten(ii-1,jj-1,kk  ,ist_ppp));
-        cv += wppm*fine(ii-1,jj-1,kk+1)*sten(ii-1,jj-1,kk+1,ist_inv);
-
-        T wmmp = T(1.0)
-            + std::abs(sten(ii  ,jj+1,kk-1,ist_p00)) /
-            ( std::abs(sten(ii  ,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj  ,kk-1,ist_0p0)) /
-            ( std::abs(sten(ii  ,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj+1,kk-1,ist_00p)) /
-            ( std::abs(sten(ii  ,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj  ,kk-1,ist_pp0)) /
-            ( std::abs(sten(ii  ,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj  ,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj+1,kk-1,ist_p0p)) /
-            ( std::abs(sten(ii  ,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj  ,kk-1,ist_0pp)) /
-            ( std::abs(sten(ii  ,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj  ,kk-1,ist_ppp)) + eps_v<T>);
-        wmmp *= std::abs(sten(ii  ,jj  ,kk-1,ist_ppp));
-        cv += wmmp*fine(ii+1,jj+1,kk-1)*sten(ii+1,jj+1,kk-1,ist_inv);
-
-        T wpmp = T(1.0)
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_p00)) /
-            ( std::abs(sten(ii-1,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_0p0)) /
-            ( std::abs(sten(ii-2,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii-2,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_00p)) /
-            ( std::abs(sten(ii-2,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-2,jj+1,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_pp0)) /
-            ( std::abs(sten(ii-1,jj  ,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_p0p)) /
-            ( std::abs(sten(ii-1,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj+1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_0pp)) /
-            ( std::abs(sten(ii-2,jj  ,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj  ,kk-1,ist_ppp)) + eps_v<T>);
-        wpmp *= std::abs(sten(ii-1,jj  ,kk-1,ist_ppp));
-        cv += wpmp*fine(ii-1,jj+1,kk-1)*sten(ii-1,jj+1,kk-1,ist_inv);
-
-        T wmpp = T(1.0)
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_p00)) /
-            ( std::abs(sten(ii  ,jj-2,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_0p0)) /
-            ( std::abs(sten(ii  ,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_00p)) /
-            ( std::abs(sten(ii  ,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_pp0)) /
-            ( std::abs(sten(ii  ,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_p0p)) /
-            ( std::abs(sten(ii  ,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii  ,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_0pp)) /
-            ( std::abs(sten(ii  ,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii+1,jj-1,kk-1,ist_ppp)) + eps_v<T>);
-        wmpp *= std::abs(sten(ii  ,jj-1,kk-1,ist_ppp));
-        cv += wmpp*fine(ii+1,jj-1,kk-1)*sten(ii+1,jj-1,kk-1,ist_inv);
-
-        T wppp = T(1.0)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_p00)) /
-            ( std::abs(sten(ii-1,jj-2,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_0p0)) /
-            ( std::abs(sten(ii-2,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii-2,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_00p)) /
-            ( std::abs(sten(ii-2,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii-2,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_pp0)) /
-            ( std::abs(sten(ii-1,jj-1,kk-2,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_p0p)) /
-            ( std::abs(sten(ii-1,jj-2,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>)
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_0pp)) /
-            ( std::abs(sten(ii-2,jj-1,kk-1,ist_ppp))
-            + std::abs(sten(ii-1,jj-1,kk-1,ist_ppp)) + eps_v<T>);
-        wppp *= std::abs(sten(ii-1,jj-1,kk-1,ist_ppp));
-        cv += wppp*fine(ii-1,jj-1,kk-1)*sten(ii-1,jj-1,kk-1,ist_inv);
-
-        crse(i,j,k) = cv * T(0.125);
-    }
 }
 
 #ifdef AMREX_USE_EB
@@ -6714,14 +3195,6 @@ void mlndlap_fillijmat_sten_cpu (Box const& ndbx,
                                  Real* mat, // NOLINT(readability-non-const-parameter)
                                  Array4<Real const> const& sten) noexcept
 {
-    constexpr int ist_000 = 0;
-    constexpr int ist_p00 = 1;
-    constexpr int ist_0p0 = 2;
-    constexpr int ist_00p = 3;
-    constexpr int ist_pp0 = 4;
-    constexpr int ist_p0p = 5;
-    constexpr int ist_0pp = 6;
-    constexpr int ist_ppp = 7;
 
     constexpr auto gidmax = std::numeric_limits<AlgGid>::max();
     AlgInt nelems = 0;
@@ -6730,163 +3203,163 @@ void mlndlap_fillijmat_sten_cpu (Box const& ndbx,
         if (lid(i,j,k) >= 0)
         {
             cols[nelems] = gid(i,j,k);
-            mat[nelems] = sten(i,j,k,ist_000);
+            mat[nelems] = mlndlap_sten(sten,i,j,k,0,0,0);
             AlgInt nelems_old = nelems;
             ++nelems;
 
             if                (gid(i-1,j-1,k-1) < gidmax) {
                 cols[nelems] = gid(i-1,j-1,k-1);
-                mat[nelems] = sten(i-1,j-1,k-1,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,-1,-1);
                 ++nelems;
             }
 
             if                (gid(i,j-1,k-1) < gidmax) {
                 cols[nelems] = gid(i,j-1,k-1);
-                mat[nelems] = sten(i,j-1,k-1,ist_0pp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,-1,-1);
                 ++nelems;
             }
 
             if                (gid(i+1,j-1,k-1) < gidmax) {
                 cols[nelems] = gid(i+1,j-1,k-1);
-                mat[nelems] = sten(i,j-1,k-1,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,-1,-1);
                 ++nelems;
             }
 
             if                (gid(i-1,j,k-1) < gidmax) {
                 cols[nelems] = gid(i-1,j,k-1);
-                mat[nelems] = sten(i-1,j,k-1,ist_p0p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,0,-1);
                 ++nelems;
             }
 
             if                (gid(i,j,k-1) < gidmax) {
                 cols[nelems] = gid(i,j,k-1);
-                mat[nelems] = sten(i,j,k-1,ist_00p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,0,-1);
                 ++nelems;
             }
 
             if                (gid(i+1,j,k-1) < gidmax) {
                 cols[nelems] = gid(i+1,j,k-1);
-                mat[nelems] = sten(i,j,k-1,ist_p0p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,0,-1);
                 ++nelems;
             }
 
             if                (gid(i-1,j+1,k-1) < gidmax) {
                 cols[nelems] = gid(i-1,j+1,k-1);
-                mat[nelems] = sten(i-1,j,k-1,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,1,-1);
                 ++nelems;
             }
 
             if                (gid(i,j+1,k-1) < gidmax) {
                 cols[nelems] = gid(i,j+1,k-1);
-                mat[nelems] = sten(i,j,k-1,ist_0pp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,1,-1);
                 ++nelems;
             }
 
             if                (gid(i+1,j+1,k-1) < gidmax) {
                 cols[nelems] = gid(i+1,j+1,k-1);
-                mat[nelems] = sten(i,j,k-1,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,1,-1);
                 ++nelems;
             }
 
             if                (gid(i-1,j-1,k) < gidmax) {
                 cols[nelems] = gid(i-1,j-1,k);
-                mat[nelems] = sten(i-1,j-1,k,ist_pp0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,-1,0);
                 ++nelems;
             }
 
             if                (gid(i,j-1,k) < gidmax) {
                 cols[nelems] = gid(i,j-1,k);
-                mat[nelems] = sten(i,j-1,k,ist_0p0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,-1,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j-1,k) < gidmax) {
                 cols[nelems] = gid(i+1,j-1,k);
-                mat[nelems] = sten(i,j-1,k,ist_pp0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,-1,0);
                 ++nelems;
             }
 
             if                (gid(i-1,j,k) < gidmax) {
                 cols[nelems] = gid(i-1,j,k);
-                mat[nelems] = sten(i-1,j,k,ist_p00);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,0,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j,k) < gidmax) {
                 cols[nelems] = gid(i+1,j,k);
-                mat[nelems] = sten(i,j,k,ist_p00);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,0,0);
                 ++nelems;
             }
 
             if                (gid(i-1,j+1,k) < gidmax) {
                 cols[nelems] = gid(i-1,j+1,k);
-                mat[nelems] = sten(i-1,j,k,ist_pp0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,1,0);
                 ++nelems;
             }
 
             if                (gid(i,j+1,k) < gidmax) {
                 cols[nelems] = gid(i,j+1,k);
-                mat[nelems] = sten(i,j,k,ist_0p0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,1,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j+1,k) < gidmax) {
                 cols[nelems] = gid(i+1,j+1,k);
-                mat[nelems] = sten(i,j,k,ist_pp0);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,1,0);
                 ++nelems;
             }
 
             if                (gid(i-1,j-1,k+1) < gidmax) {
                 cols[nelems] = gid(i-1,j-1,k+1);
-                mat[nelems] = sten(i-1,j-1,k,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,-1,1);
                 ++nelems;
             }
 
             if                (gid(i,j-1,k+1) < gidmax) {
                 cols[nelems] = gid(i,j-1,k+1);
-                mat[nelems] = sten(i,j-1,k,ist_0pp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,-1,1);
                 ++nelems;
             }
 
             if                (gid(i+1,j-1,k+1) < gidmax) {
                 cols[nelems] = gid(i+1,j-1,k+1);
-                mat[nelems] = sten(i,j-1,k,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,-1,1);
                 ++nelems;
             }
 
             if                (gid(i-1,j,k+1) < gidmax) {
                 cols[nelems] = gid(i-1,j,k+1);
-                mat[nelems] = sten(i-1,j,k,ist_p0p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,0,1);
                 ++nelems;
             }
 
             if                (gid(i,j,k+1) < gidmax) {
                 cols[nelems] = gid(i,j,k+1);
-                mat[nelems] = sten(i,j,k,ist_00p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,0,1);
                 ++nelems;
             }
 
             if                (gid(i+1,j,k+1) < gidmax) {
                 cols[nelems] = gid(i+1,j,k+1);
-                mat[nelems] = sten(i,j,k,ist_p0p);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,0,1);
                 ++nelems;
             }
 
             if                (gid(i-1,j+1,k+1) < gidmax) {
                 cols[nelems] = gid(i-1,j+1,k+1);
-                mat[nelems] = sten(i-1,j,k,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,1,1);
                 ++nelems;
             }
 
             if                (gid(i,j+1,k+1) < gidmax) {
                 cols[nelems] = gid(i,j+1,k+1);
-                mat[nelems] = sten(i,j,k,ist_0pp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,1,1);
                 ++nelems;
             }
 
             if                (gid(i+1,j+1,k+1) < gidmax) {
                 cols[nelems] = gid(i+1,j+1,k+1);
-                mat[nelems] = sten(i,j,k,ist_ppp);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,1,1);
                 ++nelems;
             }
 
@@ -8349,14 +4822,6 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
 {
     if (lid(i,j,k) >= 0)
     {
-        constexpr int ist_000 = 1-1;
-        constexpr int ist_p00 = 2-1;
-        constexpr int ist_0p0 = 3-1;
-        constexpr int ist_00p = 4-1;
-        constexpr int ist_pp0 = 5-1;
-        constexpr int ist_p0p = 6-1;
-        constexpr int ist_0pp = 7-1;
-        constexpr int ist_ppp = 8-1;
 
         constexpr auto gidmax = std::numeric_limits<AlgGid>::max();
         int nelems = 0;
@@ -8365,7 +4830,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j-1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j-1,k-1);
-                    mat[ps] = sten(i-1,j-1,k-1,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,-1,-1);
                 }
                 ++nelems;
             }
@@ -8376,7 +4841,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j-1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j-1,k-1);
-                    mat[ps] = sten(i,j-1,k-1,ist_0pp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,-1,-1);
                 }
                 ++nelems;
             }
@@ -8387,7 +4852,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j-1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j-1,k-1);
-                    mat[ps] = sten(i,j-1,k-1,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,-1,-1);
                 }
                 ++nelems;
             }
@@ -8398,7 +4863,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j,k-1);
-                    mat[ps] = sten(i-1,j,k-1,ist_p0p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,0,-1);
                 }
                 ++nelems;
             }
@@ -8409,7 +4874,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j,k-1);
-                    mat[ps] = sten(i,j,k-1,ist_00p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,0,-1);
                 }
                 ++nelems;
             }
@@ -8420,7 +4885,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j,k-1);
-                    mat[ps] = sten(i,j,k-1,ist_p0p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,0,-1);
                 }
                 ++nelems;
             }
@@ -8431,7 +4896,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j+1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j+1,k-1);
-                    mat[ps] = sten(i-1,j,k-1,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,1,-1);
                 }
                 ++nelems;
             }
@@ -8442,7 +4907,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j+1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j+1,k-1);
-                    mat[ps] = sten(i,j,k-1,ist_0pp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,1,-1);
                 }
                 ++nelems;
             }
@@ -8453,7 +4918,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j+1,k-1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j+1,k-1);
-                    mat[ps] = sten(i,j,k-1,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,1,-1);
                 }
                 ++nelems;
             }
@@ -8464,7 +4929,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j-1,k);
-                    mat[ps] = sten(i-1,j-1,k,ist_pp0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,-1,0);
                 }
                 ++nelems;
             }
@@ -8475,7 +4940,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j-1,k);
-                    mat[ps] = sten(i,j-1,k,ist_0p0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,-1,0);
                 }
                 ++nelems;
             }
@@ -8486,7 +4951,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j-1,k);
-                    mat[ps] = sten(i,j-1,k,ist_pp0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,-1,0);
                 }
                 ++nelems;
             }
@@ -8497,7 +4962,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j,k);
-                    mat[ps] = sten(i-1,j,k,ist_p00);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,0,0);
                 }
                 ++nelems;
             }
@@ -8508,7 +4973,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j,k);
-                    mat[ps] = sten(i,j,k,ist_p00);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,0,0);
                 }
                 ++nelems;
             }
@@ -8519,7 +4984,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j+1,k);
-                    mat[ps] = sten(i-1,j,k,ist_pp0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,1,0);
                 }
                 ++nelems;
             }
@@ -8530,7 +4995,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j+1,k);
-                    mat[ps] = sten(i,j,k,ist_0p0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,1,0);
                 }
                 ++nelems;
             }
@@ -8541,7 +5006,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j+1,k);
-                    mat[ps] = sten(i,j,k,ist_pp0);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,1,0);
                 }
                 ++nelems;
             }
@@ -8552,7 +5017,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j-1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j-1,k+1);
-                    mat[ps] = sten(i-1,j-1,k,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,-1,1);
                 }
                 ++nelems;
             }
@@ -8563,7 +5028,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j-1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j-1,k+1);
-                    mat[ps] = sten(i,j-1,k,ist_0pp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,-1,1);
                 }
                 ++nelems;
             }
@@ -8574,7 +5039,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j-1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j-1,k+1);
-                    mat[ps] = sten(i,j-1,k,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,-1,1);
                 }
                 ++nelems;
             }
@@ -8585,7 +5050,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j,k+1);
-                    mat[ps] = sten(i-1,j,k,ist_p0p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,0,1);
                 }
                 ++nelems;
             }
@@ -8596,7 +5061,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j,k+1);
-                    mat[ps] = sten(i,j,k,ist_00p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,0,1);
                 }
                 ++nelems;
             }
@@ -8607,7 +5072,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j,k+1);
-                    mat[ps] = sten(i,j,k,ist_p0p);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,0,1);
                 }
                 ++nelems;
             }
@@ -8618,7 +5083,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j+1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j+1,k+1);
-                    mat[ps] = sten(i-1,j,k,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,1,1);
                 }
                 ++nelems;
             }
@@ -8629,7 +5094,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j+1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j+1,k+1);
-                    mat[ps] = sten(i,j,k,ist_0pp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,1,1);
                 }
                 ++nelems;
             }
@@ -8640,7 +5105,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j+1,k+1) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j+1,k+1);
-                    mat[ps] = sten(i,j,k,ist_ppp);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,1,1);
                 }
                 ++nelems;
             }
@@ -8649,7 +5114,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
 
         // Only offset == 0 could get this far.
         cols[ps] = gid(i,j,k);
-        mat[ps] = sten(i,j,k,ist_000);
+        mat[ps] = mlndlap_sten(sten,i,j,k,0,0,0);
         ncols[lid(i,j,k)] = nelems+1;
     }
 }

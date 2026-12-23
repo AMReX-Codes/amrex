@@ -260,7 +260,7 @@ MLNodeLaplacianT<MF>::compSyncResidualCoarse (MF& sync_resid, const MF& a_phi,
                         AMREX_D_TERM(stbx.growLo(0,1);, stbx.growLo(1,1);, stbx.growLo(2,1));
                         Box const& sgbx = amrex::grow(amrex::enclosedCells(stbx),1);
 
-                        constexpr int ncomp_s = (AMREX_SPACEDIM == 2) ? 5 : 9;
+                        constexpr int ncomp_s = nodelap_detail::n_sten;
                         sten.resize(stbx,ncomp_s, The_Async_Arena());
                         Array4<RT> const& stenarr = sten.array();
 
@@ -604,7 +604,7 @@ MLNodeLaplacianT<MF>::compSyncResidualFine (MF& sync_resid, const MF& phi, const
                     AMREX_D_TERM(stbx.growLo(0,1);, stbx.growLo(1,1);, stbx.growLo(2,1));
                     Box const& sgbx = amrex::grow(amrex::enclosedCells(stbx),1);
 
-                    constexpr int ncomp_s = (AMREX_SPACEDIM == 2) ? 5 : 9;
+                    constexpr int ncomp_s = nodelap_detail::n_sten;
                     sten.resize(stbx,ncomp_s, The_Async_Arena());
                     Array4<RT> const& stenarr = sten.array();
 
@@ -833,7 +833,7 @@ MLNodeLaplacianT<MF>::reflux (int crse_amrlev,
     const DistributionMapping& fdm = fine_sol.DistributionMap();
 
     const iMultiFab& fdmsk = *this->m_dirichlet_mask[crse_amrlev+1][0];
-    const auto& stencil    =  m_nosigma_stencil[crse_amrlev+1];
+    const auto& interp     =  m_nosigma_interp[crse_amrlev+1];
 
     MF fine_res_for_coarse(amrex::coarsen(fba, amrrr), fdm, 1, 0,
                            MFInfo().SetArena(The_Async_Arena()));
@@ -871,10 +871,14 @@ MLNodeLaplacianT<MF>::reflux (int crse_amrlev,
                 });
             }
         } else {
-            Array4<RT const> const& stfab = stencil->const_array(mfi);
+            Array4<RT const> const& pfab = interp->const_array(mfi);
             AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bx, i, j, k,
             {
-                mlndlap_restriction_rap(i,j,k,cfab,ffab,stfab,mfab);
+                if (mfab(2*i,2*j,2*k)) {
+                    cfab(i,j,k) = RT(0.0);
+                } else {
+                    mlndlap_restriction_rap(i,j,k,cfab,ffab,pfab,Dim3{2,2,AMREX_D_PICK(1,1,2)});
+                }
             });
         }
     }
