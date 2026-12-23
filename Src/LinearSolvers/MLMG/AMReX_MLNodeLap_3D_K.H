@@ -2354,6 +2354,24 @@ namespace nodelap_detail {
     constexpr int ist_ppp = 7;
     constexpr int ist_inv = 8;
     constexpr int n_sten  = 9;
+
+    // Below this size, relative to the node's other couplings, an edge
+    // coupling is rounding noise: it vanishes analytically on cubic cells.
+    template <typename T>
+    inline constexpr T rap_edge_tol_v = T(1.e-8L);
+    template <>
+    inline constexpr float rap_edge_tol_v<float> = float(1.e-4L);
+
+    // Are the couplings w1 and w2 of a fine node to its two coarse neighbors
+    // on an edge negligible? sinv is ist_inv at the fine node. It is zero
+    // outside the domain, where it is not set.
+    template <typename T>
+    [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool rap_edge_negligible (T w1, T w2, T sinv) noexcept
+    {
+        T const w = w1 + w2;
+        return w == T(0.) || (sinv != T(0.) && w*sinv <= rap_edge_tol_v<T>);
+    }
 }
 /// \endcond
 
@@ -2898,7 +2916,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_00m_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -2908,7 +2926,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_00p_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_  ,j_  ,k_-1,ist_00p));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -2918,7 +2936,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_0m0_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -2928,7 +2946,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_0p0_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_  ,j_-1,k_  ,ist_0p0));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -2938,7 +2956,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_m00_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -2948,7 +2966,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto interp_from_p00_to = [&fsten] (int i_, int j_, int k_) -> T {
         T w1 = std::abs(fsten(i_-1,j_  ,k_  ,ist_p00));
         T w2 = std::abs(fsten(i_  ,j_  ,k_  ,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(i_,j_,k_,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -3160,7 +3178,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_00m_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_,jj_,kk_-2,ist_00p));
         T w2 = std::abs(fsten(ii_,jj_,kk_-1,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_,jj_,kk_-1,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -3278,7 +3296,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_0m0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_,jj_-2,kk_,ist_0p0));
         T w2 = std::abs(fsten(ii_,jj_-1,kk_,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_,jj_-1,kk_,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -3304,7 +3322,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_m00_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_-2,jj_,kk_,ist_p00));
         T w2 = std::abs(fsten(ii_-1,jj_,kk_,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_-1,jj_,kk_,ist_inv))) {
             return T(0.5);
         } else {
             return w2 / (w1+w2);
@@ -3318,7 +3336,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_p00_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_  ,jj_,kk_,ist_p00));
         T w2 = std::abs(fsten(ii_+1,jj_,kk_,ist_p00));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_+1,jj_,kk_,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -3344,7 +3362,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_0p0_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_,jj_  ,kk_,ist_0p0));
         T w2 = std::abs(fsten(ii_,jj_+1,kk_,ist_0p0));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_,jj_+1,kk_,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -3462,7 +3480,7 @@ void mlndlap_stencil_rap (int i, int j, int k, Array4<T> const& csten,
     auto restrict_from_00p_to = [&fsten] (int ii_, int jj_, int kk_) -> T {
         T w1 = std::abs(fsten(ii_,jj_,kk_  ,ist_00p));
         T w2 = std::abs(fsten(ii_,jj_,kk_+1,ist_00p));
-        if (w1 == T(0.) && w2 == T(0.)) {
+        if (rap_edge_negligible(w1, w2, fsten(ii_,jj_,kk_+1,ist_inv))) {
             return T(0.5);
         } else {
             return w1 / (w1+w2);
@@ -5163,7 +5181,7 @@ void mlndlap_interpadd_rap (int i, int j, int k, Array4<T> const& fine,
         } else if (ieven && jeven) {
             T w1 = std::abs(sten(i,j,k-1,ist_00p));
             T w2 = std::abs(sten(i,j,k  ,ist_00p));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
+            if (rap_edge_negligible(w1, w2, sten(i,j,k,ist_inv))) {
                 fv = T(0.5)*(crse(ic,jc,kc)+crse(ic,jc,kc+1));
             } else {
                 fv = (w1*crse(ic,jc,kc) + w2*crse(ic,jc,kc+1)) / (w1+w2);
@@ -5171,7 +5189,7 @@ void mlndlap_interpadd_rap (int i, int j, int k, Array4<T> const& fine,
         } else if (ieven && keven) {
             T w1 = std::abs(sten(i,j-1,k,ist_0p0));
             T w2 = std::abs(sten(i,j  ,k,ist_0p0));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
+            if (rap_edge_negligible(w1, w2, sten(i,j,k,ist_inv))) {
                 fv = T(0.5)*(crse(ic,jc,kc)+crse(ic,jc+1,kc));
             } else {
                 fv = (w1*crse(ic,jc,kc) + w2*crse(ic,jc+1,kc)) / (w1+w2);
@@ -5179,7 +5197,7 @@ void mlndlap_interpadd_rap (int i, int j, int k, Array4<T> const& fine,
         } else if (jeven && keven) {
             T w1 = std::abs(sten(i-1,j,k,ist_p00));
             T w2 = std::abs(sten(i  ,j,k,ist_p00));
-            if (w1 == T(0.0) && w2 == T(0.0)) {
+            if (rap_edge_negligible(w1, w2, sten(i,j,k,ist_inv))) {
                 fv = T(0.5)*(crse(ic,jc,kc)+crse(ic+1,jc,kc));
             } else {
                 fv = (w1*crse(ic,jc,kc) + w2*crse(ic+1,jc,kc)) / (w1+w2);
@@ -5417,7 +5435,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         T sten_lo = std::abs(sten(ii-2,jj,kk,ist_p00));
         T sten_hi = std::abs(sten(ii-1,jj,kk,ist_p00));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii-1,jj,kk,ist_inv))) {
             cv += T(0.5)*fine(ii-1,jj,kk);
         } else {
             cv += fine(ii-1,jj,kk) * sten_hi / (sten_lo + sten_hi);
@@ -5430,7 +5448,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         sten_lo = std::abs(sten(ii  ,jj,kk,ist_p00));
         sten_hi = std::abs(sten(ii+1,jj,kk,ist_p00));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii+1,jj,kk,ist_inv))) {
             cv += T(0.5)*fine(ii+1,jj,kk);
         } else {
             cv += fine(ii+1,jj,kk) * sten_lo / (sten_lo + sten_hi);
@@ -5443,7 +5461,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         sten_lo = std::abs(sten(ii,jj-2,kk,ist_0p0));
         sten_hi = std::abs(sten(ii,jj-1,kk,ist_0p0));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii,jj-1,kk,ist_inv))) {
             cv += T(0.5)*fine(ii,jj-1,kk);
         } else {
             cv += fine(ii,jj-1,kk) * sten_hi / (sten_lo + sten_hi);
@@ -5456,7 +5474,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         sten_lo = std::abs(sten(ii,jj  ,kk,ist_0p0));
         sten_hi = std::abs(sten(ii,jj+1,kk,ist_0p0));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii,jj+1,kk,ist_inv))) {
             cv += T(0.5)*fine(ii,jj+1,kk);
         } else {
             cv += fine(ii,jj+1,kk) * sten_lo / (sten_lo + sten_hi);
@@ -5469,7 +5487,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         sten_lo = std::abs(sten(ii,jj,kk-2,ist_00p));
         sten_hi = std::abs(sten(ii,jj,kk-1,ist_00p));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii,jj,kk-1,ist_inv))) {
             cv += T(0.5)*fine(ii,jj,kk-1);
         } else {
             cv += fine(ii,jj,kk-1)*sten_hi / (sten_lo + sten_hi);
@@ -5482,7 +5500,7 @@ void mlndlap_restriction_rap (int i, int j, int k, Array4<T> const& crse,
         sten_lo = std::abs(sten(ii,jj,kk  ,ist_00p));
         sten_hi = std::abs(sten(ii,jj,kk+1,ist_00p));
 
-        if (sten_lo == T(0.0) && sten_hi == T(0.0)) {
+        if (rap_edge_negligible(sten_lo, sten_hi, sten(ii,jj,kk+1,ist_inv))) {
             cv += T(0.5)*fine(ii,jj,kk+1);
         } else {
             cv += fine(ii,jj,kk+1)*sten_lo  / (sten_lo + sten_hi);
