@@ -53,9 +53,11 @@ public:
                 && (bc[idim].first == Boundary::periodic)
                 && (bc[idim].second == Boundary::periodic);
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                bc[idim].first != Boundary::even_node &&
-                bc[idim].second != Boundary::even_node,
-                "FFT::Poisson does not support Boundary::even_node");
+                (bc[idim].first == Boundary::periodic || bc[idim].first == Boundary::even ||
+                 bc[idim].first == Boundary::odd) &&
+                (bc[idim].second == Boundary::periodic || bc[idim].second == Boundary::even ||
+                 bc[idim].second == Boundary::odd),
+                "FFT::Poisson: only periodic, even and odd boundaries are supported");
         }
         if (all_periodic) {
             m_r2c = std::make_unique<R2C<typename MF::value_type>>
@@ -202,9 +204,11 @@ public:
 #endif
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
             AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-                bc[idim].first != Boundary::even_node &&
-                bc[idim].second != Boundary::even_node,
-                "FFT::PoissonHybrid does not support Boundary::even_node");
+                (bc[idim].first == Boundary::periodic || bc[idim].first == Boundary::even ||
+                 bc[idim].first == Boundary::odd) &&
+                (bc[idim].second == Boundary::periodic || bc[idim].second == Boundary::even ||
+                 bc[idim].second == Boundary::odd),
+                "FFT::PoissonHybrid: only periodic, even and odd boundaries are supported");
         }
         bool periodic_xy = true;
         for (int idim = 0; idim < 2; ++idim) {

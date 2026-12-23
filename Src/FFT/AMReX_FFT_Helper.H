@@ -65,16 +65,22 @@ AMREX_ENUM( CommStrategy, automatic, pointtopoint, alltoallv, alltoall );
 /**
  * \brief Boundary types for FFT::R2X and the FFT Poisson solvers.
  *
- * - periodic: periodic domain (DFT).
- * - even / odd: symmetry / antisymmetry half a spacing outside the endpoints (DCT/DST II-IV).
- * - even_node: symmetry about the first and last data points (DCT-I, FFTW_REDFT00),
- *   logical period 2*(n-1). Must be paired with even_node; not supported by FFT::Poisson
- *   or FFT::PoissonHybrid.
+ * - periodic: must be paired with periodic.
+ * - even, odd: even or odd about the point half a grid spacing outside
+ *   the first or last data point.
+ * - even_node: even about the first or last data point.
+ * - odd_node: odd about the point one grid spacing outside the first or
+ *   last data point, where the data are zero and not stored.
+ *
+ * even and odd can be paired with each other, and so can even_node and
+ * odd_node. For n points, (even_node,even_node) is the DCT-I, which
+ * requires n > 1, and (odd_node,odd_node) is the DST-I. FFT::Poisson and
+ * FFT::PoissonHybrid do not support even_node and odd_node.
  */
-AMREX_ENUM( Boundary, periodic, even, odd, even_node );
+AMREX_ENUM( Boundary, periodic, even, odd, even_node, odd_node );
 
 enum struct Kind { none, r2c_f, r2c_b, c2c_f, c2c_b, r2r_ee_f, r2r_ee_b,
-                   r2r_oo_f, r2r_oo_b, r2r_eo, r2r_oe, r2r_ee_node };
+                   r2r_oo_f, r2r_oo_b, r2r_eo, r2r_oe, r2r_ee_node, r2r_oo_node };
 
 /**
  * \brief Return the default factor count used for selecting fast FFT lengths.
@@ -815,6 +821,18 @@ struct Plan
         {
             return FFTW_REDFT00;
         }
+        else if (bc.first == Boundary::even_node && bc.second == Boundary::odd_node)
+        {
+            return (D == Direction::forward) ? FFTW_REDFT01 : FFTW_REDFT10;
+        }
+        else if (bc.first == Boundary::odd_node && bc.second == Boundary::even_node)
+        {
+            return (D == Direction::forward) ? FFTW_RODFT01 : FFTW_RODFT10;
+        }
+        else if (bc.first == Boundary::odd_node && bc.second == Boundary::odd_node)
+        {
+            return FFTW_RODFT00;
+        }
         else {
             amrex::Abort("FFT: unsupported BC");
             return fftw_r2r_kind{};
@@ -852,6 +870,19 @@ struct Plan
         {
             return Kind::r2r_ee_node;
         }
+        // The DCT-III and DST-III are the forward transforms of these.
+        else if (bc.first == Boundary::even_node && bc.second == Boundary::odd_node)
+        {
+            return (D == Direction::forward) ? Kind::r2r_ee_b : Kind::r2r_ee_f;
+        }
+        else if (bc.first == Boundary::odd_node && bc.second == Boundary::even_node)
+        {
+            return (D == Direction::forward) ? Kind::r2r_oo_b : Kind::r2r_oo_f;
+        }
+        else if (bc.first == Boundary::odd_node && bc.second == Boundary::odd_node)
+        {
+            return Kind::r2r_oo_node;
+        }
         else {
             amrex::Abort("FFT: unsupported BC");
             return Kind::none;
@@ -887,14 +918,15 @@ struct Plan
         }
 
 #if defined(AMREX_USE_GPU)
-        // Type I (DCT-I) of n = N+1 points:
+        // Type I, with N = n-1 for DCT and n+1 for DST:
         //   even N = 2*M: 1-level split-radix into 3 C2Cs of size M per pair
-        //                 of lines (2 for even modes, 1 for DCT-III odd modes).
-        //   odd  N:       1 C2C of size N per line (even sum + i*(-1)^j diff).
+        //                 of lines (2 for even modes, 1 for type III odd modes).
+        //   odd  N:       1 C2C of size N per line.
         // Type IV with even n: C2C of size n/2 for every line.
         // Otherwise: C2C of size n, with two lines as its real and imaginary parts.
-        bool is_type1 = (kind == Kind::r2r_ee_node);
+        bool is_type1 = (kind == Kind::r2r_ee_node) || (kind == Kind::r2r_oo_node);
         bool is_type1_evenN = is_type1 && (n%2 == 1);
+        int N = type1_N();
         bool is_type4 = (kind == Kind::r2r_eo) || (kind == Kind::r2r_oe);
         bool is_half = is_type4 && (n%2 == 0);
         // Odd-n type IV index arithmetic in pack/unpack reaches 8n in int.
@@ -904,9 +936,9 @@ struct Plan
         int npairs = (howmany+1)/2;
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE
             ((!is_type1_evenN) || (npairs <= std::numeric_limits<int>::max()/3),
-             "FFT: GPU DCT-I batch count exceeds int range");
+             "FFT: GPU DCT-I/DST-I batch count exceeds int range");
         bool is_bwd = (kind == Kind::r2r_ee_b) || (kind == Kind::r2r_oo_b);
-        int nex  = is_type1 ? (is_type1_evenN ? (n-1)/2 : n-1)
+        int nex  = is_type1 ? (is_type1_evenN ? N/2 : N)
                  : is_half  ? n/2 : n;
         int nfft = is_type1 ? (is_type1_evenN ? 3*npairs : howmany)
                  : is_half  ? howmany : npairs;
@@ -962,11 +994,11 @@ struct Plan
 
         // Table of (cos,sin). Types II and III: angles pi*k/(2n). Type IV
         // with even n: pi*i/n followed by pi*(k+1/4)/n. Type I with even
-        // N = n-1: pi*k/N for k = 0..N/2-1 (angles pi*k/(2M) with M = N/2).
-        // None for odd-n type IV or odd-(n-1) type I.
+        // N: pi*k/N for k = 0..N/2-1 (angles pi*k/(2M) with M = N/2).
+        // None for odd-n type IV or odd-N type I.
         bool need_twiddle = is_type1 ? is_type1_evenN : (!is_type4 || is_half);
         if (need_twiddle) {
-            int ntw = is_type1_evenN ? (n-1)/2 : (is_half ? n : n/2+1);
+            int ntw = is_type1_evenN ? N/2 : (is_half ? n : n/2+1);
             int norig = n;
             r2r_twiddle = (GpuComplex<T>*) The_Arena()->alloc(sizeof(GpuComplex<T>)*ntw);
             auto* ptw = r2r_twiddle;
@@ -974,7 +1006,7 @@ struct Plan
             {
                 T x;
                 if (is_type1_evenN) {
-                    x = T(i)/T(norig-1);
+                    x = T(i)/T(N);
                 } else if (!is_half) {
                     x = T(i)/T(2*norig);
                 } else if (i < norig/2) {
@@ -1161,6 +1193,9 @@ struct Plan
     }
 
 #ifdef AMREX_USE_GPU
+    //! Half the period of the symmetric extension: n-1 for DCT-I, n+1 for DST-I.
+    [[nodiscard]] int type1_N () const { return (kind == Kind::r2r_oo_node) ? n+1 : n-1; }
+
     /**
      * \brief Allocate GPU scratch space for the FFT behind an R2R transform.
      *
@@ -1169,16 +1204,17 @@ struct Plan
     [[nodiscard]] void* alloc_scratch_space () const
     {
         // See init_r2r:
-        // - type I: 3*(N/2) per pair for even N = n-1, N per line for odd N
+        // - type I: 3*(N/2) per pair for even N, N per line for odd N
         // - type IV with even n: n/2 per line
         // - otherwise: n per pair of lines
         AMREX_ALWAYS_ASSERT(kind == Kind::r2r_oo_f || kind == Kind::r2r_ee_f ||
                             kind == Kind::r2r_oo_b || kind == Kind::r2r_ee_b ||
                             kind == Kind::r2r_oe   || kind == Kind::r2r_eo   ||
-                            kind == Kind::r2r_ee_node);
+                            kind == Kind::r2r_ee_node || kind == Kind::r2r_oo_node);
         Long nelems;
-        if (kind == Kind::r2r_ee_node) {
-            nelems = (n%2 == 1) ? Long(3)*((n-1)/2)*((howmany+1)/2) : Long(n-1)*howmany;
+        if (kind == Kind::r2r_ee_node || kind == Kind::r2r_oo_node) {
+            int N = type1_N();
+            nelems = (N%2 == 0) ? Long(3)*(N/2)*((howmany+1)/2) : Long(N)*howmany;
         } else if ((kind == Kind::r2r_oe || kind == Kind::r2r_eo) && (n%2 == 0)) {
             nelems = Long(n/2)*howmany;
         } else {
@@ -1308,13 +1344,17 @@ struct Plan
                 T v1 = (2*q+1 < nlines) ? sign * p0[l1+(m<<cs)] : T(0);
                 pc[ielem] = GpuComplex<T>(v0, v1);
             });
-        } else if (kind == Kind::r2r_ee_node && (n%2 == 1)) {
-            // Even N = n-1 = 2*M: 1-level split-radix into 3 forward C2Cs of
-            // length M per pair of lines:
-            //   slot 0: e_j = x_{2j}   + x_{N-2j}   (even indices of even modes)
-            //   slot 1: o_j = x_{2j+1} + x_{N-1-2j} (odd  indices of even modes)
-            //   slot 2: forward-DFT DCT-III input for d_j = x_j - x_{N-j} (odd modes)
-            int N = n-1;
+        } else if ((kind == Kind::r2r_ee_node || kind == Kind::r2r_oo_node) && (n%2 == 1)) {
+            // Even N = 2*M (see type1_N): 1-level split-radix into 3 forward
+            // C2Cs of length M per pair of lines. For DST, x_j is the data at
+            // j-1, with x_0 = x_N = 0. With s = 1 for DCT and -1 for DST:
+            //   slot 0: e_j = x_{2j}   + s * x_{N-2j}   (even indices of even modes)
+            //   slot 1: o_j = x_{2j+1} + s * x_{N-1-2j} (odd  indices of even modes)
+            //   slot 2: forward-DFT DCT-III input d_j (odd modes)
+            //     DCT: d_j = x_j - x_{N-j}
+            //     DST: d_j = x_{M-j} + x_{M+j} (DST-III as a reversed DCT-III)
+            bool is_dst = (kind == Kind::r2r_oo_node);
+            int N = type1_N();
             int M = N/2;
             ParallelForOMP(npairs*M, [=] AMREX_GPU_DEVICE (Long ielem)
             {
@@ -1323,34 +1363,38 @@ struct Plan
                 auto const* p0 = psrc + ((2*q)>>cs)*(Long(norig)<<cs);
                 bool has1 = (2*q+1 < nlines);
                 Long base = 3*q*M;
+                T sg = is_dst ? T(-1) : T(1);
+                auto x = [=] (T const* p, int m) -> T
+                {
+                    if (is_dst) {
+                        return (m == 0 || m == N) ? T(0) : p[Long(m-1)<<cs];
+                    } else {
+                        return p[Long(m)<<cs];
+                    }
+                };
 
-                Long i0a = Long(2*j) << cs;
-                Long i0b = Long(N - 2*j) << cs;
-                T e0 = p0[i0a] + p0[i0b];
-                T e1 = has1 ? (p0[l1+i0a] + p0[l1+i0b]) : T(0);
+                T e0 = x(p0,2*j) + sg*x(p0,N-2*j);
+                T e1 = has1 ? (x(p0+l1,2*j) + sg*x(p0+l1,N-2*j)) : T(0);
                 pc[base + j] = GpuComplex<T>(e0, e1);
 
-                Long i1a = Long(2*j+1) << cs;
-                Long i1b = Long(N - 1 - 2*j) << cs;
-                T o0 = p0[i1a] + p0[i1b];
-                T o1 = has1 ? (p0[l1+i1a] + p0[l1+i1b]) : T(0);
+                T o0 = x(p0,2*j+1) + sg*x(p0,N-1-2*j);
+                T o1 = has1 ? (x(p0+l1,2*j+1) + sg*x(p0+l1,N-1-2*j)) : T(0);
                 pc[base + M + j] = GpuComplex<T>(o0, o1);
 
                 if (j <= M/2) {
                     T c = ptw[j].real();
                     T s = ptw[j].imag();
-                    Long ia1 = Long(j) << cs;
-                    Long ia2 = Long(N - j) << cs;
-                    T a0 = p0[ia1] - p0[ia2];
-                    T a1 = has1 ? (p0[l1+ia1] - p0[l1+ia2]) : T(0);
+                    // a_j = d_j, b_j = d_{M-j}, b_0 = 0
+                    int ja = is_dst ? M-j : j;
+                    int jb = M-ja;
+                    T a0 = x(p0,ja) - sg*x(p0,N-ja);
+                    T a1 = has1 ? (x(p0+l1,ja) - sg*x(p0+l1,N-ja)) : T(0);
                     T b0 = T(0);
                     T b1 = T(0);
                     if (j > 0) {
-                        Long ib1 = Long(M - j) << cs;
-                        Long ib2 = Long(M + j) << cs;
-                        b0 = p0[ib1] - p0[ib2];
+                        b0 = x(p0,jb) - sg*x(p0,N-jb);
                         if (has1) {
-                            b1 = p0[l1+ib1] - p0[l1+ib2];
+                            b1 = x(p0+l1,jb) - sg*x(p0+l1,N-jb);
                         }
                     }
                     // W_j = exp(-i*pi*j/(2M)) * (a_j + i*b_j), W_{M-j} = conj(W_j)
@@ -1364,18 +1408,27 @@ struct Plan
                     }
                 }
             });
-        } else if (kind == Kind::r2r_ee_node) {
-            // Odd N = n-1: 1 C2C of length N per line. Both
-            // a_j = x_j + x_{N-j} and d_j = (-1)^j * (x_j - x_{N-j}) are real
-            // and even of period N, so DFT_N(a + i*d)_m = Y_{2m} + i*Y_{N-2m}.
-            int N = n-1;
+        } else if ((kind == Kind::r2r_ee_node || kind == Kind::r2r_oo_node)) {
+            // Odd N: 1 C2C of length N per line. With x_j as above,
+            // DCT: a_j = x_j + x_{N-j} and d_j = (-1)^j * (x_j - x_{N-j}) are
+            //   real and even of period N, so DFT_N(a + i*d)_m = Y_{2m} + i*Y_{N-2m}.
+            // DST: a_j = x_j - x_{N-j} and d_j = (-1)^j * (x_j + x_{N-j}) are
+            //   real and odd of period N, so DFT_N(a + i*d)_m = -Y_{N-2m} - i*Y_{2m}.
+            bool is_dst = (kind == Kind::r2r_oo_node);
+            int N = type1_N();
             ParallelForOMP(Long(N)*howmany, [=] AMREX_GPU_DEVICE (Long ielem)
             {
                 auto batch = ielem / Long(N);
                 auto j = int(ielem - batch*N);
                 auto const* pi = psrc + (batch>>cs)*(Long(norig)<<cs) + (batch&cs);
-                T xj = pi[Long(j)<<cs];
-                T xr = pi[Long(N-j)<<cs];
+                T xj, xr;
+                if (is_dst) {
+                    xj = (j == 0) ? T(0) :  pi[Long(j-1)<<cs];
+                    xr = (j == 0) ? T(0) : -pi[Long(N-j-1)<<cs];
+                } else {
+                    xj = pi[Long(j)<<cs];
+                    xr = pi[Long(N-j)<<cs];
+                }
                 T sg = ((j & 1) == 0) ? T(1) : T(-1);
                 pc[ielem] = GpuComplex<T>(xj + xr, sg * (xj - xr));
             });
@@ -1506,6 +1559,54 @@ struct Plan
                     p0[l1+(k<<cs)] = sign * fac * (cr*(zs.imag()+zm.imag()) + ci*(zm.real()-zs.real()));
                 }
             });
+        } else if (kind == Kind::r2r_oo_node && (n%2 == 1)) {
+            // See the DCT below. For DST, y_{k-1} = Y_k, E and O are the FFTs
+            // of odd sequences, and Y_{2r}, Y_{2(M-r)} = i*(+-E_r + w^r*O_r).
+            int M = (n+1)/2;
+            ParallelForOMP(npairs*M, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto q = ielem / Long(M);
+                auto r = int(ielem - q*M);
+                auto* p0 = pdst + ((2*q)>>cs)*(Long(norig)<<cs);
+                bool has1 = (2*q+1 < nlines);
+                Long base = 3*q*M;
+
+                // Odd output mode Y_{2r+1} from Slot 2 (DST-III)
+                int idx = (r%2 == 0) ? r/2 : M - 1 - r/2;
+                T sg = (r%2 == 0) ? T(1) : T(-1);
+                auto const& z2 = psrc[base + 2*M + idx];
+                Long io = Long(2*r) << cs;
+                p0[io] = sg * z2.real();
+                if (has1) {
+                    p0[l1+io] = sg * z2.imag();
+                }
+
+                // Even output modes Y_{2r} and Y_{2(M-r)} from Slots 0 and 1
+                if ((r > 0) && (r <= M/2)) {
+                    auto const& zo = psrc[base + M + r];
+                    Long ie1 = Long(2*r-1) << cs;
+                    if (2*r < M) {
+                        T c = ptw[2*r].real();
+                        T s = ptw[2*r].imag();
+                        auto const& ze = psrc[base + r];
+                        T rr0 = s*zo.real() - c*zo.imag();
+                        T rr1 = c*zo.real() + s*zo.imag();
+                        Long ie2 = Long(2*(M-r)-1) << cs;
+                        p0[ie1] = rr0 - ze.imag();
+                        p0[ie2] = rr0 + ze.imag();
+                        if (has1) {
+                            p0[l1+ie1] = rr1 + ze.real();
+                            p0[l1+ie2] = rr1 - ze.real();
+                        }
+                    } else {
+                        // 2*r == M (even M): E_{M/2} = 0 identically
+                        p0[ie1] = zo.real();
+                        if (has1) {
+                            p0[l1+ie1] = zo.imag();
+                        }
+                    }
+                }
+            });
         } else if (kind == Kind::r2r_ee_node && (n%2 == 1)) {
             int M = (n-1)/2;
             ParallelForOMP(npairs*M, [=] AMREX_GPU_DEVICE (Long ielem)
@@ -1562,6 +1663,18 @@ struct Plan
                 auto const& zm = psrc[batch*Long(N) + m];
                 po[Long(2*m)<<cs] = zm.real();
                 po[Long(N - 2*m)<<cs] = zm.imag();
+            });
+        } else if (kind == Kind::r2r_oo_node) {
+            int N = n+1;
+            int nh = n/2; // = (N-1)/2
+            ParallelForOMP(Long(nh)*howmany, [=] AMREX_GPU_DEVICE (Long ielem)
+            {
+                auto batch = ielem / Long(nh);
+                auto m = int(ielem - batch*nh) + 1;
+                auto* po = pdst + (batch>>cs)*(Long(norig)<<cs) + (batch&cs);
+                auto const& zm = psrc[batch*Long(N) + m];
+                po[Long(2*m-1)<<cs] = -zm.imag();
+                po[Long(N - 2*m - 1)<<cs] = -zm.real();
             });
         } else {
             amrex::Abort("FFT: unpack_r2r_buffer: unsupported kind");
