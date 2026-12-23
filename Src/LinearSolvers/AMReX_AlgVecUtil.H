@@ -4,6 +4,8 @@
 
 #include <AMReX_AlgVector.H>
 
+#include <algorithm>
+
 namespace amrex {
 
 /**
@@ -188,6 +190,59 @@ template <typename T, typename Allocator>
 void Axpy (AlgVector<T,Allocator>& y, T a, AlgVector<T,Allocator> const& x)
 {
     ForEach(y, x, [=] AMREX_GPU_DEVICE (T& yi, T const& xi) { yi += a*xi; });
+}
+
+/// \cond DOXYGEN_IGNORE
+namespace detail {
+    //! y += a[0]*x[0] + ... + a[n-1]*x[n-1] in one kernel for exactly n vectors, 1 <= n <= N
+    template <int N, typename T, typename Allocator>
+    void AxpyN (AlgVector<T,Allocator>& y, T const* a, AlgVector<T,Allocator> const* const* x,
+                int n)
+    {
+        if constexpr (N > 1) {
+            if (n < N) {
+                AxpyN<N-1>(y, a, x, n);
+                return;
+            }
+        }
+        GpuArray<T,N> c;
+        GpuArray<T const*,N> px;
+        for (int m = 0; m < N; ++m) {
+            AMREX_ASSERT(x[m]->numLocalRows() == y.numLocalRows());
+            c[m] = a[m];
+            px[m] = x[m]->data();
+        }
+        auto* AMREX_RESTRICT py = y.data();
+        ParallelForOMP(y.numLocalRows(), [=] AMREX_GPU_DEVICE (Long i) noexcept
+        {
+            T r = py[i];
+            for (int m = 0; m < N; ++m) { r += c[m]*px[m][i]; }
+            py[i] = r;
+        });
+    }
+}
+/// \endcond
+
+/**
+ * \brief y += a[0]*x[0] + a[1]*x[1] + ..., with up to 8 vectors per kernel.
+ *
+ * The terms are added in this order. For GPU builds this is asynchronous with
+ * respect to the host.
+ *
+ * \param y Vector updated in place. It must not be one of the vectors in \p x.
+ * \param a Coefficients, one for each vector in \p x.
+ * \param x Vectors with the same partition as \p y.
+ */
+template <typename T, typename Allocator>
+void Axpy (AlgVector<T,Allocator>& y, Vector<T> const& a,
+           Vector<AlgVector<T,Allocator> const*> const& x)
+{
+    AMREX_ASSERT(a.size() == x.size());
+    auto const n = int(x.size());
+    constexpr int nmax = 8;
+    for (int j = 0; j < n; j += nmax) {
+        detail::AxpyN<nmax>(y, a.data()+j, x.data()+j, std::min(nmax, n-j));
+    }
 }
 
 //! y = x + a*y. For GPU builds this is asynchronous with respect to the host.

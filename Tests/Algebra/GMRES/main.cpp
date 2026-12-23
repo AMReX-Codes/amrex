@@ -3,6 +3,7 @@
 #include <AMReX.H>
 
 #include <cmath>
+#include <limits>
 
 using namespace amrex;
 
@@ -141,6 +142,34 @@ int main (int argc, char* argv[])
         gmres.solve(xvec, bvec, Real(0.0), std::sqrt(eps)*bvec.norm2());
         AMREX_ALWAYS_ASSERT(gmres.getGMRES().getStatus() == 0 &&
                             gmres.getGMRES().getNumIters() == 0);
+
+        // Axpy with several vectors against one vector at a time, for counts
+        // that use all kernel sizes
+        {
+            constexpr int nmax = 17;
+            Vector<AlgVector<Real>> x;
+            Vector<AlgVector<Real> const*> px;
+            Vector<Real> c;
+            for (int m = 0; m < nmax; ++m) {
+                x.emplace_back(exact.partition());
+                x[m].copyAsync(exact);
+                x[m].scaleAsync(Real(1)/Real(m+3));
+                c.push_back((m%2 == 0) ? Real(m+1) : -Real(0.5)*Real(m+1));
+            }
+            for (auto const& v : x) { px.push_back(&v); }
+            for (int nvecs = 0; nvecs <= nmax; ++nvecs) {
+                AlgVector<Real> y1(exact.partition());
+                AlgVector<Real> y2(exact.partition());
+                y1.copyAsync(bvec);
+                y2.copyAsync(bvec);
+                for (int m = 0; m < nvecs; ++m) { amrex::Axpy(y1, c[m], x[m]); }
+                amrex::Axpy(y2, Vector<Real>(c.begin(), c.begin()+nvecs),
+                            Vector<AlgVector<Real> const*>(px.begin(), px.begin()+nvecs));
+                amrex::Axpy(y2, Real(-1), y1);
+                auto const diff = y2.norminf();
+                AMREX_ALWAYS_ASSERT(diff <= Real(100)*std::numeric_limits<Real>::epsilon()*y1.norminf());
+            }
+        }
     }
     amrex::Finalize();
 }
