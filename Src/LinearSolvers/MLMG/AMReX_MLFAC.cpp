@@ -365,7 +365,7 @@ struct MLFAC::Impl
     };
 
     Impl (MLABecLaplacian const& a_linop, MLFACInfo const& a_info)
-        : linop(a_linop), info(a_info)
+        : linop(&a_linop), info(a_info)
     {
         BL_PROFILE("MLFAC::define()");
         set_boundaries();
@@ -385,7 +385,7 @@ struct MLFAC::Impl
         }
     }
 
-    MLABecLaplacian const& linop;
+    MLABecLaplacian const* linop;
     MLFACInfo info;
     Real alpha = 0;
     Real beta = 1;
@@ -401,16 +401,16 @@ struct MLFAC::Impl
     // ------------------------------------------------------------------ setup
     void set_boundaries ()
     {
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop.getNComp() == 1, "MLFAC: single-component operators only");
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!linop.hasHiddenDimension(), "MLFAC: hidden dimensions are not supported");
-        for (int l = 0; l < linop.NAMRLevels(); ++l) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop.getOversetMask(l, 0) == nullptr, "MLFAC: overset masks are not supported");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop->getNComp() == 1, "MLFAC: single-component operators only");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!linop->hasHiddenDimension(), "MLFAC: hidden dimensions are not supported");
+        for (int l = 0; l < linop->NAMRLevels(); ++l) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop->getOversetMask(l, 0) == nullptr, "MLFAC: overset masks are not supported");
         }
         for (int d = 0; d < 3; ++d) {
             for (int side = 0; side < 2; ++side) {
                 // m_lobc/m_hibc hold Neumann for inhomogeneous Neumann and Robin
                 // faces: their terms are in the coefficients and right-hand side.
-                LinOpBCType const t = side == 0 ? linop.m_lobc[0][d] : linop.m_hibc[0][d];
+                LinOpBCType const t = side == 0 ? linop->m_lobc[0][d] : linop->m_hibc[0][d];
                 int code = 0;
                 if (t == LinOpBCType::Periodic) {
                     code = FACPeriodic;
@@ -428,7 +428,7 @@ struct MLFAC::Impl
         }
         // MLMG's polynomial ghost values: boundary value at -bcl (in cells
         // from the face) and the cells at 0.5, 1.5, 2.5; evaluated at -0.5.
-        int const order = linop.getMaxOrder();
+        int const order = linop->getMaxOrder();
         for (int kind = 0; kind < 2; ++kind) {
             Real const bcl = kind == FACDomainGhost ? Real(0) : Real(1);
             maxorder[kind] = amrex::lo_bc_maxorder(order, bcl, Real(1));
@@ -443,7 +443,7 @@ struct MLFAC::Impl
         }
     }
 
-    void define_level (Level& L, Geometry const& geom, BoxArray const& ba, DistributionMapping const& dm) const
+    static void define_level (Level& L, Geometry const& geom, BoxArray const& ba, DistributionMapping const& dm)
     {
         L.geom = geom;
         L.ba = ba;
@@ -463,19 +463,19 @@ struct MLFAC::Impl
 
     void define_levels ()
     {
-        int const L = linop.NAMRLevels();
+        int const L = linop->NAMRLevels();
         for (int l = 0; l + 1 < L; ++l) {
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop.Geom(l + 1).Domain() == amrex::refine(linop.Geom(l).Domain(), 2),
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop->Geom(l + 1).Domain() == amrex::refine(linop->Geom(l).Domain(), 2),
                                              "MLFAC: refinement ratio 2 only");
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop.getACoeffs(l + 1, 0)->boxArray().coarsenable(2),
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(linop->getACoeffs(l + 1, 0)->boxArray().coarsenable(2),
                                              "MLFAC: the boxes of the fine AMR levels must be coarsenable by 2");
         }
         amr.clear();
         amr.reserve(L);
         for (int l = 0; l < L; ++l) {
-            MultiFab const& acoef = *linop.getACoeffs(l, 0);
+            MultiFab const& acoef = *linop->getACoeffs(l, 0);
             amr.emplace_back();
-            define_level(amr.back(), linop.Geom(l), acoef.boxArray(), acoef.DistributionMap());
+            define_level(amr.back(), linop->Geom(l), acoef.boxArray(), acoef.DistributionMap());
         }
         for (int l = 0; l < L; ++l) {
             Level& lev = amr[l];
@@ -610,15 +610,15 @@ struct MLFAC::Impl
     {
         BL_PROFILE("MLFAC::update()");
         [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!linop.needsUpdate(),
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!linop->needsUpdate(),
                                          "MLFAC::update: the operator has not been prepared since its coefficients changed (call it after an MLMG solve or apply)");
-        alpha = linop.getAScalar();
-        beta = linop.getBScalar();
+        alpha = linop->getAScalar();
+        beta = linop->getBScalar();
         int const L = static_cast<int>(amr.size());
         for (int l = 0; l < L; ++l) {
             Level& lev = amr[l];
-            MultiFab::Copy(lev.a, *linop.getACoeffs(l, 0), 0, 0, 1, 0);
-            auto const bcoef = linop.getBCoeffs(l, 0);
+            MultiFab::Copy(lev.a, *linop->getACoeffs(l, 0), 0, 0, 1, 0);
+            auto const bcoef = linop->getBCoeffs(l, 0);
             for (int d = 0; d < 3; ++d) {
                 MultiFab::Copy(lev.B[d], *bcoef[d], 0, 0, 1, 0);
             }
@@ -630,8 +630,8 @@ struct MLFAC::Impl
         // covered cell or of a coarse/fine face, so the operator is unchanged.
         for (int l = L - 1; l > 0; --l) {
             amrex::average_down(amr[l].a, amr[l - 1].a, 0, 1, IntVect(2));
-            amrex::average_down_faces(Array<MultiFab const*, 3>{&amr[l].B[0], &amr[l].B[1], &amr[l].B[2]},
-                                      Array<MultiFab*, 3>{&amr[l - 1].B[0], &amr[l - 1].B[1], &amr[l - 1].B[2]}, IntVect(2),
+            amrex::average_down_faces(amrex::GetArrOfConstPtrs(amr[l].B),
+                                      amrex::GetArrOfPtrs(amr[l - 1].B), IntVect(2),
                                       amr[l - 1].geom);
         }
         MultiFab::Copy(mg[0].a, amr[0].a, 0, 0, 1, 0);
@@ -658,8 +658,8 @@ struct MLFAC::Impl
     {
         if (!c.agg) {
             amrex::average_down(f.a, c.a, 0, 1, IntVect(2));
-            amrex::average_down_faces(Array<MultiFab const*, 3>{&f.B[0], &f.B[1], &f.B[2]},
-                                      Array<MultiFab*, 3>{&c.B[0], &c.B[1], &c.B[2]}, IntVect(2));
+            amrex::average_down_faces(amrex::GetArrOfConstPtrs(f.B),
+                                      amrex::GetArrOfPtrs(c.B), IntVect(2));
             return;
         }
         if (c.aggfine) {
@@ -673,8 +673,8 @@ struct MLFAC::Impl
                 tb[d].ParallelCopy(f.B[d]); // a face shared by two boxes holds the same value in both
             }
             amrex::average_down(ta, c.a, 0, 1, IntVect(2));
-            amrex::average_down_faces(Array<MultiFab const*, 3>{&tb[0], &tb[1], &tb[2]},
-                                      Array<MultiFab*, 3>{&c.B[0], &c.B[1], &c.B[2]}, IntVect(2));
+            amrex::average_down_faces(amrex::GetArrOfConstPtrs(tb),
+                                      amrex::GetArrOfPtrs(c.B), IntVect(2));
             return;
         }
         BoxArray const cba = amrex::coarsen(f.ba, 2);
@@ -684,8 +684,8 @@ struct MLFAC::Impl
             tb[d].define(amrex::convert(cba, IntVect::TheDimensionVector(d)), f.dm, 1, 0);
         }
         amrex::average_down(f.a, ta, 0, 1, IntVect(2));
-        amrex::average_down_faces(Array<MultiFab const*, 3>{&f.B[0], &f.B[1], &f.B[2]},
-                                  Array<MultiFab*, 3>{&tb[0], &tb[1], &tb[2]}, IntVect(2));
+        amrex::average_down_faces(amrex::GetArrOfConstPtrs(f.B),
+                                  amrex::GetArrOfPtrs(tb), IntVect(2));
         c.a.ParallelCopy(ta);
         for (int d = 0; d < 3; ++d) {
             c.B[d].ParallelCopy(tb[d]);
