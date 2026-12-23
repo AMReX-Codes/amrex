@@ -100,6 +100,10 @@ MLEBABecLap::define_ab_coeffs ()
     m_a_coeffs.resize(m_num_amr_levels);
     m_b_coeffs.resize(m_num_amr_levels);
     m_cc_mask.resize(m_num_amr_levels);
+    // Built on demand; a re-define starts without them.
+    m_eb_phi.clear();
+    m_eb_b_coeffs.clear();
+    m_eb_neumann_flux.clear();
     m_eb_phi.resize(m_num_amr_levels);
     m_eb_b_coeffs.resize(m_num_amr_levels);
     m_eb_neumann_flux.resize(m_num_amr_levels);

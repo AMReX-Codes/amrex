@@ -829,6 +829,11 @@ MLCellLinOpT<MF>::defineAuxData ()
 {
     BL_PROFILE("MLCellLinOp::defineAuxData()");
 
+    // A re-define starts from empty registers and masks.
+    m_undrrelxr.clear();
+    m_maskvals.clear();
+    m_volinv.clear();
+
     m_undrrelxr.resize(this->m_num_amr_levels);
     m_maskvals.resize(this->m_num_amr_levels);
     m_fluxreg.resize(this->m_num_amr_levels-1);
@@ -896,6 +901,10 @@ MLCellLinOpT<MF>::defineBC ()
     BL_PROFILE("MLCellLinOp::defineBC()");
 
     const int ncomp = this->getNComp();
+
+    // Built on demand; a re-define starts without them.
+    m_bndry_sol_zero.clear();
+    m_crse_sol_br.clear();
 
     m_bndry_sol.resize(this->m_num_amr_levels);
     m_crse_sol_br.resize(this->m_num_amr_levels);

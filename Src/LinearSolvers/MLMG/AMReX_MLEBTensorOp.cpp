@@ -40,6 +40,8 @@ MLEBTensorOp::define (const Vector<Geometry>& a_geom,
     MLEBABecLap::define(a_geom, a_grids, a_dmap, a_info, a_factory, AMREX_SPACEDIM);
 
     m_kappa.clear();
+    m_has_kappa = false;
+    m_has_eb_kappa = false;
     m_kappa.resize(NAMRLevels());
     m_eb_kappa.resize(NAMRLevels());
     m_tauflux.resize(NAMRLevels());
