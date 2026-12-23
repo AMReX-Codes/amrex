@@ -389,7 +389,7 @@ MLNodeLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs) co
     auto const& rhsarr_ma = rhs.const_arrays();
     auto const& dmskarr_ma = dmsk.const_arrays();
 #else
-    if (sigma[0] == nullptr) {
+    if (sigma[0] == nullptr && this->m_coarsening_strategy != CoarseningStrategy::RAP) {
         AMREX_ALWAYS_ASSERT(regular_coarsening);
     }
 #endif

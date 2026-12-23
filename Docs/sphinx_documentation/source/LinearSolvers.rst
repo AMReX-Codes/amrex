@@ -540,6 +540,13 @@ consolidation strategy for multigrid coarsening.
   cell-centered solvers smooth with a line solve along the uncoarsened
   direction.  That smoother runs on the CPU only, so cell-centered
   semi-coarsening is not supported in GPU builds and will abort.
+  :cpp:`MLNodeLaplacian` with the RAP coarsening strategy, which is the
+  default in builds with embedded boundaries, applies semi-coarsening on
+  stretched cells by itself, as described for :cpp:`MLEBNodeFDLaplacian`
+  below.  A pinned direction takes precedence.  With the sigma strategy it
+  converges slowly on stretched cells unless the direction of the longest
+  cells is pinned and the number of levels is set to about the base-2
+  logarithm of the cell aspect ratio.
 
 :cpp:`MLMG::setThrowException(bool)` controls whether multigrid failure results
 in aborting (default) or throwing an exception, whereby control will return to the calling

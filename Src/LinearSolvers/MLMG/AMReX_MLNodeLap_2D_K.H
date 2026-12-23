@@ -1551,245 +1551,11 @@ void mlndlap_set_stencil_s0 (int i, int j, int k, Array4<T> const& sten) noexcep
                     + sten(i  ,j-1,k,2) + sten(i  ,j  ,k,2)
                     + sten(i-1,j-1,k,3) + sten(i  ,j-1,k,3)
                     + sten(i-1,j  ,k,3) + sten(i  ,j  ,k,3));
-    sten(i,j,k,4) = T(1.0) / (std::abs(sten(i-1,j  ,k,1)) + std::abs(sten(i,j  ,k,1))
-                               + std::abs(sten(i  ,j-1,k,2)) + std::abs(sten(i,j  ,k,2))
-                               + std::abs(sten(i-1,j-1,k,3)) + std::abs(sten(i,j-1,k,3))
-                               + std::abs(sten(i-1,j  ,k,3)) + std::abs(sten(i,j  ,k,3)) + eps_v<T>);
 }
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_stencil_rap (int i, int j, int, Array4<T> const& csten,
-                          Array4<std::type_identity_t<T> const> const& fsten) noexcept
-{
-    using namespace nodelap_detail;
-
-    constexpr int k = 0;
-
-#if 0
-    auto interp_from_mm_to = [&fsten] (int i_, int j_) -> T {
-        T wxm = std::abs(fsten(i_-1,j_  ,0,1))/(std::abs(fsten(i_-1,j_-1,0,3))+std::abs(fsten(i_-1,j_  ,0,3))+eps_v<T>);
-        T wym = std::abs(fsten(i_  ,j_-1,0,2))/(std::abs(fsten(i_-1,j_-1,0,3))+std::abs(fsten(i_  ,j_-1,0,3))+eps_v<T>);
-        T wmm = std::abs(fsten(i_-1,j_-1,0,3)) * (T(1.) + wxm + wym);
-        return wmm * fsten(i_,j_,0,4);
-    };
-#endif
-
-    auto interp_from_mp_to = [&fsten] (int i_, int j_) -> T {
-        T wxm = std::abs(fsten(i_-1,j_  ,0,1))/(std::abs(fsten(i_-1,j_-1,0,3))+std::abs(fsten(i_-1,j_  ,0,3))+eps_v<T>);
-        T wyp = std::abs(fsten(i_  ,j_  ,0,2))/(std::abs(fsten(i_-1,j_  ,0,3))+std::abs(fsten(i_  ,j_  ,0,3))+eps_v<T>);
-        T wmp = std::abs(fsten(i_-1,j_  ,0,3)) *(T(1.) + wxm + wyp);
-        return wmp * fsten(i_,j_,0,4);
-    };
-
-    auto interp_from_pm_to = [&fsten] (int i_, int j_) -> T {
-        T wxp = std::abs(fsten(i_  ,j_  ,0,1))/(std::abs(fsten(i_  ,j_-1,0,3))+std::abs(fsten(i_  ,j_  ,0,3))+eps_v<T>);
-        T wym = std::abs(fsten(i_  ,j_-1,0,2))/(std::abs(fsten(i_-1,j_-1,0,3))+std::abs(fsten(i_  ,j_-1,0,3))+eps_v<T>);
-        T wpm = std::abs(fsten(i_  ,j_-1,0,3)) * (T(1.) + wxp + wym);
-        return wpm * fsten(i_,j_,0,4);
-    };
-
-    auto interp_from_pp_to = [&fsten] (int i_, int j_) -> T {
-        T wxp = std::abs(fsten(i_  ,j_  ,0,1))/(std::abs(fsten(i_  ,j_-1,0,3))+std::abs(fsten(i_  ,j_  ,0,3))+eps_v<T>);
-        T wyp = std::abs(fsten(i_  ,j_  ,0,2))/(std::abs(fsten(i_-1,j_  ,0,3))+std::abs(fsten(i_  ,j_  ,0,3))+eps_v<T>);
-        T wpp = std::abs(fsten(i_  ,j_  ,0,3)) * (T(1.) + wxp + wyp);
-        return wpp * fsten(i_,j_,0,4);
-    };
-
-    auto interp_from_m0_to = [&fsten] (int i_, int j_) -> T {
-        return std::abs(fsten(i_-1,j_,0,1))/(std::abs(fsten(i_-1,j_,0,1))+std::abs(fsten(i_,j_,0,1))+eps_v<T>);
-    };
-
-    auto interp_from_p0_to = [&fsten] (int i_, int j_) -> T {
-        return std::abs(fsten(i_,j_,0,1))/(std::abs(fsten(i_-1,j_,0,1))+std::abs(fsten(i_,j_,0,1))+eps_v<T>);
-    };
-
-    auto interp_from_0m_to = [&fsten] (int i_, int j_) -> T {
-        return std::abs(fsten(i_,j_-1,0,2))/(std::abs(fsten(i_,j_-1,0,2))+std::abs(fsten(i_,j_,0,2))+eps_v<T>);
-    };
-
-    auto interp_from_0p_to = [&fsten] (int i_, int j_) -> T {
-        return std::abs(fsten(i_,j_,0,2))/(std::abs(fsten(i_,j_-1,0,2))+std::abs(fsten(i_,j_,0,2))+eps_v<T>);
-    };
-
-#if 0
-    auto Amm = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_-1,j_-1,0,3);
-    };
-#endif
-
-    auto A0m = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_-1,0,2);
-    };
-
-    auto Apm = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_-1,0,3);
-    };
-
-    auto Am0 = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_-1,j_,0,1);
-    };
-
-    auto A00 = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_,0,0);
-    };
-
-    auto Ap0 = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_,0,1);
-    };
-
-    auto Amp = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_-1,j_,0,3);
-    };
-
-    auto A0p = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_,0,2);
-    };
-
-    auto App = [&fsten] (int i_, int j_) -> T {
-        return fsten(i_,j_,0,3);
-    };
-
-#if 0
-    auto restrict_from_mm_to = [&fsten] (int ii_, int jj_) -> T {
-        T wxp = std::abs(fsten(ii_-1,jj_-1,0,1))/(std::abs(fsten(ii_-1,jj_-2,0,3))+std::abs(fsten(ii_-1,jj_-1,0,3))+eps_v<T>);
-        T wyp = std::abs(fsten(ii_-1,jj_-1,0,2))/(std::abs(fsten(ii_-2,jj_-1,0,3))+std::abs(fsten(ii_-1,jj_-1,0,3))+eps_v<T>);
-        T wpp = std::abs(fsten(ii_-1,jj_-1,0,3))*(T(1.)+wxp+wyp);
-        return wpp * fsten(ii_-1,jj_-1,0,4);
-    };
-#endif
-
-    auto restrict_from_0m_to = [&fsten] (int ii_, int jj_) -> T {
-        return std::abs(fsten(ii_,jj_-1,0,2))/(std::abs(fsten(ii_,jj_-2,0,2))+std::abs(fsten(ii_,jj_-1,0,2))+eps_v<T>);
-    };
-
-    auto restrict_from_pm_to = [&fsten] (int ii_, int jj_) -> T {
-        T wxm = std::abs(fsten(ii_  ,jj_-1,0,1))/(std::abs(fsten(ii_,jj_-2,0,3))+std::abs(fsten(ii_  ,jj_-1,0,3))+eps_v<T>);
-        T wyp = std::abs(fsten(ii_+1,jj_-1,0,2))/(std::abs(fsten(ii_,jj_-1,0,3))+std::abs(fsten(ii_+1,jj_-1,0,3))+eps_v<T>);
-        T wmp = std::abs(fsten(ii_  ,jj_-1,0,3)) *(T(1.) + wxm + wyp);
-        return wmp * fsten(ii_+1,jj_-1,0,4);
-    };
-
-    auto restrict_from_m0_to = [&fsten] (int ii_, int jj_) -> T {
-        return std::abs(fsten(ii_-1,jj_,0,1))/(std::abs(fsten(ii_-2,jj_,0,1))+std::abs(fsten(ii_-1,jj_,0,1))+eps_v<T>);
-    };
-
-    auto restrict_from_p0_to = [&fsten] (int ii_, int jj_) -> T {
-        return std::abs(fsten(ii_,jj_,0,1))/(std::abs(fsten(ii_,jj_,0,1))+std::abs(fsten(ii_+1,jj_,0,1))+eps_v<T>);
-    };
-
-    auto restrict_from_mp_to = [&fsten] (int ii_, int jj_) -> T {
-        T wxp = std::abs(fsten(ii_-1,jj_+1,0,1))/(std::abs(fsten(ii_-1,jj_,0,3))+std::abs(fsten(ii_-1,jj_+1,0,3))+eps_v<T>);
-        T wym = std::abs(fsten(ii_-1,jj_  ,0,2))/(std::abs(fsten(ii_-2,jj_,0,3))+std::abs(fsten(ii_-1,jj_  ,0,3))+eps_v<T>);
-        T wpm = std::abs(fsten(ii_-1,jj_  ,0,3)) * (T(1.) + wxp + wym);
-        return wpm * fsten(ii_-1,jj_+1,0,4);
-    };
-
-    auto restrict_from_0p_to = [&fsten] (int ii_, int jj_) -> T {
-        return std::abs(fsten(ii_,jj_,0,2))/(std::abs(fsten(ii_,jj_,0,2))+std::abs(fsten(ii_,jj_+1,0,2))+eps_v<T>);
-    };
-
-    auto restrict_from_pp_to = [&fsten] (int ii_, int jj_) -> T {
-        T wxm = std::abs(fsten(ii_  ,jj_+1,0,1))/(std::abs(fsten(ii_  ,jj_  ,0,3))+std::abs(fsten(ii_  ,jj_+1,0,3))+eps_v<T>);
-        T wym = std::abs(fsten(ii_+1,jj_  ,0,2))/(std::abs(fsten(ii_  ,jj_  ,0,3))+std::abs(fsten(ii_+1,jj_  ,0,3))+eps_v<T>);
-        T wmm = std::abs(fsten(ii_  ,jj_  ,0,3)) * (T(1.) + wxm + wym);
-        return wmm * fsten(ii_+1,jj_+1,0,4);
-    };
-
-    int ii = 2*i;
-    int jj = 2*j;
-    Array2D<T,-1,1,-1,1> ap, p;
-
-    // csten(i,j,k,1)
-    p(-1,-1) = interp_from_pp_to(ii+1,jj-1);
-    p( 0,-1) = interp_from_0p_to(ii+2,jj-1);
-    p(-1, 0) = interp_from_p0_to(ii+1,jj  );
-    p( 0, 0) = T(1.);
-    p(-1, 1) = interp_from_pm_to(ii+1,jj+1);
-    p( 0, 1) = interp_from_0m_to(ii+2,jj+1);
-
-    ap(0,-1) = Ap0(ii,jj-1)*p(-1,-1) + App(ii,jj-1)*p(-1,0);
-    ap(1,-1) = A00(ii+1,jj-1)*p(-1,-1) + Ap0(ii+1,jj-1)*p(0,-1)
-        +      A0p(ii+1,jj-1)*p(-1,0) + App(ii+1,jj-1)*p(0,0);
-    ap(0,0) = Apm(ii,jj)*p(-1,-1) + Ap0(ii,jj)*p(-1,0) + App(ii,jj)*p(-1,1);
-    ap(1,0) = A0m(ii+1,jj)*p(-1,-1) + Apm(ii+1,jj)*p(0,-1)
-        +     A00(ii+1,jj)*p(-1,0) + Ap0(ii+1,jj)*p(0,0)
-        +     A0p(ii+1,jj)*p(-1,1) + App(ii+1,jj)*p(0,1);
-    ap(0,1) = Apm(ii,jj+1)*p(-1,0) + Ap0(ii,jj+1)*p(-1,1);
-    ap(1,1) = A0m(ii+1,jj+1)*p(-1,0) + Apm(ii+1,jj+1)*p(0,0)
-        +     A00(ii+1,jj+1)*p(-1,1) + Ap0(ii+1,jj+1)*p(0,1);
-
-    csten(i,j,k,1) = T(0.25)*(restrict_from_0m_to(ii,jj)*ap(0,-1)
-                               + restrict_from_pm_to(ii,jj)*ap(1,-1)
-                               + ap(0,0)
-                               + restrict_from_p0_to(ii,jj)*ap(1,0)
-                               + restrict_from_0p_to(ii,jj)*ap(0,1)
-                               + restrict_from_pp_to(ii,jj)*ap(1,1));
-
-    // csten(i,j,k,2)
-    p(-1,-1) = interp_from_pp_to(ii-1,jj+1);
-    p( 0,-1) = interp_from_0p_to(ii  ,jj+1);
-    p( 1,-1) = interp_from_mp_to(ii+1,jj+1);
-    p(-1, 0) = interp_from_p0_to(ii-1,jj+2);
-    p( 0, 0) = T(1.);
-    p( 1, 0) = interp_from_m0_to(ii+1,jj+2);
-
-    ap(-1,0) = A0p(ii-1,jj)*p(-1,-1) + App(ii-1,jj)*p(0,-1);
-    ap(0,0) = Amp(ii,jj)*p(-1,-1) + A0p(ii,jj)*p(0,-1) + App(ii,jj)*p(1,-1);
-    ap(1,0) = Amp(ii+1,jj)*p(0,-1) + A0p(ii+1,jj)*p(1,-1);
-    ap(-1,1) = A00(ii-1,jj+1)*p(-1,-1) + Ap0(ii-1,jj+1)*p(0,-1)
-        +      A0p(ii-1,jj+1)*p(-1,0) + App(ii-1,jj+1)*p(0,0);
-    ap(0,1) = Am0(ii,jj+1)*p(-1,-1) + A00(ii,jj+1)*p(0,-1) + Ap0(ii,jj+1)*p(1,-1)
-        +     Amp(ii,jj+1)*p(-1,0) + A0p(ii,jj+1)*p(0,0) + App(ii,jj+1)*p(1,0);
-    ap(1,1) = Am0(ii+1,jj+1)*p(0,-1) + A00(ii+1,jj+1)*p(1,-1)
-        +     Amp(ii+1,jj+1)*p(0,0) + A0p(ii+1,jj+1)*p(1,0);
-
-    csten(i,j,k,2) = T(0.25)*(restrict_from_m0_to(ii,jj)*ap(-1,0)
-                            + ap(0,0)
-                            + restrict_from_p0_to(ii,jj)*ap(1,0)
-                            + restrict_from_mp_to(ii,jj)*ap(-1,1)
-                            + restrict_from_0p_to(ii,jj)*ap(0,1)
-                            + restrict_from_pp_to(ii,jj)*ap(1,1));
-
-    // csten(i,j,k,3)
-    p(-1,-1) = interp_from_pp_to(ii+1,jj+1);
-    p( 0,-1) = interp_from_0p_to(ii+2,jj+1);
-    p(-1, 0) = interp_from_p0_to(ii+1,jj+2);
-    p( 0, 0) = T(1.);
-
-    ap(0,0) = App(ii,jj)*p(-1,-1);
-    ap(1,0) = A0p(ii+1,jj)*p(-1,-1) + App(ii+1,jj)*p(0,-1);
-    ap(0,1) = Ap0(ii,jj+1)*p(-1,-1) + App(ii,jj+1)*p(-1,0);
-    ap(1,1) = A00(ii+1,jj+1)*p(-1,-1) + Ap0(ii+1,jj+1)*p(0,-1)
-        +     A0p(ii+1,jj+1)*p(-1,0) + App(ii+1,jj+1)*p(0,0);
-
-    T cross1 = T(0.25)*(ap(0,0)
-                           + restrict_from_p0_to(ii,jj)*ap(1,0)
-                           + restrict_from_0p_to(ii,jj)*ap(0,1)
-                           + restrict_from_pp_to(ii,jj)*ap(1,1));
-
-    p(0,-1) = interp_from_0p_to(ii,jj+1);
-    p(1,-1) = interp_from_mp_to(ii+1,jj+1);
-    p(0, 0) = T(1.);
-    p(1, 0) = interp_from_m0_to(ii+1,jj+2);
-
-    ap(-1,0) = Amp(ii+1,jj)*p(0,-1) + A0p(ii+1,jj)*p(1,-1);
-    ap( 0,0) = Amp(ii+2,jj)*p(1,-1);
-    ap(-1,1) = Am0(ii+1,jj+1)*p(0,-1) + A00(ii+1,jj+1)*p(1,-1) + Amp(ii+1,jj+1)*p(0,0)
-        + A0p(ii+1,jj+1)*p(1,0);
-    ap( 0,1) = Am0(ii+2,jj+1)*p(1,-1) + Amp(ii+2,jj+1)*p(1,0);
-
-    T cross2 = T(0.25)*(ap(0,0)
-                           + restrict_from_m0_to(ii+2,jj)*ap(-1,0)
-                           + restrict_from_mp_to(ii+2,jj)*ap(-1,1)
-                           + restrict_from_0p_to(ii+2,jj)*ap( 0,1));
-
-    csten(i,j,k,3) = T(0.5)*(cross1+cross2);
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-T mlndlap_adotx_sten_doit (int i, int j, int k, Array4<T const> const& x,
+T mlndlap_adotx_sten_compact (int i, int j, int k, Array4<T const> const& x,
                               Array4<std::type_identity_t<T> const> const& sten) noexcept
 {
     return     x(i-1,j-1,k)*sten(i-1,j-1,k,3)
@@ -1801,160 +1567,6 @@ T mlndlap_adotx_sten_doit (int i, int j, int k, Array4<T const> const& x,
         +      x(i-1,j+1,k)*sten(i-1,j  ,k,3)
         +      x(i  ,j+1,k)*sten(i  ,j  ,k,2)
         +      x(i+1,j+1,k)*sten(i  ,j  ,k,3);
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-T mlndlap_adotx_sten (int i, int j, int k, Array4<T const> const& x,
-                         Array4<std::type_identity_t<T> const> const& sten, Array4<int const> const& msk) noexcept
-{
-    if (msk(i,j,k)) {
-        return T(0.0);
-    } else {
-        return mlndlap_adotx_sten_doit(i,j,k,x,sten);
-    }
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_gauss_seidel_sten (int i, int j, int k, Array4<T> const& sol,
-                                Array4<std::type_identity_t<T> const> const& rhs,
-                                Array4<std::type_identity_t<T> const> const& sten,
-                                Array4<int const> const& msk) noexcept
-{
-    if (msk(i,j,k)) {
-        sol(i,j,k) = T(0.0);
-    } else if (sten(i,j,k,0) != T(0.0)) {
-        T Ax = mlndlap_adotx_sten_doit<T>(i,j,k,sol,sten);
-        sol(i,j,k) += (rhs(i,j,k) - Ax) / sten(i,j,k,0);
-    }
-}
-
-template <typename T>
-inline
-void mlndlap_gauss_seidel_sten (Box const& bx, Array4<T> const& sol,
-                                Array4<std::type_identity_t<T> const> const& rhs,
-                                Array4<std::type_identity_t<T> const> const& sten,
-                                Array4<int const> const& msk) noexcept
-{
-    AMREX_LOOP_3D(bx, i, j, k,
-    {
-        mlndlap_gauss_seidel_sten(i,j,k,sol,rhs,sten,msk);
-    });
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_interpadd_rap (int i, int j, int, Array4<T> const& fine,
-                            Array4<std::type_identity_t<T> const> const& crse, Array4<std::type_identity_t<T> const> const& sten,
-                            Array4<int const> const& msk) noexcept
-{
-    using namespace nodelap_detail;
-
-    if (!msk(i,j,0) && sten(i,j,0,0) != T(0.0)) {
-        int ic = amrex::coarsen(i,2);
-        int jc = amrex::coarsen(j,2);
-        bool ieven = ic*2 == i;
-        bool jeven = jc*2 == j;
-        T fv;
-        if (ieven && jeven) {
-            fv = crse(ic,jc,0);
-        } else if (ieven) {
-            T wym = std::abs(sten(i,j-1,0,2));
-            T wyp = std::abs(sten(i,j  ,0,2));
-            fv = (wym*crse(ic,jc,0) + wyp*crse(ic,jc+1,0)) / (wym+wyp+eps_v<T>);
-        } else if (jeven) {
-            T wxm = std::abs(sten(i-1,j,0,1));
-            T wxp = std::abs(sten(i  ,j,0,1));
-            fv = (wxm*crse(ic,jc,0) + wxp*crse(ic+1,jc,0)) / (wxm+wxp+eps_v<T>);
-        } else {
-            T wxm = std::abs(sten(i-1,j  ,0,1)) /
-                (std::abs(sten(i-1,j-1,0,3))+std::abs(sten(i-1,j  ,0,3))+eps_v<T>);
-            T wxp = std::abs(sten(i  ,j  ,0,1)) /
-                (std::abs(sten(i  ,j-1,0,3))+std::abs(sten(i  ,j  ,0,3))+eps_v<T>);
-            T wym = std::abs(sten(i  ,j-1,0,2)) /
-                (std::abs(sten(i-1,j-1,0,3))+std::abs(sten(i  ,j-1,0,3))+eps_v<T>);
-            T wyp = std::abs(sten(i  ,j  ,0,2)) /
-                (std::abs(sten(i-1,j  ,0,3))+std::abs(sten(i  ,j  ,0,3))+eps_v<T>);
-            T wmm = std::abs(sten(i-1,j-1,0,3)) * (T(1.0) + wxm + wym);
-            T wpm = std::abs(sten(i,j-1,0,3)) * (T(1.0) + wxp + wym);
-            T wmp = std::abs(sten(i-1,j,0,3)) *(T(1.0) + wxm + wyp);
-            T wpp = std::abs(sten(i,j,0,3)) * (T(1.0) + wxp + wyp);
-            fv = (wmm*crse(ic,jc,0) + wpm*crse(ic+1,jc,0)
-                  + wmp*crse(ic,jc+1,0) + wpp*crse(ic+1,jc+1,0))
-                / (wmm+wpm+wmp+wpp+eps_v<T>);
-        }
-
-        fine(i,j,0) += fv;
-    }
-}
-
-template <typename T>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void mlndlap_restriction_rap (int i, int j, int /*k*/, Array4<T> const& crse,
-                              Array4<std::type_identity_t<T> const> const& fine, Array4<std::type_identity_t<T> const> const& sten,
-                              Array4<int const> const& msk) noexcept
-{
-    using namespace nodelap_detail;
-
-    int ii = i*2;
-    int jj = j*2;
-    if (msk(ii,jj,0)) {
-        crse(i,j,0) = T(0.0);
-    } else {
-
-        T cv = fine(ii,jj,0)
-            + fine(ii-1,jj  ,0)*std::abs(sten(ii-1,jj  ,0,1))
-            /                  (std::abs(sten(ii-2,jj  ,0,1))
-                               +std::abs(sten(ii-1,jj  ,0,1))+eps_v<T>)
-            + fine(ii+1,jj  ,0)*std::abs(sten(ii  ,jj  ,0,1))
-            /                  (std::abs(sten(ii  ,jj  ,0,1))
-                               +std::abs(sten(ii+1,jj  ,0,1))+eps_v<T>)
-            + fine(ii  ,jj-1,0)*std::abs(sten(ii  ,jj-1,0,2))
-            /                  (std::abs(sten(ii  ,jj-2,0,2))
-                               +std::abs(sten(ii  ,jj-1,0,2))+eps_v<T>)
-            + fine(ii  ,jj+1,0)*std::abs(sten(ii  ,jj  ,0,2))
-            /                  (std::abs(sten(ii  ,jj  ,0,2))
-                               +std::abs(sten(ii  ,jj+1,0,2))+eps_v<T>);
-
-        T wxp = std::abs(sten(ii-1,jj-1,0,1))
-            /     (std::abs(sten(ii-1,jj-2,0,3))
-                  +std::abs(sten(ii-1,jj-1,0,3))+eps_v<T>);
-        T wyp = std::abs(sten(ii-1,jj-1,0,2))
-            /     (std::abs(sten(ii-2,jj-1,0,3))
-                  +std::abs(sten(ii-1,jj-1,0,3))+eps_v<T>);
-        T wpp = std::abs(sten(ii-1,jj-1,0,3))*(T(1.0) + wxp + wyp);
-        cv +=           wpp*sten(ii-1,jj-1,0,4)*fine(ii-1,jj-1,0);
-
-        T wxm = std::abs(sten(ii  ,jj-1,0,1))
-            /     (std::abs(sten(ii  ,jj-2,0,3))
-                  +std::abs(sten(ii  ,jj-1,0,3))+eps_v<T>);
-        wyp      = std::abs(sten(ii+1,jj-1,0,2))
-            /     (std::abs(sten(ii  ,jj-1,0,3))
-                  +std::abs(sten(ii+1,jj-1,0,3))+eps_v<T>);
-        T wmp = std::abs(sten(ii  ,jj-1,0,3))*(T(1.0) + wxm + wyp);
-        cv +=           wmp*sten(ii+1,jj-1,0,4)*fine(ii+1,jj-1,0);
-
-        wxp      = std::abs(sten(ii-1,jj+1,0,1))
-            /     (std::abs(sten(ii-1,jj  ,0,3))
-                  +std::abs(sten(ii-1,jj+1,0,3))+eps_v<T>);
-        T wym = std::abs(sten(ii-1,jj  ,0,2))
-            /     (std::abs(sten(ii-2,jj  ,0,3))
-                  +std::abs(sten(ii-1,jj  ,0,3))+eps_v<T>);
-        T wpm = std::abs(sten(ii-1,jj  ,0,3)) * (T(1.0) + wxp + wym);
-        cv +=           wpm*sten(ii-1,jj+1,0,4)*fine(ii-1,jj+1,0);
-
-        wxm      = std::abs(sten(ii  ,jj+1,0,1))
-            /     (std::abs(sten(ii  ,jj  ,0,3))
-                  +std::abs(sten(ii  ,jj+1,0,3))+eps_v<T>);
-        wym      = std::abs(sten(ii+1,jj  ,0,2))
-            /     (std::abs(sten(ii  ,jj  ,0,3))
-                  +std::abs(sten(ii+1,jj  ,0,3))+eps_v<T>);
-        T wmm = std::abs(sten(ii  ,jj  ,0,3)) * (T(1.0) + wxm + wym);
-        cv +=           wmm*sten(ii+1,jj+1,0,4)*fine(ii+1,jj+1,0);
-
-        crse(i,j,0) = cv * T(0.25);
-    }
 }
 
 #ifdef AMREX_USE_EB
@@ -2354,55 +1966,55 @@ void mlndlap_fillijmat_sten_cpu (Box const& ndbx,
         if (lid(i,j,k) >= 0)
         {
             cols[nelems] = gid(i,j,k);
-            mat[nelems] = sten(i,j,k,0);
+            mat[nelems] = mlndlap_sten(sten,i,j,k,0,0,0);
             AlgInt nelems_old = nelems;
             ++nelems;
 
             if                (gid(i-1,j-1,k) < gidmax) {
                 cols[nelems] = gid(i-1,j-1,k);
-                mat[nelems] = sten(i-1,j-1,k,3);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,-1,0);
                 ++nelems;
             }
 
             if                (gid(i,j-1,k) < gidmax) {
                 cols[nelems] = gid(i,j-1,k);
-                mat[nelems] = sten(i,j-1,k,2);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,-1,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j-1,k) < gidmax) {
                 cols[nelems] = gid(i+1,j-1,k);
-                mat[nelems] = sten(i  ,j-1,k,3);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,-1,0);
                 ++nelems;
             }
 
             if                (gid(i-1,j,k) < gidmax) {
                 cols[nelems] = gid(i-1,j,k);
-                mat[nelems] = sten(i-1,j,k,1);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,0,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j,k) < gidmax) {
                 cols[nelems] = gid(i+1,j,k);
-                mat[nelems] = sten(i  ,j,k,1);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,0,0);
                 ++nelems;
             }
 
             if                (gid(i-1,j+1,k) < gidmax) {
                 cols[nelems] = gid(i-1,j+1,k);
-                mat[nelems] = sten(i-1,j  ,k,3);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,-1,1,0);
                 ++nelems;
             }
 
             if                (gid(i,j+1,k) < gidmax) {
                 cols[nelems] = gid(i,j+1,k);
-                mat[nelems] = sten(i,j  ,k,2);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,0,1,0);
                 ++nelems;
             }
 
             if                (gid(i+1,j+1,k) < gidmax) {
                 cols[nelems] = gid(i+1,j+1,k);
-                mat[nelems] = sten(i  ,j  ,k,3);
+                mat[nelems] = mlndlap_sten(sten,i,j,k,1,1,0);
                 ++nelems;
             }
 
@@ -2882,7 +2494,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j-1,k);
-                    mat[ps] = sten(i-1,j-1,k,3);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,-1,0);
                 }
                 ++nelems;
             }
@@ -2893,7 +2505,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j-1,k);
-                    mat[ps] = sten(i,j-1,k,2);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,-1,0);
                 }
                 ++nelems;
             }
@@ -2904,7 +2516,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j-1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j-1,k);
-                    mat[ps] = sten(i  ,j-1,k,3);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,-1,0);
                 }
                 ++nelems;
             }
@@ -2915,7 +2527,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j,k);
-                    mat[ps] = sten(i-1,j,k,1);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,0,0);
                 }
                 ++nelems;
             }
@@ -2926,7 +2538,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j,k);
-                    mat[ps] = sten(i  ,j,k,1);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,0,0);
                 }
                 ++nelems;
             }
@@ -2937,7 +2549,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i-1,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i-1,j+1,k);
-                    mat[ps] = sten(i-1,j  ,k,3);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,-1,1,0);
                 }
                 ++nelems;
             }
@@ -2948,7 +2560,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i,j+1,k);
-                    mat[ps] = sten(i,j  ,k,2);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,0,1,0);
                 }
                 ++nelems;
             }
@@ -2959,7 +2571,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
             if                (gid(i+1,j+1,k) < gidmax) {
                 if (offset != 0) {
                     cols[ps] = gid(i+1,j+1,k);
-                    mat[ps] = sten(i  ,j  ,k,3);
+                    mat[ps] = mlndlap_sten(sten,i,j,k,1,1,0);
                 }
                 ++nelems;
             }
@@ -2968,7 +2580,7 @@ void mlndlap_fillijmat_sten_gpu (const int ps, const int i, const int j, const i
 
         // Only offset == 0 could get this far.
         cols[ps] = gid(i,j,k);
-        mat[ps] = sten(i,j,k,0);
+        mat[ps] = mlndlap_sten(sten,i,j,k,0,0,0);
         ncols[lid(i,j,k)] = nelems+1;
     }
 }

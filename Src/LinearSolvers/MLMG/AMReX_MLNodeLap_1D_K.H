@@ -421,8 +421,21 @@ void mlndlap_set_stencil_s0 (int /*i*/, int /*j*/, int /*k*/, Array4<T> const&) 
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_set_interp_rap (int /*i*/, int /*j*/, int /*k*/, int /*nnz*/, Array4<T> const&,
+                             Array4<std::type_identity_t<T> const> const&, Dim3 const&) noexcept
+{}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void mlndlap_finish_interp_rap (int /*i*/, int /*j*/, int /*k*/, Array4<T> const&,
+                                Array4<std::type_identity_t<T> const> const&, Dim3 const&) noexcept
+{}
+
+template <typename T>
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlndlap_stencil_rap (int /*i*/, int /*j*/, int /*k*/, Array4<T> const&,
-                          Array4<std::type_identity_t<T> const> const&) noexcept
+                          Array4<std::type_identity_t<T> const> const&,
+                          Array4<std::type_identity_t<T> const> const&, Dim3 const&) noexcept
 {}
 
 template <typename T>
@@ -451,14 +464,14 @@ template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlndlap_interpadd_rap (int /*i*/, int /*j*/, int /*k*/, Array4<T> const&,
                             Array4<std::type_identity_t<T> const> const&, Array4<std::type_identity_t<T> const> const&,
-                            Array4<int const> const&) noexcept
+                            Array4<int const> const&, Dim3 const&) noexcept
 {}
 
 template <typename T>
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
 void mlndlap_restriction_rap (int /*i*/, int /*j*/, int /*k*/, Array4<T> const&,
-                              Array4<std::type_identity_t<T> const> const&, Array4<std::type_identity_t<T> const> const&,
-                              Array4<int const> const&) noexcept
+                              Array4<std::type_identity_t<T> const> const&,
+                              Array4<std::type_identity_t<T> const> const&, Dim3 const&) noexcept
 {}
 
 template <typename T>

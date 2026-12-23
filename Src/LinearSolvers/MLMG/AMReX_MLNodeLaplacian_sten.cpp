@@ -19,26 +19,64 @@ void
 MLNodeLaplacianT<MF>::buildStencil ()
 {
     m_stencil.resize(this->m_num_amr_levels);
-    m_nosigma_stencil.resize(this->m_num_amr_levels);
+    m_interp.resize(this->m_num_amr_levels);
+    m_nosigma_interp.resize(this->m_num_amr_levels);
     m_s0_norm0.resize(this->m_num_amr_levels);
     for (int amrlev = 0; amrlev < this->m_num_amr_levels; ++amrlev)
     {
         m_stencil[amrlev].resize(this->m_num_mg_levels[amrlev]);
+        m_interp[amrlev].resize(this->m_num_mg_levels[amrlev]);
         m_s0_norm0[amrlev].resize(this->m_num_mg_levels[amrlev],0.0);
     }
 
     if (this->m_coarsening_strategy != CoarseningStrategy::RAP) { return; }
 
-    const int ncomp_s = (AMREX_SPACEDIM == 2) ? 5 : 9;
+    const int ncomp_s = nodelap_detail::n_sten;
+
+    // Interpolation weights from the nodes of the coarsened boxes of fine
+    auto const build_interp = [] (MF& interp, MF const& fine, IntVect const& ratio)
+    {
+        Dim3 const r = ratio.dim3(1);
+        // Fine nodes on coarse edges first, then on faces, then at centers.
+        for (int nnz = 1; nnz <= AMREX_SPACEDIM; ++nnz) {
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+            for (MFIter mfi(interp, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+            {
+                // A fine node below the box also has a coarse neighbor in it.
+                const Box& pbx = interp[mfi].box();
+                Box bx = mfi.growntilebox();
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                    if (bx.smallEnd(idim) == pbx.smallEnd(idim)) { bx.growLo(idim,1); }
+                }
+                Array4<RT> const& parr = interp.array(mfi);
+                Array4<RT const> const& fsten = fine.const_array(mfi);
+                AMREX_HOST_DEVICE_FOR_3D(bx, i, j, k,
+                {
+                    mlndlap_set_interp_rap(i,j,k,nnz,parr,fsten,r);
+                });
+            }
+        }
+
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (Gpu::notInLaunchRegion())
+#endif
+        for (MFIter mfi(interp, TilingIfNotGPU()); mfi.isValid(); ++mfi)
+        {
+            const Box& bx = mfi.growntilebox();
+            Array4<RT> const& parr = interp.array(mfi);
+            Array4<RT const> const& fsten = fine.const_array(mfi);
+            AMREX_HOST_DEVICE_FOR_3D(bx, i, j, k,
+            {
+                mlndlap_finish_interp_rap(i,j,k,parr,fsten,r);
+            });
+        }
+    };
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(AMREX_SPACEDIM != 1,
                                      "MLNodeLaplacian::buildStencil: 1d not supported");
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->m_geom[0][0].IsRZ(),
                                      "MLNodeLaplacian::buildStencil: cylindrical not supported for RAP");
-    for (auto const& r : this->mg_coarsen_ratio_vec) {
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(r == IntVect(this->mg_coarsen_ratio),
-            "MLNodeLaplacian::buildStencil: semicoarsening not supported for RAP");
-    }
-
     for (int amrlev = 0; amrlev < this->m_num_amr_levels; ++amrlev)
     {
         AMREX_ALWAYS_ASSERT(amrlev == this->m_num_amr_levels-1 || this->AMRRefRatio(amrlev) == 2);
@@ -47,15 +85,19 @@ MLNodeLaplacianT<MF>::buildStencil ()
             const int nghost = (0 == amrlev && mglev+1 == this->m_num_mg_levels[amrlev]) ? 1 : 4;
             m_stencil[amrlev][mglev] = std::make_unique<MF>
                 (amrex::convert(this->m_grids[amrlev][mglev], IntVect::TheNodeVector()),
-                 this->m_dmap[amrlev][mglev], ncomp_s, nghost);
+                 this->m_dmap[amrlev][mglev],
+                 (mglev == 0) ? ncomp_s : nodelap_detail::n_sten_full, nghost);
             m_stencil[amrlev][mglev]->setVal(0.0);
         }
 
+        // The stencil with sigma = 1 gives the weights for the restriction
+        // to the coarser AMR level.
+        std::unique_ptr<MF> nosigma_stencil;
         if (amrlev > 0) {
-            m_nosigma_stencil[amrlev] = std::make_unique<MF>
+            nosigma_stencil = std::make_unique<MF>
                 (amrex::convert(this->m_grids[amrlev][0], IntVect::TheNodeVector()),
                  this->m_dmap[amrlev][0], ncomp_s, 4);
-            m_nosigma_stencil[amrlev]->setVal(0.0);
+            nosigma_stencil->setVal(0.0);
         }
 
         {
@@ -90,8 +132,8 @@ MLNodeLaplacianT<MF>::buildStencil ()
                     Array4<RT const> const& sgarr_orig = sgfab_orig.const_array();
 
                     Array4<RT> const& starr = m_stencil[amrlev][0]->array(mfi);
-                    Array4<RT> const ns_starr = m_nosigma_stencil[amrlev] ?
-                        m_nosigma_stencil[amrlev]->array(mfi) : Array4<RT>{};
+                    Array4<RT> const ns_starr = nosigma_stencil ?
+                        nosigma_stencil->array(mfi) : Array4<RT>{};
 #ifdef AMREX_USE_EB
                     const int ncomp_c = (AMREX_SPACEDIM == 2) ? 6 : 27;
                     bool regular = !factory;
@@ -211,8 +253,8 @@ MLNodeLaplacianT<MF>::buildStencil ()
                     mlndlap_set_stencil_s0(i,j,k,starr);
                 });
 
-                if (m_nosigma_stencil[amrlev]) {
-                    Array4<RT> const& ns_starr = m_nosigma_stencil[amrlev]->array(mfi);
+                if (nosigma_stencil) {
+                    Array4<RT> const& ns_starr = nosigma_stencil->array(mfi);
                     AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bx, i, j, k,
                     {
                         mlndlap_set_stencil_s0(i,j,k,ns_starr);
@@ -220,10 +262,16 @@ MLNodeLaplacianT<MF>::buildStencil ()
                 }
             }
 
-            m_stencil[amrlev][0]->FillBoundary(geom.periodicity());
+            // Boxes compute the stencil at the nodes they share
+            // independently, so make the copies identical.
+            m_stencil[amrlev][0]->FillBoundaryAndSync(geom.periodicity());
 
-            if (m_nosigma_stencil[amrlev]) {
-                m_nosigma_stencil[amrlev]->FillBoundary(geom.periodicity());
+            if (nosigma_stencil) {
+                nosigma_stencil->FillBoundaryAndSync(geom.periodicity());
+                m_nosigma_interp[amrlev] = std::make_unique<MF>
+                    (amrex::coarsen(nosigma_stencil->boxArray(), 2),
+                     nosigma_stencil->DistributionMap(), nodelap_detail::n_interp, 0);
+                build_interp(*m_nosigma_interp[amrlev], *nosigma_stencil, IntVect(2));
             }
         }
 
@@ -231,13 +279,22 @@ MLNodeLaplacianT<MF>::buildStencil ()
         {
             const MF& fine = *m_stencil[amrlev][mglev-1];
             MF& crse = *m_stencil[amrlev][mglev];
+            IntVect const ratio = (amrlev > 0) ? IntVect(2) : this->mg_coarsen_ratio_vec[mglev-1];
+            Dim3 const r = ratio.dim3(1);
+            const BoxArray& cba = amrex::coarsen(fine.boxArray(), ratio);
+
+            // One ghost node, because the coarse stencil needs the weights
+            // of the neighbors of a coarse node.
+            m_interp[amrlev][mglev-1] = std::make_unique<MF>
+                (cba, fine.DistributionMap(), nodelap_detail::n_interp, 1);
+            const MF& interp = *m_interp[amrlev][mglev-1];
+            build_interp(*m_interp[amrlev][mglev-1], fine, ratio);
+
             bool need_parallel_copy = !amrex::isMFIterSafe(crse, fine);
             MF cfine;
             if (need_parallel_copy) {
-                const BoxArray& ba = amrex::coarsen(fine.boxArray(), 2);
-                cfine.define(ba, fine.DistributionMap(), fine.nComp(), 1,
+                cfine.define(cba, fine.DistributionMap(), crse.nComp(), 0,
                              MFInfo().SetArena(The_Async_Arena()));
-                cfine.setVal(0.0);
             }
 
             MF* pcrse = (need_parallel_copy) ? &cfine : &crse;
@@ -247,29 +304,14 @@ MLNodeLaplacianT<MF>::buildStencil ()
 #endif
             for (MFIter mfi(*pcrse, TilingIfNotGPU()); mfi.isValid(); ++mfi)
             {
-                Box vbx = mfi.validbox();
-                AMREX_D_TERM(vbx.growLo(0,1);, vbx.growLo(1,1);, vbx.growLo(2,1));
-                Box bx = mfi.growntilebox(1);
-                bx &= vbx;
+                const Box& bx = mfi.tilebox();
                 Array4<RT> const& csten = pcrse->array(mfi);
                 Array4<RT const> const& fsten = fine.const_array(mfi);
+                Array4<RT const> const& parr = interp.const_array(mfi);
 
                 AMREX_HOST_DEVICE_FOR_3D(bx, i, j, k,
                 {
-                    mlndlap_stencil_rap(i,j,k,csten,fsten);
-                });
-            }
-
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (Gpu::notInLaunchRegion())
-#endif
-            for (MFIter mfi(*pcrse,TilingIfNotGPU()); mfi.isValid(); ++mfi)
-            {
-                const Box& bx = mfi.tilebox();
-                Array4<RT> const& starr = pcrse->array(mfi);
-                AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bx, i, j, k,
-                {
-                    mlndlap_set_stencil_s0(i,j,k,starr);
+                    mlndlap_stencil_rap(i,j,k,csten,fsten,parr,r);
                 });
             }
 
@@ -277,7 +319,7 @@ MLNodeLaplacianT<MF>::buildStencil ()
                 crse.ParallelCopy(cfine);
             }
 
-            m_stencil[amrlev][mglev]->FillBoundary(this->m_geom[amrlev][mglev].periodicity());
+            crse.FillBoundaryAndSync(this->m_geom[amrlev][mglev].periodicity());
         }
     }
 

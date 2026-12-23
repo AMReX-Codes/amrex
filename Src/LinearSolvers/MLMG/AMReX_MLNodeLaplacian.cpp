@@ -149,6 +149,14 @@ MLNodeLaplacianT<MF>::define (const Vector<Geometry>& a_geom,
 
 template <typename MF>
 void
+MLNodeLaplacianT<MF>::buildMGHierarchy ()
+{
+    MLNodeLinOpT<MF>::buildMGHierarchy();
+    m_sigma[0].resize(this->m_num_mg_levels[0]);
+}
+
+template <typename MF>
+void
 MLNodeLaplacianT<MF>::resizeMultiGrid (int new_size)
 {
     if (!   m_sigma.empty()) {
@@ -160,6 +168,12 @@ MLNodeLaplacianT<MF>::resizeMultiGrid (int new_size)
     if (!   m_stencil.empty()) {
         if (m_stencil[0].size() > new_size) {
             m_stencil[0].resize(new_size);
+        }
+    }
+
+    if (!   m_interp.empty()) {
+        if (m_interp[0].size() > new_size) {
+            m_interp[0].resize(new_size);
         }
     }
 
@@ -529,6 +543,8 @@ MLNodeLaplacianT<MF>::prepareForSolve ()
 {
     BL_PROFILE("MLNodeLaplacian::prepareForSolve()");
 
+    this->prepareMGHierarchy();
+
     // The single precision copy would form its RAP coarse operators in single
     // precision, which loses small couplings and slows convergence.
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->m_sp_linop || this->m_coarsening_strategy != CoarseningStrategy::RAP,
@@ -584,7 +600,8 @@ MLNodeLaplacianT<MF>::restriction (int amrlev, int cmglev, MF& crse, MF& fine) c
     MF* pcrse = (need_parallel_copy) ? &cfine : &crse;
     const iMultiFab& dmsk = *this->m_dirichlet_mask[amrlev][cmglev-1];
 
-    const auto& stencil = m_stencil[amrlev][cmglev-1];
+    const auto& interp = m_interp[amrlev][cmglev-1];
+    Dim3 const r3 = ratio.dim3(1);
 
     bool regular_coarsening = true;
 #if (AMREX_SPACEDIM == 1)
@@ -626,10 +643,10 @@ MLNodeLaplacianT<MF>::restriction (int amrlev, int cmglev, MF& crse, MF& fine) c
         }
         else
         {
-            auto st_ma = stencil->const_arrays();
+            auto p_ma = interp->const_arrays();
             ParallelFor(*pcrse, [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
             {
-                mlndlap_restriction_rap(i,j,k,pcrse_ma[box_no],fine_ma[box_no],st_ma[box_no],msk_ma[box_no]);
+                mlndlap_restriction_rap(i,j,k,pcrse_ma[box_no],fine_ma[box_no],p_ma[box_no],r3);
             });
         }
         Gpu::streamSyncUnlessNoSync();
@@ -664,10 +681,10 @@ MLNodeLaplacianT<MF>::restriction (int amrlev, int cmglev, MF& crse, MF& fine) c
             }
             else
             {
-                Array4<RT const> const& stfab = stencil->const_array(mfi);
+                Array4<RT const> const& pfab = interp->const_array(mfi);
                 amrex::LoopConcurrentOnCpu(bx, [&] (int i, int j, int k) noexcept
                 {
-                    mlndlap_restriction_rap(i,j,k,cfab,ffab,stfab,mfab);
+                    mlndlap_restriction_rap(i,j,k,cfab,ffab,pfab,r3);
                 });
             }
         }
@@ -675,6 +692,10 @@ MLNodeLaplacianT<MF>::restriction (int amrlev, int cmglev, MF& crse, MF& fine) c
 
     if (need_parallel_copy) {
         crse.ParallelCopy(cfine);
+    }
+
+    if (this->m_coarsening_strategy == CoarseningStrategy::RAP) {
+        this->setDirichletNodesToZero(amrlev, cmglev, crse);
     }
 }
 
@@ -685,9 +706,10 @@ MLNodeLaplacianT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF&
     BL_PROFILE("MLNodeLaplacian::interpolation()");
 
     const auto& sigma = m_sigma[amrlev][fmglev];
-    const auto& stencil = m_stencil[amrlev][fmglev];
+    const auto& interp = m_interp[amrlev][fmglev];
 
     IntVect const ratio = (amrlev > 0) ? IntVect(2) : this->mg_coarsen_ratio_vec[fmglev];
+    Dim3 const r3 = ratio.dim3(1);
 
     bool need_parallel_copy = !amrex::isMFIterSafe(crse, fine);
     MF cfine;
@@ -715,7 +737,7 @@ MLNodeLaplacianT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF&
         }
     }
 #endif
-    if (sigma[0] == nullptr) {
+    if (sigma[0] == nullptr && this->m_coarsening_strategy != CoarseningStrategy::RAP) {
         AMREX_ALWAYS_ASSERT(regular_coarsening);
     }
     // The harmonic/mapped prolongation assumes regular coarsening.
@@ -732,10 +754,10 @@ MLNodeLaplacianT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF&
     if (Gpu::inLaunchRegion()) {
         if (this->m_coarsening_strategy == CoarseningStrategy::RAP)
         {
-            auto sten_ma = stencil->const_arrays();
+            auto p_ma = interp->const_arrays();
             ParallelFor(fine, [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
             {
-                mlndlap_interpadd_rap(i, j, k, fine_ma[box_no], crse_ma[box_no], sten_ma[box_no], msk_ma[box_no]);
+                mlndlap_interpadd_rap(i, j, k, fine_ma[box_no], crse_ma[box_no], p_ma[box_no], msk_ma[box_no], r3);
             });
         }
         else if (sigma[0] == nullptr)
@@ -787,10 +809,10 @@ MLNodeLaplacianT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF&
             Array4<int const> const& mfab = dmsk.const_array(mfi);
             if (this->m_coarsening_strategy == CoarseningStrategy::RAP)
             {
-                Array4<RT const> const& stfab = stencil->const_array(mfi);
+                Array4<RT const> const& pfab = interp->const_array(mfi);
                 amrex::LoopConcurrentOnCpu(bx, [&] (int i, int j, int k) noexcept
                 {
-                    mlndlap_interpadd_rap(i,j,k,ffab,cfab,stfab,mfab);
+                    mlndlap_interpadd_rap(i,j,k,ffab,cfab,pfab,mfab,r3);
                 });
             }
             else if (sigma[0] == nullptr)
@@ -920,7 +942,7 @@ MLNodeLaplacianT<MF>::restrictInteriorNodes (int camrlev, MF& crhs, MF& a_frhs) 
     const auto hibc = this->HiBC();
 
     const iMultiFab& fdmsk = *this->m_dirichlet_mask[camrlev+1][0];
-    const auto& stencil    =  m_nosigma_stencil[camrlev+1];
+    const auto& interp     =  m_nosigma_interp[camrlev+1];
 
     MF cfine(amrex::coarsen(fba, amrrr), fdm, 1, 0, MFInfo().SetArena(The_Async_Arena()));
 
@@ -949,10 +971,14 @@ MLNodeLaplacianT<MF>::restrictInteriorNodes (int camrlev, MF& crhs, MF& a_frhs) 
                 });
             }
         } else {
-            Array4<RT const> const& stfab = stencil->const_array(mfi);
+            Array4<RT const> const& pfab = interp->const_array(mfi);
             AMREX_HOST_DEVICE_PARALLEL_FOR_3D(bx, i, j, k,
             {
-                mlndlap_restriction_rap(i,j,k,cfab,ffab,stfab,mfab);
+                if (mfab(2*i,2*j,2*k)) {
+                    cfab(i,j,k) = RT(0.0);
+                } else {
+                    mlndlap_restriction_rap(i,j,k,cfab,ffab,pfab,Dim3{2,2,AMREX_D_PICK(1,1,2)});
+                }
             });
         }
     }

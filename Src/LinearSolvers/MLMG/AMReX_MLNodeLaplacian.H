@@ -7,6 +7,8 @@
 #include <AMReX_MultiFab.H>
 #include <AMReX_Vector.H>
 
+#include <algorithm>
+
 // Feature macro: when defined, MLNodeLaplacian::updateVelocity and
 // MLNodeLaplacian::getFluxes correctly route through the anisotropic
 // (harmonic-average) mknewu kernel when setMapped(true) was used.  Prior
@@ -241,12 +243,33 @@ public :
      */
     void setCoarseningStrategy (CoarseningStrategy cs) noexcept {
         if (m_const_sigma == RT(0.0) && this->m_coarsening_strategy != cs) {
+            // The MG levels were built for the strategy of the first solve.
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->m_mg_built || this->mg_coarsen_ratio_vec.empty() ||
+                std::all_of(this->mg_coarsen_ratio_vec.begin(), this->mg_coarsen_ratio_vec.end(),
+                            [] (IntVect const& r) { return r == IntVect(2); }),
+                "MLNodeLaplacian::setCoarseningStrategy: cannot change it after a solve on stretched cells");
             this->m_coarsening_strategy = cs;
             this->m_masks_built = false;
             this->m_precond_weight_mask.clear();
             m_needs_update = true;
         }
         this->template spForward<MLNodeLaplacianT>([&] (auto* sp) { sp->setCoarseningStrategy(cs); });
+    }
+
+    /**
+     * \brief With RAP coarsening, which is the default with EB, stretched
+     * cells are coarsened only in their short directions.
+     */
+    [[nodiscard]] bool supportsAnisotropicCoarsening () const override {
+        return std::is_same_v<MF,MultiFab> && !this->info.mixed_precision
+            && this->m_coarsening_strategy == CoarseningStrategy::RAP;
+    }
+
+    [[nodiscard]] GpuArray<Real,AMREX_SPACEDIM>
+    anisotropicCoarseningCellSize (Geometry const& geom) const override {
+        // Sigma coarsening keeps coarsening all directions.
+        return (this->m_coarsening_strategy == CoarseningStrategy::RAP) ? geom.CellSizeArray()
+            : GpuArray<Real,AMREX_SPACEDIM>{AMREX_D_DECL(Real(1.),Real(1.),Real(1.))};
     }
 
     [[nodiscard]] BottomSolver getDefaultBottomSolver () const final {
@@ -438,6 +461,8 @@ protected:
 
     void resizeMultiGrid (int new_size) final;
 
+    void buildMGHierarchy () final;
+
     //! Mixed precision: the copy's sigma is m_sp_sigma_scale times ours and
     //! its lengths m_sp_length_scale times ours.  The RZ terms do not depend
     //! on the length.
@@ -482,7 +507,10 @@ private:
     RT m_sp_sigma_scale = RT(1.0);
     Vector<Vector<Array<std::unique_ptr<MF>,AMREX_SPACEDIM> > > m_sigma;
     Vector<Vector<std::unique_ptr<MF> > > m_stencil;
-    Vector<std::unique_ptr<MF> > m_nosigma_stencil;
+    //! RAP interpolation weights from MG level mglev+1 to mglev
+    Vector<Vector<std::unique_ptr<MF> > > m_interp;
+    //! RAP weights for the restriction to the coarser AMR level
+    Vector<std::unique_ptr<MF> > m_nosigma_interp;
     Vector<Vector<RT> > m_s0_norm0;
 
     RT m_normalization_threshold = RT(1.e-8);
