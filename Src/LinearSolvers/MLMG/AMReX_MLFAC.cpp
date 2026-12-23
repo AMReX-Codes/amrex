@@ -760,11 +760,8 @@ struct MLFAC::Impl
                 x.FillBoundary(lev.geom.periodicity(), true);
                 auto const& xa = x.arrays();
                 auto const& xc = x.const_arrays();
-                ParallelFor(x, [=] AMREX_GPU_DEVICE (int bx, int i, int j, int k) noexcept
+                ParallelForRedBlack(x, color, [=] AMREX_GPU_DEVICE (int bx, int i, int j, int k) noexcept
                 {
-                    if (((i + j + k) & 1) != color) {
-                        return;
-                    }
                     FACCell const A = fac_cell_arrays(m, xc, bx);
                     IntVect const iv(i, j, k);
                     xa[bx](iv) += (ba[bx](iv) - fac_apply_cell(c, A, iv)) * di[bx](iv);
