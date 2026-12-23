@@ -41,6 +41,8 @@ namespace Type {
 
 #if defined(AMREX_USE_GPU)
 
+#if defined(AMREX_USE_SYCL)
+
 /// \cond DOXYGEN_IGNORE
 namespace detail {
 
@@ -50,6 +52,10 @@ struct STVA
     char status;
     T value;
 };
+
+template <typename T>
+using AtomicRefT = sycl::atomic_ref<T, sycl::memory_order::relaxed, sycl::memory_scope::device,
+                                    sycl::access::address_space::global_space>;
 
 template <typename T, bool SINGLE_WORD> struct BlockStatus {};
 
@@ -65,39 +71,22 @@ struct BlockStatus<T, true>
     };
     Data<T> d;
 
+    static_assert(sizeof(unsigned long long) == sizeof(Data<T>),
+                  "unsigned long long must be 64 bits");
+
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     void write (char a_status, T a_value) {
-#if defined(AMREX_USE_CUDA)
-        volatile uint64_t tmp;
-        reinterpret_cast<STVA<T> volatile&>(tmp).status = a_status;
-        reinterpret_cast<STVA<T> volatile&>(tmp).value  = a_value;
-        reinterpret_cast<uint64_t&>(d.s) = tmp;
-#else
         Data<T> tmp;
         tmp.s = {a_status, a_value};
-        static_assert(sizeof(unsigned long long) == sizeof(uint64_t),
-                      "HIP/SYCL: unsigned long long must be 64 bits");
-        Gpu::Atomic::Exch(reinterpret_cast<unsigned long long*>(&d),
-                          reinterpret_cast<unsigned long long&>(tmp));
-#endif
+        AtomicRefT<unsigned long long>{reinterpret_cast<unsigned long long&>(d)}
+            .store(reinterpret_cast<unsigned long long&>(tmp));
     }
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-    T get_aggregate() const { return d.s.value; }
-
-    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     STVA<T> read () volatile {
-#if defined(AMREX_USE_CUDA)
-        volatile uint64_t tmp = reinterpret_cast<uint64_t volatile&>(d);
-        return {reinterpret_cast<STVA<T> volatile&>(tmp).status,
-                reinterpret_cast<STVA<T> volatile&>(tmp).value };
-#else
-        static_assert(sizeof(unsigned long long) == sizeof(uint64_t),
-                      "HIP/SYCL: unsigned long long must be 64 bits");
-        unsigned long long tmp = Gpu::Atomic::Add
-            (reinterpret_cast<unsigned long long*>(const_cast<Data<T>*>(&d)), 0ull);
+        unsigned long long tmp = AtomicRefT<unsigned long long>
+            {reinterpret_cast<unsigned long long&>(const_cast<Data<T>&>(d))}.load();
         return (*reinterpret_cast<Data<T>*>(&tmp)).s;
-#endif
     }
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
@@ -107,11 +96,6 @@ struct BlockStatus<T, true>
     STVA<T> wait () volatile {
         STVA<T> r;
         do {
-#if defined(AMREX_USE_SYCL)
-            sycl::atomic_fence(sycl::memory_order::acq_rel, sycl::memory_scope::work_group);
-#else
-            __threadfence_block();
-#endif
             r = read();
         } while (r.status == 'x');
         return r;
@@ -123,7 +107,7 @@ struct BlockStatus<T, false>
 {
     T aggregate;
     T inclusive;
-    char status;
+    int status; // not char, which sycl::atomic_ref does not support
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     void write (char a_status, T a_value) {
@@ -132,40 +116,20 @@ struct BlockStatus<T, false>
         } else {
             inclusive = a_value;
         }
-#if defined(AMREX_USE_SYCL)
         sycl::atomic_fence(sycl::memory_order::acq_rel, sycl::memory_scope::device);
-#else
-        __threadfence();
-#endif
-        status = a_status;
+        AtomicRefT<int>{status}.store(a_status);
     }
 
     AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-    T get_aggregate() const { return aggregate; }
-
-    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
     STVA<T> read () volatile {
-#if defined(AMREX_USE_SYCL)
-        constexpr auto mo = sycl::memory_order::relaxed;
-        constexpr auto ms = sycl::memory_scope::device;
-        constexpr auto as = sycl::access::address_space::global_space;
-#endif
-        if (status == 'x') {
-            return {'x', 0};
-        } else if (status == 'a') {
-#if defined(AMREX_USE_SYCL)
-            sycl::atomic_ref<T,mo,ms,as> ar{const_cast<T&>(aggregate)};
-            return {'a', ar.load()};
-#else
-            return {'a', aggregate};
-#endif
+        auto const s = static_cast<char>(AtomicRefT<int>{const_cast<int&>(status)}.load());
+        if (s == 'x') { return {'x', 0}; }
+        // Order the value load after the status load.
+        sycl::atomic_fence(sycl::memory_order::acquire, sycl::memory_scope::device);
+        if (s == 'a') {
+            return {'a', AtomicRefT<T>{const_cast<T&>(aggregate)}.load()};
         } else {
-#if defined(AMREX_USE_SYCL)
-            sycl::atomic_ref<T,mo,ms,as> ar{const_cast<T&>(inclusive)};
-            return {'p', ar.load()};
-#else
-            return {'p', inclusive};
-#endif
+            return {'p', AtomicRefT<T>{const_cast<T&>(inclusive)}.load()};
         }
     }
 
@@ -177,11 +141,6 @@ struct BlockStatus<T, false>
         STVA<T> r;
         do {
             r = read();
-#if defined(AMREX_USE_SYCL)
-            sycl::atomic_fence(sycl::memory_order::acq_rel, sycl::memory_scope::device);
-#else
-            __threadfence();
-#endif
         } while (r.status == 'x');
         return r;
     }
@@ -189,8 +148,6 @@ struct BlockStatus<T, false>
 
 }
 /// \endcond
-
-#if defined(AMREX_USE_SYCL)
 
 #ifndef AMREX_SYCL_NO_MULTIPASS_SCAN
 template <typename T, std::integral N, typename FIN, typename FOUT, typename TYPE>
@@ -601,7 +558,7 @@ T PrefixSum (N n, FIN && fin, FOUT && fout, TYPE type, RetSum a_ret_sum = retSum
                 }
 
                 if (lane == 0) {
-                    block_status.write('p', block_status.get_aggregate() + exclusive_prefix);
+                    block_status.write('p', sum_prev_chunk + exclusive_prefix);
                     shared[0] = exclusive_prefix;
                 }
             }
