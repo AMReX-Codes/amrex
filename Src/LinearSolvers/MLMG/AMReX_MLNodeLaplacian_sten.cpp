@@ -220,10 +220,12 @@ MLNodeLaplacianT<MF>::buildStencil ()
                 }
             }
 
-            m_stencil[amrlev][0]->FillBoundary(geom.periodicity());
+            // Boxes compute the stencil at the nodes they share
+            // independently, so make the copies identical.
+            m_stencil[amrlev][0]->FillBoundaryAndSync(geom.periodicity());
 
             if (m_nosigma_stencil[amrlev]) {
-                m_nosigma_stencil[amrlev]->FillBoundary(geom.periodicity());
+                m_nosigma_stencil[amrlev]->FillBoundaryAndSync(geom.periodicity());
             }
         }
 
@@ -277,7 +279,7 @@ MLNodeLaplacianT<MF>::buildStencil ()
                 crse.ParallelCopy(cfine);
             }
 
-            m_stencil[amrlev][mglev]->FillBoundary(this->m_geom[amrlev][mglev].periodicity());
+            m_stencil[amrlev][mglev]->FillBoundaryAndSync(this->m_geom[amrlev][mglev].periodicity());
         }
     }
 
