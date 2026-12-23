@@ -4,6 +4,8 @@
 
 #include <AMReX_AlgVector.H>
 
+#include <algorithm>
+
 namespace amrex {
 
 /**
@@ -192,10 +194,17 @@ void Axpy (AlgVector<T,Allocator>& y, T a, AlgVector<T,Allocator> const& x)
 
 /// \cond DOXYGEN_IGNORE
 namespace detail {
-    //! y += a[0]*x[0] + ... + a[N-1]*x[N-1] in one kernel
+    //! y += a[0]*x[0] + ... + a[n-1]*x[n-1] in one kernel for exactly n vectors, 1 <= n <= N
     template <int N, typename T, typename Allocator>
-    void AxpyN (AlgVector<T,Allocator>& y, T const* a, AlgVector<T,Allocator> const* const* x)
+    void AxpyN (AlgVector<T,Allocator>& y, T const* a, AlgVector<T,Allocator> const* const* x,
+                int n)
     {
+        if constexpr (N > 1) {
+            if (n < N) {
+                AxpyN<N-1>(y, a, x, n);
+                return;
+            }
+        }
         GpuArray<T,N> c;
         GpuArray<T const*,N> px;
         for (int m = 0; m < N; ++m) {
@@ -230,11 +239,10 @@ void Axpy (AlgVector<T,Allocator>& y, Vector<T> const& a,
 {
     AMREX_ASSERT(a.size() == x.size());
     auto const n = int(x.size());
-    int j = 0;
-    for (; n-j >= 8; j += 8) { detail::AxpyN<8>(y, a.data()+j, x.data()+j); }
-    if (n-j >= 4) { detail::AxpyN<4>(y, a.data()+j, x.data()+j); j += 4; }
-    if (n-j >= 2) { detail::AxpyN<2>(y, a.data()+j, x.data()+j); j += 2; }
-    if (n-j >= 1) { detail::AxpyN<1>(y, a.data()+j, x.data()+j); }
+    constexpr int nmax = 8;
+    for (int j = 0; j < n; j += nmax) {
+        detail::AxpyN<nmax>(y, a.data()+j, x.data()+j, std::min(nmax, n-j));
+    }
 }
 
 //! y = x + a*y. For GPU builds this is asynchronous with respect to the host.
