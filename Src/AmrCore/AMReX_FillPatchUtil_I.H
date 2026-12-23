@@ -1558,6 +1558,7 @@ FillPatchNLevels (MF& mf, int level, const IntVect& nghost, Real time,
         domain_g.convert(mf.ixType());
         FillPatchInterp(mf, dcomp, cmf1, 0, ncomp, nghost, geom[level-1], geom[level],
                         domain_g, ratio[level-1], mapper, bcr, bcrcomp);
+        bc[level](mf, dcomp, ncomp, nghost, time, bccomp);
     } else {
         NullInterpHook<typename MF::FABType::value_type> hook{};
         int error_code = detail::FillPatchTwoLevels_doit(mf, nghost, time,
