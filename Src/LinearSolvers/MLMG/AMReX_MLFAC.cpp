@@ -749,7 +749,9 @@ struct MLFAC::Impl
     }
 
     // Red-black Gauss-Seidel: one face-halo exchange and one kernel per colour.
-    void smooth (Level const& lev, MultiFab& x, MultiFab const& b, int n, int cfmode) const
+    // With zero_guess, x (halo included) is zero on entry, so the first
+    // exchange is skipped.
+    void smooth (Level const& lev, MultiFab& x, MultiFab const& b, int n, int cfmode, bool zero_guess = false) const
     {
         FACCtx const c = ctx(lev, cfmode);
         FACArrays const m = arrays(lev);
@@ -757,7 +759,9 @@ struct MLFAC::Impl
         auto const& ba = b.const_arrays();
         for (int s = 0; s < n; ++s) {
             for (int color = 0; color < 2; ++color) {
-                x.FillBoundary(lev.geom.periodicity(), true);
+                if (!(zero_guess && s == 0 && color == 0)) {
+                    x.FillBoundary(lev.geom.periodicity(), true);
+                }
                 auto const& xa = x.arrays();
                 auto const& xc = x.const_arrays();
                 ParallelForRedBlack(x, color, [=] AMREX_GPU_DEVICE (int bx, int i, int j, int k) noexcept
@@ -777,10 +781,10 @@ struct MLFAC::Impl
         Level& lev = mg[m];
         zero(e);
         if (m == M) {
-            smooth(lev, e, r, info.bottom_smooth, 0);
+            smooth(lev, e, r, info.bottom_smooth, 0, true);
             return;
         }
-        smooth(lev, e, r, info.pre_smooth, 0);
+        smooth(lev, e, r, info.pre_smooth, 0, true);
         residual(lev, e, r, lev.res);
         Level& cl = mg[m + 1];
         // The restriction reads fine boxes aligned with its destination: f's
@@ -860,7 +864,7 @@ struct MLFAC::Impl
             Level& fl = amr[l];
             Level& cl = amr[l - 1];
             zero(e[l]);
-            smooth(fl, e[l], r[l], info.pre_smooth, 0);
+            smooth(fl, e[l], r[l], info.pre_smooth, 0, true);
             residual(fl, e[l], r[l], fl.res);
             // One kernel over the coarsened boxes and a ring of one coarse
             // cell: covered coarse cells get the average of the fine residual;
