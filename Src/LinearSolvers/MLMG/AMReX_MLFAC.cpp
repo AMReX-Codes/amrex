@@ -609,6 +609,7 @@ struct MLFAC::Impl
     void update ()
     {
         BL_PROFILE("MLFAC::update()");
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!linop.needsUpdate(),
                                          "MLFAC::update: the operator has not been prepared since its coefficients changed (call it after an MLMG solve or apply)");
         alpha = linop.getAScalar();
@@ -832,6 +833,7 @@ struct MLFAC::Impl
     void apply (Vector<MultiFab*> const& sol, Vector<MultiFab const*> const& rhs)
     {
         BL_PROFILE("MLFAC::apply()");
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(updated, "MLFAC::apply: call update() first");
         int const L = static_cast<int>(amr.size());
         AMREX_ALWAYS_ASSERT(static_cast<int>(sol.size()) >= L && static_cast<int>(rhs.size()) >= L);
@@ -919,6 +921,7 @@ struct MLFAC::Impl
     void applyOperator (Vector<MultiFab*> const& out, Vector<MultiFab const*> const& in)
     {
         BL_PROFILE("MLFAC::applyOperator()");
+        [[maybe_unused]] Gpu::DeferredSyncRegion deferred_sync{};
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(updated, "MLFAC::applyOperator: call update() first");
         int const L = static_cast<int>(amr.size());
         Vector<MultiFab> x(L);
