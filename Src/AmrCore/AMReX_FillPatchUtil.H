@@ -853,22 +853,6 @@ namespace amrex
                         const IntVect& ratio, Interp* mapper,
                         const Vector<BCRec>& bcs, int bcscomp);
 
-#ifndef BL_NO_FORT
-    enum InterpEM_t { InterpE, InterpB};
-
-    void InterpCrseFineBndryEMfield (InterpEM_t interp_type,
-                                     const Array<MultiFab,AMREX_SPACEDIM>& crse,
-                                     Array<MultiFab,AMREX_SPACEDIM>& fine,
-                                     const Geometry& cgeom, const Geometry& fgeom,
-                                     int ref_ratio);
-
-    void InterpCrseFineBndryEMfield (InterpEM_t interp_type,
-                                     const Array<MultiFab const*,AMREX_SPACEDIM>& crse,
-                                     const Array<MultiFab*,AMREX_SPACEDIM>& fine,
-                                     const Geometry& cgeom, const Geometry& fgeom,
-                                     int ref_ratio);
-#endif
-
     /**
      * \brief FillPatch with data from AMR levels.
      *

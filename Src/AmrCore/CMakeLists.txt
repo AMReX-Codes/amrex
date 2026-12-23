@@ -39,14 +39,6 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_AmrCoreFwd.H
        )
 
-    if (AMReX_FORTRAN)
-       target_sources(amrex_${D}d
-          PRIVATE
-          AMReX_FillPatchUtil_F.H
-          AMReX_FillPatchUtil_${D}d.F90
-          )
-    endif ()
-
     # These files are needed only if Particles are enabled
     if ( AMReX_PARTICLES )
       target_sources( amrex_${D}d PRIVATE AMReX_AmrParGDB.H AMReX_AmrParticles.H )
