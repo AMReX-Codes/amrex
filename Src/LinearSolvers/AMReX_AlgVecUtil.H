@@ -190,6 +190,53 @@ void Axpy (AlgVector<T,Allocator>& y, T a, AlgVector<T,Allocator> const& x)
     ForEach(y, x, [=] AMREX_GPU_DEVICE (T& yi, T const& xi) { yi += a*xi; });
 }
 
+/// \cond DOXYGEN_IGNORE
+namespace detail {
+    //! y += a[0]*x[0] + ... + a[N-1]*x[N-1] in one kernel
+    template <int N, typename T, typename Allocator>
+    void AxpyN (AlgVector<T,Allocator>& y, T const* a, AlgVector<T,Allocator> const* const* x)
+    {
+        GpuArray<T,N> c;
+        GpuArray<T const*,N> px;
+        for (int m = 0; m < N; ++m) {
+            AMREX_ASSERT(x[m]->numLocalRows() == y.numLocalRows());
+            c[m] = a[m];
+            px[m] = x[m]->data();
+        }
+        auto* AMREX_RESTRICT py = y.data();
+        ParallelForOMP(y.numLocalRows(), [=] AMREX_GPU_DEVICE (Long i) noexcept
+        {
+            T r = py[i];
+            for (int m = 0; m < N; ++m) { r += c[m]*px[m][i]; }
+            py[i] = r;
+        });
+    }
+}
+/// \endcond
+
+/**
+ * \brief y += a[0]*x[0] + a[1]*x[1] + ..., with up to 8 vectors per kernel.
+ *
+ * The terms are added in this order. For GPU builds this is asynchronous with
+ * respect to the host.
+ *
+ * \param y Vector updated in place. It must not be one of the vectors in \p x.
+ * \param a Coefficients, one for each vector in \p x.
+ * \param x Vectors with the same partition as \p y.
+ */
+template <typename T, typename Allocator>
+void Axpy (AlgVector<T,Allocator>& y, Vector<T> const& a,
+           Vector<AlgVector<T,Allocator> const*> const& x)
+{
+    AMREX_ASSERT(a.size() == x.size());
+    auto const n = int(x.size());
+    int j = 0;
+    for (; n-j >= 8; j += 8) { detail::AxpyN<8>(y, a.data()+j, x.data()+j); }
+    if (n-j >= 4) { detail::AxpyN<4>(y, a.data()+j, x.data()+j); j += 4; }
+    if (n-j >= 2) { detail::AxpyN<2>(y, a.data()+j, x.data()+j); j += 2; }
+    if (n-j >= 1) { detail::AxpyN<1>(y, a.data()+j, x.data()+j); }
+}
+
 //! y = x + a*y. For GPU builds this is asynchronous with respect to the host.
 template <typename T, typename Allocator>
 void Xpay (AlgVector<T,Allocator>& y, T a, AlgVector<T,Allocator> const& x)

@@ -58,6 +58,13 @@ namespace amrex {
  *             - `void increment(V& lhs, V const& rhs, RT a)`\n
  *               lhs += a * rhs. For example, `MultiFab::Saxpy(lhs,a,rhs,0,0,1,0)`.
  *
+ *             - `void increments(V& lhs, Vector<V const*> const& basis, Vector<RT> const& a)`\n
+ *               (optional) lhs += sum_j a[j] * (*basis[j]), where lhs is not in
+ *               basis. GMRES uses it for orthogonalization and for building the
+ *               solution when available. Handling several vectors per kernel
+ *               saves kernel launches and memory traffic. If M has a member
+ *               named increments, it must have this signature.
+ *
  *             - `void linComb(V& lhs, RT a, V const& rhs_a, RT b, V const& rhs_b)`\n
  *               lhs = a * rhs_a + b * rhs_b. For example,
  *               `MultiFab::LinComb(lhs,a,rhs_a,0,b,rhs_b,0,0,1,0)`.
@@ -181,6 +188,8 @@ private:
     [[nodiscard]] bool converged (RT r0, RT r) const;
 
     void gram_schmidt_orthogonalization (int it);
+    //! lhs += sum_j a[j] * basis[j] for j in [0,a.size())
+    void increment_all (V& lhs, Vector<V> const& basis, Vector<RT> const& a);
     void update_hessenberg (int it, bool happyend, RT& res);
 
     int m_verbose = 0;
@@ -462,9 +471,45 @@ void GMRES<V,M>::gram_schmidt_orthogonalization (int const it)
         }
 
         for (int j = 0; j <= it; ++j) {
-            m_linop->increment(vv_1, m_vv[j], -lhh[j]);
             m_hh (j,it) += lhh[j];
             m_hes(j,it) -= lhh[j];
+            lhh[j] = -lhh[j];
+        }
+        increment_all(vv_1, m_vv, lhh);
+    }
+}
+
+template <typename V, typename M>
+void GMRES<V,M>::increment_all (V& lhs, Vector<V> const& basis, Vector<RT> const& a)
+{
+    constexpr bool batched_increments = requires (
+        M& op, V& v, Vector<V const*> const& b, Vector<RT> const& c) {
+        op.increments(v, b, c);
+    };
+    auto const n = int(a.size());
+    if constexpr (batched_increments) {
+        BL_PROFILE("GMRES::batched_increments");
+        Vector<V const*> pbasis(n);
+        for (int j = 0; j < n; ++j) {
+            pbasis[j] = &basis[j];
+        }
+        m_linop->increments(lhs, pbasis, a);
+    } else {
+        // Reject any other member named increments. See the comments on
+        // dotProducts in gram_schmidt_orthogonalization.
+        if constexpr (std::is_final_v<M> || !std::is_destructible_v<M>) {
+            static_assert(!requires { &M::increments; },
+                          "GMRES: M::increments must accept "
+                          "(V&, Vector<V const*> const&, Vector<RT> const&)");
+        } else {
+            struct Probe { int increments; };
+            struct D : M, Probe {};
+            static_assert(requires { &D::increments; },
+                          "GMRES: M::increments must accept "
+                          "(V&, Vector<V const*> const&, Vector<RT> const&)");
+        }
+        for (int j = 0; j < n; ++j) {
+            m_linop->increment(lhs, basis[j], a[j]);
         }
     }
 }
@@ -518,17 +563,15 @@ void GMRES<V,M>::build_solution (V& a_xx, int const it)
         m_grs[k] = tt / m_hh(k,k);
     }
 
+    Vector<RT> const yy(m_grs.begin(), m_grs.begin()+(it+1));
+
     if (m_flexible) {
         // x += Z y, with Z the stored preconditioned vectors
-        for (int ii = 0; ii < it+1; ++ii) {
-            m_linop->increment(a_xx, m_zz[ii], m_grs[ii]);
-        }
+        increment_all(a_xx, m_zz, yy);
     } else {
         // x += P^{-1} V y, valid only if P^{-1} is the same in all iterations
         m_linop->setToZero(*m_v_tmp_rhs);
-        for (int ii = 0; ii < it+1; ++ii) {
-            m_linop->increment(*m_v_tmp_rhs, m_vv[ii], m_grs[ii]);
-        }
+        increment_all(*m_v_tmp_rhs, m_vv, yy);
 
         m_linop->precond(*m_v_tmp_lhs, *m_v_tmp_rhs);
         m_linop->increment(a_xx, *m_v_tmp_lhs, RT(1.0));

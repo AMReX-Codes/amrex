@@ -109,6 +109,9 @@ public:
     //! Accumulate `lhs += a * rhs`.
     static void increment (VEC& lhs, VEC const& rhs, T a);
 
+    //! Accumulate `lhs += sum_j a[j] * (*basis[j])`, with several vectors per kernel.
+    static void increments (VEC& lhs, Vector<VEC const*> const& basis, Vector<T> const& a);
+
     //! Form the linear combination `lhs = a * rhs_a + b * rhs_b`.
     static void linComb (VEC& lhs, T a, VEC const& rhs_a, T b, VEC const& rhs_b);
 
@@ -202,6 +205,12 @@ template <template <typename, typename> class S, typename T>
 void KrylovMV<S,T>::increment (VEC& lhs, VEC const& rhs, T a)
 {
     amrex::Axpy(lhs, a, rhs);
+}
+
+template <template <typename, typename> class S, typename T>
+void KrylovMV<S,T>::increments (VEC& lhs, Vector<VEC const*> const& basis, Vector<T> const& a)
+{
+    amrex::Axpy(lhs, a, basis);
 }
 
 template <template <typename, typename> class S, typename T>
