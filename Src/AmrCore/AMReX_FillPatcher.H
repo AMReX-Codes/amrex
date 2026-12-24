@@ -210,6 +210,9 @@ public:
     //! Interpolater this FillPatcher was built with.
     [[nodiscard]] InterpBase* interp () const noexcept { return m_interp; }
 
+    //! Max number of ghost cells this FillPatcher can fill.
+    [[nodiscard]] IntVect const& nGrowVect () const noexcept { return m_nghost; }
+
 private:
 
     BoxArray m_fba;
