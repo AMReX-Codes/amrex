@@ -1033,16 +1033,17 @@ Level::fillLevelSet (MultiFab& levelset, const Geometry& /*geom*/) const
 #endif
     if (!m_covered_grids.empty())
     {
+        // Nodal boxes, so that all fabs with a node of a covered cell get the same value
+        const BoxArray covered_nodes = amrex::convert(m_covered_grids, IntVect::TheNodeVector());
         std::vector<std::pair<int,Box> > isects;
         for (MFIter mfi(levelset); mfi.isValid(); ++mfi)
         {
             const auto& lsfab = levelset.array(mfi);
-            const Box& ccbx = amrex::enclosedCells(mfi.fabbox());
             for (const auto& iv : pshifts)
             {
-                m_covered_grids.intersections(ccbx+iv, isects);
+                covered_nodes.intersections(mfi.fabbox()+iv, isects);
                 for (const auto& is : isects) {
-                    const Box& fbx = amrex::surroundingNodes(is.second-iv);
+                    const Box& fbx = is.second-iv;
                     AMREX_HOST_DEVICE_PARALLEL_FOR_3D(fbx, i, j, k,
                     {
                         lsfab(i,j,k) = cov_val;
