@@ -27,6 +27,10 @@ namespace amrex {
  *     });
  * \endcode
  *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
+ *
  * \tparam Ops... reduce operators (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *                ReduceOpLogicalAnd, and ReduceOpLogicalOr)
  * \tparam Ts...  data types (e.g., Real, int, etc.)
@@ -77,6 +81,10 @@ ParReduce (TypeList<Ops...> operation_list, TypeList<Ts...> type_list,
  *     });
  * \endcode
  *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
+ *
  * \tparam Op  Reduce operator (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *             ReduceOpLogicalAnd, and ReduceOpLogicalOr)
  * \tparam T   data type (e.g., Real, int, etc.)
@@ -126,6 +134,10 @@ ParReduce (TypeList<Op> operation_list, TypeList<T> type_list,
  *     });
  * \endcode
  *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
+ *
  * \tparam Ops... reduce operators (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *                ReduceOpLogicalAnd, and ReduceOpLogicalOr)
  * \tparam Ts...  data types (e.g., Real, int, etc.)
@@ -172,6 +184,10 @@ ParReduce (TypeList<Ops...> operation_list, TypeList<Ts...> type_list,
  *         return { ma[box_no](i,j,k,n) };
  *     });
  * \endcode
+ *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
  *
  * \tparam Op  Reduce operator (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *             ReduceOpLogicalAnd, and ReduceOpLogicalOr)
@@ -223,6 +239,10 @@ ParReduce (TypeList<Op> operation_list, TypeList<T> type_list,
  *     });
  * \endcode
  *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
+ *
  * \tparam Ops... reduce operators (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *                ReduceOpLogicalAnd, and ReduceOpLogicalOr)
  * \tparam Ts...  data types (e.g., Real, int, etc.)
@@ -266,6 +286,10 @@ ParReduce (TypeList<Ops...> operation_list, TypeList<Ts...> type_list,
  *         return { ek };
  *     });
  * \endcode
+ *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
  *
  * \tparam Op  Reduce operator (e.g., ReduceOpSum, ReduceOpMin, ReduceOpMax,
  *             ReduceOpLogicalAnd, and ReduceOpLogicalOr)
@@ -550,6 +574,10 @@ struct ParReduceComp
  *             return { ma[box_no](i,j,k,n), ma[box_no](i,j,k,n) };
  *         });
  * \endcode
+ *
+ * \note If a process has no data to reduce, its local result is
+ * std::numeric_limits<T>::max() for ReduceOpMin and
+ * std::numeric_limits<T>::lowest() for ReduceOpMax.
  *
  * \param operation_list list of reduce operators
  * \param type_list      list of data types

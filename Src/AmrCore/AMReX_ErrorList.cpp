@@ -247,10 +247,16 @@ AMRErrorTag::operator() (TagBoxArray&    tba,
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!requires_mf || mf != nullptr,
                                      "AMRErrorTag mode requires a non-null MultiFab");
 
+    bool const in_range = (level >= 0) &&
+                          (level <  m_info.m_max_level) &&
+                          (time  >= m_info.m_min_time ) &&
+                          (time  <= m_info.m_max_time );
+
     if (m_test == USER)
     {
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_userfunc!=nullptr,
                                          "UserFunc not properly set in AMRErrorTag");
+        if (!in_range) { return; }
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -265,10 +271,7 @@ AMRErrorTag::operator() (TagBoxArray&    tba,
     }
     else
     {
-        if ((level >= 0) &&
-            (level <  m_info.m_max_level) &&
-            (time  >= m_info.m_min_time ) &&
-            (time  <= m_info.m_max_time ) )
+        if (in_range)
         {
             auto const& tagma = tba.arrays();
             if (m_test == BOX)

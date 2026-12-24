@@ -435,7 +435,7 @@ module amrex_multifab_module
      subroutine amrex_fi_read_multifab (mf, name) bind(c)
        import
        implicit none
-       type(c_ptr), value :: mf
+       type(c_ptr) :: mf
        character(kind=c_char), intent(in) :: name(*)
      end subroutine amrex_fi_read_multifab
 
@@ -1167,8 +1167,11 @@ contains
   subroutine amrex_multifab_read (mf, name)
     type(amrex_multifab), intent(inout) :: mf
     character(*), intent(in) :: name
+    ! An unbuilt mf is created by the read and owns it.
+    if (.not.c_associated(mf%p)) then
+       mf%owner = .true.
+    end if
     call amrex_fi_read_multifab(mf%p, amrex_string_f_to_c(name))
-    mf%owner = .true.
     mf%nc    = amrex_fi_multifab_ncomp(mf%p)
     call amrex_fi_multifab_ngrow(mf%p, mf%ng)
     mf%ba    = amrex_fi_multifab_boxarray(mf%p)

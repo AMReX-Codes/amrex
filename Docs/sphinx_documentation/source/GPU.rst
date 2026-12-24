@@ -1111,6 +1111,13 @@ As another example, the following function computes the max- and 1-norm of a
 It should be noted that the reduction result of :cpp:`ParReduce` is local
 and it is the user's responsibility if MPI communication is needed.
 
+If a process has no data to reduce (e.g., it owns no boxes), its local result
+is a special value: the largest value of the data type (e.g., about
+:cpp:`1.8e308` for :cpp:`double`) for :cpp:`ReduceOpMin`, and the lowest value
+(about :cpp:`-1.8e308`) for :cpp:`ReduceOpMax`.  This is harmless if you then
+take the minimum or maximum over all processes, but be careful when using the
+local result directly.
+
 :cpp:`ParReduce` with a number of components reduces over the components as
 well.  To get a separate result for each component, use
 :cpp:`ParReducePerComp`, which takes the same arguments and returns a

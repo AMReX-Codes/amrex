@@ -639,7 +639,7 @@ void ccprotect_2d (int ic, int jc, int /*kc*/, int nvar,
                     for (int i = ilo; i <= ihi; ++i) {
 
                         // Fill in negative values first.
-                        if (fine_state(i,j,0,n) < 0.0) {
+                        if (fine_state(i,j,0,n) <= Real(0.0)) {
                             fine(i,j,0,n) = -fine_state(i,j,0,n);
                         }
 

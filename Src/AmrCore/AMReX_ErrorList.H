@@ -404,6 +404,7 @@ std::ostream& operator << (std::ostream& os, const ErrorList& elst);
     {
       virtual ~UserFunc () = default;
 
+      UserFunc () = default;
       UserFunc (UserFunc const&) = default;
       UserFunc (UserFunc &&) = default;
       UserFunc& operator= (UserFunc const&) = default;
@@ -479,7 +480,8 @@ std::ostream& operator << (std::ostream& os, const ErrorList& elst);
                  std::string            field,
                  int                    ngrow,
                  const AMRErrorTagInfo& info = AMRErrorTagInfo()) noexcept
-      : m_userfunc(userfunc), m_field(std::move(field)), m_info(info), m_ngrow(ngrow) {}
+      : m_test((userfunc != nullptr) ? USER : BOX), // nullptr keeps the BOX test
+        m_userfunc(userfunc), m_field(std::move(field)), m_info(info), m_ngrow(ngrow) {}
 
     //! Construct AMRErrorTag from a Parser that returns Real for given
     //! (x,y,z,t). This class's operator() can then be used to tag regions

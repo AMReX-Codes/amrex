@@ -310,6 +310,7 @@ FillPatchInterp (MF& mf_fine_patch, int fcomp, MF const& mf_crse_patch, int ccom
 
             auto& dfab = mf_fine_patch[mfi];
             Box const& dbx = amrex::grow(mfi.validbox(),ng) & dest_domain;
+            if (dbx.isEmpty()) { continue; }
 
             amrex::setBC(sbx,cdomain,bcscomp,0,ncomp,bcs,bcr);
             mapper->interp(sfab, ccomp, dfab, fcomp, ncomp, dbx, ratio,
