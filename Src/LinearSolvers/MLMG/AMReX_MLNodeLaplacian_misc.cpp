@@ -62,7 +62,8 @@ MLNodeLaplacianT<MF>::averageDownCoeffs ()
         if (m_use_harmonic_average || m_use_mapped) {
             int mglev = 0;
             FillBoundaryCoeff(*m_sigma[amrlev][mglev][0], this->m_geom[amrlev][mglev]);
-            int starting_mglev = m_use_harmonic_average ? 1 : 0;
+            // Harmonic averaging without mapped mode: mglev 0 sigma_y/z alias sigma_x.
+            int starting_mglev = (m_use_harmonic_average && !m_use_mapped) ? 1 : 0;
             for (mglev = starting_mglev; mglev < this->m_num_mg_levels[amrlev]; ++mglev)
             {
                 for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {

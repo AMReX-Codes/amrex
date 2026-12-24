@@ -347,7 +347,7 @@ R2X<T>::R2X (Box const& domain,
 #endif
 
 #if (AMREX_SPACEDIM == 3)
-    if (domain.length(2) > 1 && !m_info.twod_mode) {
+    if ((domain.length(2) > 1) && !m_info.twod_mode && !m_info.oned_mode) {
         if (! m_cy.empty()) {
             // copy(m_cy, m_cz)
             m_dom_cz = Box(IntVect(0), IntVect(AMREX_D_DECL(m_dom_cy.bigEnd(2),
@@ -668,11 +668,12 @@ T R2X<T>::scalingFactor () const
     // The sub-object knows which axes are actually transformed.
     if (m_r2x_sub) { return m_r2x_sub->scalingFactor(); }
 
-    // Same rules as the constructor: y is skipped in oned_mode, z in twod_mode.
+    // Same rules as the constructor: y is skipped in oned_mode, z in oned_mode
+    // or twod_mode.
     Long r = 1;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         if ((idim == 1 && m_info.oned_mode) ||
-            (idim == 2 && m_info.twod_mode) ||
+            (idim == 2 && (m_info.twod_mode || m_info.oned_mode)) ||
             (m_dom_0.length(idim) == 1)) { continue; }
         Long n = m_dom_0.length(idim);
         if (m_bc[idim].first == Boundary::periodic) {

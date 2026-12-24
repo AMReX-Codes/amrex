@@ -83,10 +83,13 @@ module amrex_geometry_module
 contains
 
   subroutine amrex_geometry_finalize ()
-    amrex_pmask(3)  = .false.
-    amrex_problo(3) = 0.0_amrex_real
-    amrex_probhi(3) = 1.0_amrex_real
+    logical, external :: omp_in_parallel
+    !$omp parallel if(.not.omp_in_parallel())
+    amrex_pmask  = .false.
+    amrex_problo = 0.0_amrex_real
+    amrex_probhi = 1.0_amrex_real
     amrex_geometry_initialized = .false.
+    !$omp end parallel
   end subroutine amrex_geometry_finalize
 
   subroutine amrex_geometry_set_coord_sys (csys)

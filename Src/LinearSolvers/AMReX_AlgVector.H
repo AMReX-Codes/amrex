@@ -359,6 +359,7 @@ T AlgVector<T,Allocator>::norminf (bool local) const
                          {
                              return absinf(p[i]);
                          });
+    r = std::max(r, T(0)); // with no entries, r is lowest()
     if (!local) {
         ParallelAllReduce::Max(r, ParallelContext::CommunicatorSub());
     }

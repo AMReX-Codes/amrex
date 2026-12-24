@@ -94,7 +94,9 @@ public:
      *
      * \param strt_time Simulation start time.
      * \param stop_time Optional stop time for the initial solve.
-     * \param lev0_grids Optional user-supplied level-0 grids.
+     * \param lev0_grids Optional user-supplied level-0 grids.  They are
+     *                   kept at regrids until the default layout changes (e.g., a new
+     *                   max_grid_size), but not after a restart from a checkpoint.
      * \param pmap       Optional processor map matching \p lev0_grids.  It is
      *                   ignored if \c amr.refine_grid_layout further chops
      *                   \p lev0_grids.
@@ -566,7 +568,9 @@ protected:
      *
      * \param strt_time Simulation start time.
      * \param stop_time Optional time limit for the initialization phase.
-     * \param lev0_grids Optional user-defined BoxArray for level 0.
+     * \param lev0_grids Optional user-defined BoxArray for level 0.  It is
+     *                   kept at regrids until the default layout changes (e.g., a new
+     *                   max_grid_size), but not after a restart from a checkpoint.
      * \param pmap       Optional processor map that pairs with \p lev0_grids.  It
      *                   is ignored if \c amr.refine_grid_layout further chops
      *                   \p lev0_grids.
@@ -758,6 +762,8 @@ protected:
     int              loadbalance_with_workestimates;
     int              loadbalance_level0_int;
     Real             loadbalance_max_fac;
+    //! MakeBaseGrids() at init if level 0 came from InitializeInit's lev0_grids; empty otherwise.
+    BoxArray         user_lev0_base_grids;
 
     bool             bUserStopRequest;
 

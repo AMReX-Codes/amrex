@@ -1188,7 +1188,7 @@ protected:
             sp->setVerbose(verbose);
             sp->setMaxOrder(maxorder);
             sp->setEnforceSingularSolvable(enforceSingularSolvable);
-            if (!m_lobc.empty()) { sp->setDomainBC(m_lobc, m_hibc); }
+            if (!m_lobc_orig.empty()) { sp->setDomainBC(m_lobc_orig, m_hibc_orig); }
             setDomainBCLoc(m_domain_bloc_lo, m_domain_bloc_hi);
             setCoarseFineBCLocation(m_coarse_bc_loc);
             if (m_coarse_data_crse_ratio.allGT(0)) {

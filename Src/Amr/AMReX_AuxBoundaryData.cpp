@@ -86,12 +86,12 @@ AuxBoundaryData::initialize (const BoxArray& ba,
     }
 
     BoxArray nba(gcells);
-    DistributionMapping ndm{nba};
 
     gcells.clear();
 
     if (!nba.empty())
     {
+        DistributionMapping ndm{nba};
         m_fabs.define(nba, ndm, n_comp, 0, MFInfo(), FArrayBoxFactory());
     }
     else

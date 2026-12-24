@@ -2708,6 +2708,8 @@ Amr::defBaseLevel (Real              strt_time,
                 amrex::Warning("defBaseLevel: pmap does not match lev0 grids; ignoring pmap");
             }
         }
+
+        user_lev0_base_grids = MakeBaseGrids();
     }
     else
     {
@@ -3119,6 +3121,14 @@ Amr::grid_places (int              lbase,
     if (lbase == 0)
     {
         new_grids[0] = MakeBaseGrids();
+        // Keep the caller's level-0 grids until the default layout changes.
+        if (!user_lev0_base_grids.empty()) {
+            if (new_grids[0] == user_lev0_base_grids) {
+                new_grids[0] = grids[0];
+            } else {
+                user_lev0_base_grids.clear();
+            }
+        }
     }
 
     if ( time == 0. && !initial_grids_file.empty() && !use_fixed_coarse_grids)

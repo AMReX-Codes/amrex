@@ -286,9 +286,8 @@ int main (int argc, char* argv[])
 #endif
             Vector<std::pair<std::string,FFT::Info>> modes;
             modes.emplace_back("plain", test_info());
-#if (AMREX_SPACEDIM == 2)
             modes.emplace_back("oned_mode", test_info().setOneDMode(true));
-#else
+#if (AMREX_SPACEDIM == 3)
             modes.emplace_back("twod_mode", test_info().setTwoDMode(true));
             modes.emplace_back("oned+twod_mode",
                                test_info().setOneDMode(true).setTwoDMode(true));
