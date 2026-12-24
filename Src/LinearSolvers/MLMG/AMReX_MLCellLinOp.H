@@ -297,6 +297,29 @@ public:
     void interpolationAmr (int famrlev, MF& fine, const MF& crse,
                                    IntVect const& nghost) const override;
 
+    //! Components [scomp, scomp+ncomp) whose linear interpolation reads the
+    //! coarse cells in the index range [lo, hi].
+    struct InterpRange {
+        int scomp;
+        int ncomp;
+        Dim3 lo;
+        Dim3 hi;
+    };
+
+    /**
+     * \brief The coarse cells that linear interpolation from the coarse
+     * domain \p cdomain may read, grouped by component.
+     *
+     * The range ends at each Neumann or inhomogeneous Neumann domain face,
+     * so the interpolation reflects the coarse data evenly across it (a
+     * correction has zero normal derivative there). Across other faces it
+     * reads the coarse ghost cells. Consecutive components with the same
+     * range share a group; ranges are compactified if \p do_compactify is
+     * true and there is a hidden direction.
+     */
+    [[nodiscard]] Vector<InterpRange> interpCoarseRanges (Box const& cdomain,
+                                                          bool do_compactify = true) const;
+
     /**
      * \brief Average fine solution/RHS onto the next coarser AMR level.
      *
@@ -1797,6 +1820,40 @@ MLCellLinOpT<MF>::interpolation (int amrlev, int fmglev, MF& fine, const MF& crs
 }
 
 template <typename MF>
+auto
+MLCellLinOpT<MF>::interpCoarseRanges (Box const& cdomain,
+                                      bool do_compactify) const -> Vector<InterpRange>
+{
+    constexpr int lmin = std::numeric_limits<int>::lowest();
+    constexpr int lmax = std::numeric_limits<int>::max();
+    auto even = [] (BCType t) {
+        return t == BCType::Neumann || t == BCType::inhomogNeumann;
+    };
+    Vector<InterpRange> r;
+    const int ncomp = this->getNComp();
+    for (int n = 0; n < ncomp; ++n) {
+        IntVect lo(lmin);
+        IntVect hi(lmax);
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            if (even(this->m_lobc_orig[n][idim])) { lo[idim] = cdomain.smallEnd(idim); }
+            if (even(this->m_hibc_orig[n][idim])) { hi[idim] = cdomain.bigEnd(idim); }
+        }
+        Box const range = do_compactify ? this->compactify(Box(lo, hi)) : Box(lo, hi);
+        Dim3 const blo = amrex::lbound(range);
+        Dim3 const bhi = amrex::ubound(range);
+        auto same = [] (Dim3 const& u, Dim3 const& v) {
+            return u.x == v.x && u.y == v.y && u.z == v.z;
+        };
+        if (!r.empty() && same(r.back().lo, blo) && same(r.back().hi, bhi)) {
+            ++r.back().ncomp;
+        } else {
+            r.push_back(InterpRange{.scomp=n, .ncomp=1, .lo=blo, .hi=bhi});
+        }
+    }
+    return r;
+}
+
+template <typename MF>
 void
 MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) const
 {
@@ -1832,37 +1889,45 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
     if (refratio != r2) {
         // Linear interpolation for any ratio (semicoarsening, MLTerrainPoisson).
         // Not reached with EB, which supports ratio 2 only.
+        auto const ranges = interpCoarseRanges(crse_geom.Domain(), false);
         auto const& fma = fine.arrays();
         auto const& cma = cmf->const_arrays();
-        ParallelFor(fine, IntVect(0), ncomp,
-        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
-        {
-            IntVect const iv(AMREX_D_DECL(i,j,k));
-            IntVect const ic = amrex::coarsen(iv, refratio);
-            IntVect off;
-            GpuArray<RT,AMREX_SPACEDIM> w;
-            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                // fine cell center relative to coarse cell center, in units of 1/(2r)
-                int const s = 2*(iv[d]-ic[d]*refratio[d]) + 1 - refratio[d];
-                off[d] = (s > 0) ? 1 : ((s < 0) ? -1 : 0);
-                w[d] = RT(off[d]*s) / RT(2*refratio[d]);
-            }
-            RT r = 0;
-            for (int c = 0; c < (1 << AMREX_SPACEDIM); ++c) {
-                RT wc = 1;
-                IntVect jv = ic;
+        for (auto const& rng : ranges) {
+            int const scomp = rng.scomp;
+            IntVect const clo(AMREX_D_DECL(rng.lo.x, rng.lo.y, rng.lo.z));
+            IntVect const chi(AMREX_D_DECL(rng.hi.x, rng.hi.y, rng.hi.z));
+            ParallelFor(fine, IntVect(0), rng.ncomp,
+            [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+            {
+                int const nc = scomp + n;
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                IntVect const ic = amrex::coarsen(iv, refratio);
+                IntVect in;
+                GpuArray<RT,AMREX_SPACEDIM> w;
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-                    if ((c >> d) & 1) {
-                        wc *= w[d];
-                        jv[d] += off[d];
-                    } else {
-                        wc *= RT(1) - w[d];
-                    }
+                    // fine cell center relative to coarse cell center, in units of 1/(2r)
+                    int const s = 2*(iv[d]-ic[d]*refratio[d]) + 1 - refratio[d];
+                    int const off = (s > 0) ? 1 : ((s < 0) ? -1 : 0);
+                    in[d] = amrex::Clamp(ic[d] + off, clo[d], chi[d]);
+                    w[d] = RT(off*s) / RT(2*refratio[d]);
                 }
-                r += wc * cma[box_no](jv,n);
-            }
-            fma[box_no](i,j,k,n) = r;
-        });
+                RT r = 0;
+                for (int c = 0; c < (1 << AMREX_SPACEDIM); ++c) {
+                    RT wc = 1;
+                    IntVect jv = ic;
+                    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                        if ((c >> d) & 1) {
+                            wc *= w[d];
+                            jv[d] = in[d];
+                        } else {
+                            wc *= RT(1) - w[d];
+                        }
+                    }
+                    r += wc * cma[box_no](jv,nc);
+                }
+                fma[box_no](i,j,k,nc) = r;
+            });
+        }
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
         }
@@ -1871,6 +1936,8 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
 
     bool isEB = fine.hasEBFabFactory();
     ignore_unused(isEB);
+
+    auto const ranges = interpCoarseRanges(crse_geom.Domain());
 
 #ifdef AMREX_USE_EB
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(&(fine.Factory()));
@@ -1894,23 +1961,34 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
             Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
             auto const* is_eb = d_is_eb.data();
             auto const& flgma = flags->const_arrays();
-            ParallelFor(fine, IntVect(0), ncomp,
-            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
-            {
-                if (is_eb[b]) {
-                    mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
-                } else {
-                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
-                }
-            });
+            for (auto const& r : ranges) {
+                int const scomp = r.scomp;
+                Dim3 const clo = r.lo;
+                Dim3 const chi = r.hi;
+                ParallelFor(fine, IntVect(0), r.ncomp,
+                [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                {
+                    int const nc = scomp + n;
+                    if (is_eb[b]) {
+                        mlmg_eb_cc_interp_r<2>(i, j, k, nc, ffma[b], ccma[b], flgma[b]);
+                    } else {
+                        mlmg_lin_cc_interp_r2(i, j, k, nc, ffma[b], ccma[b], clo, chi);
+                    }
+                });
+            }
         } else
 #endif
         {
-            ParallelFor(fine, IntVect(0), ncomp,
-            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
-            {
-                mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
-            });
+            for (auto const& r : ranges) {
+                int const scomp = r.scomp;
+                Dim3 const clo = r.lo;
+                Dim3 const chi = r.hi;
+                ParallelFor(fine, IntVect(0), r.ncomp,
+                [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                {
+                    mlmg_lin_cc_interp_r2(i, j, k, scomp + n, ffma[b], ccma[b], clo, chi);
+                });
+            }
         }
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
@@ -1960,17 +2038,31 @@ MLCellLinOpT<MF>::interpAssign (int amrlev, int fmglev, MF& fine, MF& crse) cons
                 Box const& bx_2d = this->compactify(bx);
                 auto const& ff_2d = this->compactify(ff);
                 auto const& cc_2d = this->compactify(cc);
-                AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
-                {
-                    TwoD::mlmg_lin_cc_interp_r2(tbx, ff_2d, cc_2d, ncomp);
-                });
+                for (auto const& r : ranges) {
+                    Array4<RT> const ffr(ff_2d, r.scomp, r.ncomp);
+                    Array4<RT const> const ccr(cc_2d, r.scomp, r.ncomp);
+                    int const nc = r.ncomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
+                    {
+                        TwoD::mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                    });
+                }
             } else
 #endif
             {
-                AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
-                {
-                    mlmg_lin_cc_interp_r2(tbx, ff, cc, ncomp);
-                });
+                for (auto const& r : ranges) {
+                    Array4<RT> const ffr(ff, r.scomp, r.ncomp);
+                    Array4<RT const> const ccr(cc, r.scomp, r.ncomp);
+                    int const nc = r.ncomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
+                    {
+                        mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                    });
+                }
             }
         }
     }
@@ -1986,6 +2078,8 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
     // AMRRefRatioVect sets hidden direction to 1 and active directions to the
     // scalar ratio; max() cleanly recovers the active ratio in all cases.
     const int refratio = refratioV.max();
+
+    auto const ranges = interpCoarseRanges(this->Geom(famrlev-1,0).Domain());
 
 #ifdef AMREX_USE_EB
     const auto *factory = dynamic_cast<EBFArrayBoxFactory const*>(this->Factory(famrlev));
@@ -2010,33 +2104,54 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
             Gpu::AsyncArray<int> d_is_eb(h_is_eb.data(), h_is_eb.size());
             auto const* is_eb = d_is_eb.data();
             auto const& flgma = flags->const_arrays();
-            ParallelFor(fine, IntVect(0), ncomp,
-            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
-            {
-                if (is_eb[b]) {
-                    if (refratio == 2) {
-                        mlmg_eb_cc_interp_r<2>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
-                    } else {
-                        mlmg_eb_cc_interp_r<4>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
-                    }
-                } else if (refratio == 2) {
-                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
-                } else {
-                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+            if (refratio == 2) {
+                for (auto const& r : ranges) {
+                    int const scomp = r.scomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    ParallelFor(fine, IntVect(0), r.ncomp,
+                    [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                    {
+                        int const nc = scomp + n;
+                        if (is_eb[b]) {
+                            mlmg_eb_cc_interp_r<2>(i, j, k, nc, ffma[b], ccma[b], flgma[b]);
+                        } else {
+                            mlmg_lin_cc_interp_r2(i, j, k, nc, ffma[b], ccma[b], clo, chi);
+                        }
+                    });
                 }
-            });
+            } else {
+                ParallelFor(fine, IntVect(0), ncomp,
+                [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                {
+                    if (is_eb[b]) {
+                        mlmg_eb_cc_interp_r<4>(i, j, k, n, ffma[b], ccma[b], flgma[b]);
+                    } else {
+                        mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+                    }
+                });
+            }
         } else
 #endif
         {
-            ParallelFor(fine, IntVect(0), ncomp,
-            [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
-            {
-                if (refratio == 2) {
-                    mlmg_lin_cc_interp_r2(i, j, k, n, ffma[b], ccma[b]);
-                } else {
-                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+            if (refratio == 2) {
+                for (auto const& r : ranges) {
+                    int const scomp = r.scomp;
+                    Dim3 const clo = r.lo;
+                    Dim3 const chi = r.hi;
+                    ParallelFor(fine, IntVect(0), r.ncomp,
+                    [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                    {
+                        mlmg_lin_cc_interp_r2(i, j, k, scomp + n, ffma[b], ccma[b], clo, chi);
+                    });
                 }
-            });
+            } else {
+                ParallelFor(fine, IntVect(0), ncomp,
+                [=] AMREX_GPU_DEVICE (int b, int i, int j, int k, int n) noexcept
+                {
+                    mlmg_lin_cc_interp_r4(i, j, k, n, ffma[b], ccma[b]);
+                });
+            }
         }
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
@@ -2105,10 +2220,17 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
                 switch(refratio) {
                 case 2:
                 {
-                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
-                    {
-                        TwoD::mlmg_lin_cc_interp_r2(tbx, ff_2d, cc_2d, ncomp);
-                    });
+                    for (auto const& r : ranges) {
+                        Array4<RT> const ffr(ff_2d, r.scomp, r.ncomp);
+                        Array4<RT const> const ccr(cc_2d, r.scomp, r.ncomp);
+                        int const nc = r.ncomp;
+                        Dim3 const clo = r.lo;
+                        Dim3 const chi = r.hi;
+                        AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx_2d, tbx,
+                        {
+                            TwoD::mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                        });
+                    }
                     break;
                 }
                 case 4:
@@ -2128,10 +2250,17 @@ MLCellLinOpT<MF>::interpolationAmr (int famrlev, MF& fine, const MF& crse,
                 switch(refratio) {
                 case 2:
                 {
-                    AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
-                    {
-                        mlmg_lin_cc_interp_r2(tbx, ff, cc, ncomp);
-                    });
+                    for (auto const& r : ranges) {
+                        Array4<RT> const ffr(ff, r.scomp, r.ncomp);
+                        Array4<RT const> const ccr(cc, r.scomp, r.ncomp);
+                        int const nc = r.ncomp;
+                        Dim3 const clo = r.lo;
+                        Dim3 const chi = r.hi;
+                        AMREX_GPU_LAUNCH_HOST_DEVICE_LAMBDA_RANGE (bx, tbx,
+                        {
+                            mlmg_lin_cc_interp_r2(tbx, ffr, ccr, nc, clo, chi);
+                        });
+                    }
                     break;
                 }
                 case 4:

@@ -12,6 +12,8 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        MLMG/AMReX_MLMG_float.cpp
        MLMG/AMReX_MLAlgMG.H
        MLMG/AMReX_MLAlgMG.cpp
+       MLMG/AMReX_MLFAC.H
+       MLMG/AMReX_MLFAC.cpp
        MLMG/AMReX_MLMG_K.H
        MLMG/AMReX_MLMG_${D}D_K.H
        MLMG/AMReX_MLMGBndry.H
