@@ -768,11 +768,6 @@ Array<MF,AMREX_SPACEDIM>
 MLCellABecLapT<MF>::makeDefaultBCoeffs (int mglev) const
 {
     const int amrlev = 0;
-    // Without b coefficients, a (MLALaplacian) has no metric factors.
-    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!this->m_has_metric_term || getAScalar() == RT(0.0)
-                                     || getACoeffs(amrlev, mglev) == nullptr,
-        "MLALaplacian: AlgMG, hypre and PETSc do not support RZ or spherical coordinates."
-        " Use MLABecLaplacian instead.");
     Array<MF,AMREX_SPACEDIM> beta;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         beta[idim].define(amrex::convert(this->m_grids[amrlev][mglev],
