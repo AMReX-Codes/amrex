@@ -1,0 +1,14 @@
+# cells of the periodic domain, cut into boxes of at most max_grid_size cells
+ncell = 64
+max_grid_size = 64
+
+# particles, initially uniform in the domain
+npart = 1000000
+# each particle moves by a random distance of up to move_cells cells per direction
+move_cells = 4.0
+
+nwarmup = 2
+nrepeat = 10
+
+particles.do_tiling = 1
+particles.tile_size = 1024000 8 8

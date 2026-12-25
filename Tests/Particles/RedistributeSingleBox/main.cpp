@@ -31,7 +31,8 @@ public:
 };
 
 enum struct Layout { OneBox, Boxes, Tiling, TwoLevels };
-enum struct BoxPart { Domain, LowerHalf, UpperHalf };    //!< of the domain in x
+//! of the domain in x; BeyondDomain: the domain and more cells past its upper end
+enum struct BoxPart { Domain, LowerHalf, UpperHalf, BeyondDomain };
 enum struct Move { Inside, AcrossUpperBoundary, IntoGhostCells };
 enum struct InPlace { Yes, No, CpuOnly };
 
@@ -113,6 +114,30 @@ Long numDifferent (PTile const& a, PTile const& b)
     return amrex::get<0>(reduce_data.value(reduce_op));
 }
 
+//! number of valid particles past the upper end of the domain in x
+template <class PC>
+Long numBeyondDomain (PC const& pc)
+{
+    auto const hi = pc.Geom(0).ProbHiArrayInParticleReal()[0];
+    Long n = 0;
+    for (int lev = 0; lev < pc.numLevels(); ++lev) {
+        for (auto const& kv : pc.GetParticles(lev)) {
+            auto const ptd = kv.second.getConstParticleTileData();
+            ReduceOps<ReduceOpSum> reduce_op;
+            ReduceData<Long> reduce_data(reduce_op);
+            using ReduceTuple = typename decltype(reduce_data)::Type;
+            reduce_op.eval(kv.second.numParticles(), reduce_data,
+            [=] AMREX_GPU_DEVICE (int i) -> ReduceTuple
+            {
+                return (ptd.id(i).is_valid() && ptd.pos(0, i) > hi) ? 1 : 0;
+            });
+            n += amrex::get<0>(reduce_data.value(reduce_op));
+        }
+    }
+    ParallelAllReduce::Sum(n, ParallelContext::CommunicatorSub());
+    return n;
+}
+
 template <class PCBase>
 void testScenario (Scenario const& s, std::string const& layout)
 {
@@ -132,6 +157,7 @@ void testScenario (Scenario const& s, std::string const& layout)
     Box box = domain;
     if (s.box == BoxPart::LowerHalf) { box.setBig(0, n_half - 1); }
     if (s.box == BoxPart::UpperHalf) { box.setSmall(0, n_half); }
+    if (s.box == BoxPart::BeyondDomain) { box.growHi(0, n_half); }
     BoxArray ba(box);
     if (s.layout == Layout::Boxes) { ba.maxSize(n_half); }
 
@@ -152,9 +178,10 @@ void testScenario (Scenario const& s, std::string const& layout)
         ParticleContainerBase::tile_size = IntVect(8);
     }
 
-    // initial particles, inside the box
+    // initial particles, inside the box and the domain
     Real const box_lo = geom.ProbLo(0) + geom.CellSize(0) * Real(box.smallEnd(0));
-    Real const box_hi = geom.ProbLo(0) + geom.CellSize(0) * Real(box.bigEnd(0) + 1);
+    int const init_hi = amrex::min(box.bigEnd(0), domain.bigEnd(0));
+    Real const box_hi = geom.ProbLo(0) + geom.CellSize(0) * Real(init_hi + 1);
     RealBox init_box = real_box;
     init_box.setLo(0, box_lo);
     init_box.setHi(0, box_hi);
@@ -218,6 +245,12 @@ void testScenario (Scenario const& s, std::string const& layout)
     AMREX_ALWAYS_ASSERT(n_diff == 0);
     AMREX_ALWAYS_ASSERT(n_invalid_after == (s.remove_negative ? 0 : n_invalid));
     AMREX_ALWAYS_ASSERT(a.OK(0, -1, s.ngrow));
+    if (!gpu && s.move == Move::AcrossUpperBoundary) {
+        // shifted periodically or removed, also if the box has cells past the domain
+        // (on GPU, particles stay in such cells)
+        AMREX_ALWAYS_ASSERT(numBeyondDomain(a) == 0);
+        AMREX_ALWAYS_ASSERT(numBeyondDomain(b) == 0);
+    }
 }
 
 template <class PCBase>
@@ -230,6 +263,10 @@ void testAll (std::string const& layout)
         {.name="across_periodic_boundary", .move=Move::AcrossUpperBoundary},
         {.name="across_periodic_boundary_ngrow", .move=Move::AcrossUpperBoundary, .ngrow=2},
         {.name="leaves_domain", .periodic=false, .move=Move::AcrossUpperBoundary},
+        {.name="leaves_domain_box_beyond", .periodic=false, .box=BoxPart::BeyondDomain,
+         .move=Move::AcrossUpperBoundary},
+        {.name="leaves_domain_box_beyond_tiling", .layout=Layout::Tiling, .periodic=false,
+         .box=BoxPart::BeyondDomain, .move=Move::AcrossUpperBoundary, .in_place=InPlace::No},
         {.name="ghost_cells_ngrow", .periodic=false, .box=BoxPart::LowerHalf,
          .move=Move::IntoGhostCells, .ngrow=2},
         // GPU: the full algorithm keeps it unshifted outside the domain, CPU: removed

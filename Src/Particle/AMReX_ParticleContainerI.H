@@ -1388,9 +1388,53 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
     auto ptd = src_tile.getParticleTileData();
     int num_move = 0;
 
+    // The box and tile of the source tile, if they exist on the current grids: a tile may
+    // be left from grids or levels that the particle container no longer uses.
+    const bool src_exists = lev <= finestLevel() && m_gdb->LevelDefined(lev)
+        && gid < ParticleBoxArray(lev).size()
+        && tid < numTilesInBox(ParticleBoxArray(lev).getCellCenteredBox(gid), do_tiling, tile_size);
+    const Box src_gridbox = src_exists ? ParticleBoxArray(lev).getCellCenteredBox(gid) : Box();
+    const Box src_tilebox = (src_exists && do_tiling)
+        ? getTileBoxFromIndex(tid, src_gridbox, tile_size) : src_gridbox;
+
+    // A particle in the cells of its tile stays, if no finer level can take it and this
+    // process owns the tile.
+    const bool can_stay = src_exists && lev == lev_max
+        && BufferMap().procID(gid, tid, lev) == myproc;
+
+    // With a single level, a particle in the cells of its box goes to a tile of that box:
+    // the boxes of a level do not overlap, so this is where locateParticle() puts it.
+    const bool single_level = src_exists && lev == 0 && lev_min == 0 && lev_max == 0;
+    const Geometry& geom = Geom(src_exists ? lev : 0);
+    const auto plo = geom.ProbLoArray();
+    const auto dxi = geom.InvCellSizeArray();
+    const Box domain = geom.Domain();
+
+    // Boxes may have cells outside the domain, where locateParticle() removes particles:
+    // only test the cells inside the domain here.
+    const Box src_gridbox_in_domain = src_gridbox & domain;
+    const Box src_tilebox_in_domain = src_tilebox & domain;
+
+    // the same as OutsidePeriodic() and PeriodicShift(), without the geometry lookups per
+    // particle
+    const bool any_periodic = Geom(0).isAnyPeriodic();
+    const auto plo0 = Geom(0).ProbLoArray();
+    const auto phi0 = Geom(0).ProbHiArray();
+    const auto rlo = Geom(0).ProbLoArrayInParticleReal();
+    const auto rhi = Geom(0).ProbHiArrayInParticleReal();
+    const auto is_per = Geom(0).isPeriodicArray();
+    auto outside_periodic_domain = [&] (auto const& part) -> bool
+    {
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+            if (is_per[idim] && (part.pos(idim) > rhi[idim] || part.pos(idim) < rlo[idim])) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     Long last = src_tile.numParticles() - 1;
     Long pindex = 0;
-    int who = -1;
     while (pindex <= last) {
         decltype(auto) p = ptd[pindex];
 
@@ -1406,22 +1450,43 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
             continue;
         }
 
-        // Fast path: if on the finest level, try the last good location first
-        // If not on finest level, we need to do the full locate because even if
-        // the last assignment works, the particle might belong on a finer level.
         // A particle past a periodic boundary is wrapped first, as on the GPU path, even if
         // the cell assignor still puts it in this tile.
-        if (lev == lev_max && pld.m_tile == tid && pld.m_grid == gid && pld.m_lev == lev && who == myproc
-            && !OutsidePeriodic(p))  {
-            const auto iv = Index(p, lev);
-            if (pld.m_tilebox.contains(iv)) {
+        const bool outside_periodic = any_periodic && outside_periodic_domain(p);
+        bool located = false;
+        if (single_level || !outside_periodic) {
+            // with a single level, wrap the particle as EnforcePeriodicWhere() does
+            GpuArray<ParticleReal, AMREX_SPACEDIM> pos_unshifted{};
+            if (outside_periodic) {
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { pos_unshifted[idim] = p.pos(idim); }
+                enforcePeriodic(p, plo0, phi0, rlo, rhi, is_per);
+            }
+            const IntVect iv = CellAssignor{}(p, plo, dxi, domain);
+
+            // Fast path: the particle is still in the cells of its tile.
+            if (!outside_periodic && can_stay && src_tilebox_in_domain.contains(iv)) {
                 ++pindex;
                 continue; // don't need correctCellVectors or particlePostLocate if it stays where it is
+            }
+
+            // Fast path: the particle is in the cells of its box, after a periodic shift.
+            if (single_level && src_gridbox_in_domain.contains(iv)) {
+                pld.m_lev = lev;
+                pld.m_grid = gid;
+                pld.m_tile = getTileIndex(iv, src_gridbox, do_tiling, tile_size, pld.m_tilebox);
+                pld.m_cell = iv;
+                pld.m_gridbox = src_gridbox;
+                pld.m_grown_gridbox = src_gridbox;
+                located = true;
+            } else if (outside_periodic) {
+                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { p.pos(idim) = pos_unshifted[idim]; }
             }
         }
 
         // full locate
-        locateParticle(p, pld, lev_min, lev_max, nGrow, local ? gid : -1);
+        if (!located) {
+            locateParticle(p, pld, lev_min, lev_max, nGrow, local ? gid : -1);
+        }
         particlePostLocate(p, pld, lev);
 
         // particle may have been invalidated, so check if we need to remove again.
@@ -1433,7 +1498,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         }
 
         // flag particle for move if needed
-        who = BufferMap().procID(pld.m_grid, pld.m_tile, pld.m_lev);
+        const int who = BufferMap().procID(pld.m_grid, pld.m_tile, pld.m_lev);
         if (pld.m_lev != lev || pld.m_grid != gid || pld.m_tile != tid || who != myproc) {
             // the particle is valid but needs to be sent somewhere else
             swapParticle(ptd, ptd, last, pindex);
@@ -1454,7 +1519,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
     levels.resize(num_move);
     tiles.resize(num_move);
     src_indices.resize(num_move);
-    periodic_shift.resize(num_move);
+    periodic_shift.resize(num_move, IntVect(AMREX_D_DECL(0,0,0)));
 
     return static_cast<int>(pindex);
 }
@@ -1521,6 +1586,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         // the same steps, in the same order, as hostPartitionTile() with locateParticle()
         const Geometry& geom = Geom(0);
         const Box grown_box = amrex::grow(box, nGrow);
+        const Box box_in_domain = box & geom.Domain();
         auto ptd = ptile->getParticleTileData();
         Long last = ptile->numParticles() - 1;
         Long pindex = 0;
@@ -1542,7 +1608,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
                 } else {
                     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) { p.pos(idim) = pos_unshifted[idim]; }
                 }
-            } else if (located && box.contains(Index(p, 0))) {
+            } else if (located && box_in_domain.contains(Index(p, 0))) {
                 stays = true;
             } else if (!geom.Domain().contains(Index(p, 0))) {
                 // left the domain
@@ -1691,18 +1757,22 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
             new_size_ptrs.push_back(&new_size);
             // Create this tile's entries in op's maps here, before the
             // OpenMP loop below: inserting into a std::map is not
-            // thread-safe. On GPU the loop resizes them to the number of
+            // thread-safe. The loop resizes them to the number of
             // particles that move.
-#ifdef AMREX_USE_GPU
             op.resize(kv.first.first, kv.first.second, lev, 0);
-#else
-            op.resize(kv.first.first, kv.first.second, lev, static_cast<int>(np));
-#endif
             auto& boxes = op.m_boxes[lev][index];
             auto& levels = op.m_levels[lev][index];
             auto& tiles = op.m_tiles[lev][index];
             auto& src_indices = op.m_src_indices[lev][index];
             auto& periodic_shift = op.m_periodic_shift[lev][index];
+#ifndef AMREX_USE_GPU
+            // hostPartitionTile() writes up to one entry per particle, but only the
+            // periodic shifts of those that move: they are set in the loop.
+            boxes.resize(np);
+            levels.resize(np);
+            tiles.resize(np);
+            src_indices.resize(np);
+#endif
             box_ptrs.push_back(&boxes);
             level_ptrs.push_back(&levels);
             tile_ptrs.push_back(&tiles);
@@ -1797,12 +1867,16 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
             auto& new_size = new_sizes[lev][index];
             new_size = 0;
 
-            op.resize(gid, tid, lev, static_cast<int>(np));
+            op.resize(gid, tid, lev, 0);
             auto& boxes = op.m_boxes[lev][index];
             auto& levels = op.m_levels[lev][index];
             auto& tiles = op.m_tiles[lev][index];
             auto& src_indices = op.m_src_indices[lev][index];
             auto& periodic_shift = op.m_periodic_shift[lev][index];
+            boxes.resize(np);
+            levels.resize(np);
+            tiles.resize(np);
+            src_indices.resize(np);
             new_size = hostPartitionTile(src_tile,
                                          lev, gid, tid,
                                          lev_min, lev_max, nGrow, use_mask_lookup,
@@ -1863,7 +1937,10 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         m_dummy_mf.resize(theEffectiveFinestLevel + 1);
     }
 
+    // On CPU, the buffers are in host memory already and need no staging.
+#ifdef AMREX_USE_GPU
     if (ParallelDescriptor::UseGpuAwareMpi())
+#endif
     {
         plan.buildMPIFinish(BufferMap());
         communicateParticlesStart(*this, plan, snd_buffer, rcv_buffer);
@@ -1872,6 +1949,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         communicateParticlesFinish(plan);
         unpackRemotes(*this, plan, rcv_buffer, RedistributeUnpackPolicy());
     }
+#ifdef AMREX_USE_GPU
     else
     {
         Gpu::PinnedVector<char> pinned_snd_buffer;
@@ -1897,6 +1975,7 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
         Gpu::htod_memcpy_async(rcv_buffer.dataPtr(), pinned_rcv_buffer.dataPtr(), pinned_rcv_buffer.size());
         unpackRemotes(*this, plan, rcv_buffer, RedistributeUnpackPolicy());
     }
+#endif
 
     Gpu::Device::streamSynchronize();
     AMREX_ASSERT(numParticlesOutOfRange(*this, lev_min, lev_max, nGrow) == 0);
