@@ -5,6 +5,7 @@
 #include <AMReX_MultiCutFab.H>
 #include <AMReX_EB2_Level.H>
 #include <AMReX_Algorithm.H>
+#include <AMReX_Loop.H>
 #include <sstream>
 #include <utility>
 
@@ -173,6 +174,56 @@ EBDataCollection::EBDataCollection (const EB2::Level& a_level,
     }
 }
 
+namespace {
+
+//! What the cells around a face or edge are, the first that applies.
+enum struct Touch : int { none, cut, regular, covered };
+
+/**
+ * \brief The cells in \p cbx that touch the face or edge at \p iv.
+ *
+ * \p touch is 1 in the directions in which \p iv lies between cells iv-1 and iv,
+ * and 0 in the direction an edge runs along. A face or edge of a covered cell is
+ * covered, and one of a regular cell is regular, whatever the other cells are.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Touch touching_cells (Array4<EBCellFlag const> const& flag, Box const& cbx,
+                      IntVect const& iv, IntVect const& touch)
+{
+    bool covered = false;
+    bool regular = false;
+    bool cut = false;
+    amrex::Loop(Box(iv - touch, iv) & cbx, [&] (IntVect const& c)
+    {
+        EBCellFlag const f = flag(c);
+        covered = covered || f.isCovered();
+        regular = regular || f.isRegular();
+        cut = cut || f.isSingleValued();
+    });
+    if (covered) { return Touch::covered; }
+    if (regular) { return Touch::regular; }
+    return cut ? Touch::cut : Touch::none;
+}
+
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+IntVect clamp_to_box (IntVect const& iv, Box const& b)
+{
+    return amrex::elemwiseMin(amrex::elemwiseMax(iv, b.smallEnd()), b.bigEnd());
+}
+
+//! Copies every component of \p a at \p from to \p to, if \p a holds both.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+void copy_from (Array4<Real> const& a, IntVect const& to, IntVect const& from)
+{
+    if (a && a.contains(to) && a.contains(from)) {
+        for (int n = 0; n < a.nComp(); ++n) {
+            a(to,n) = a(from,n);
+        }
+    }
+}
+
+}
+
 void EBDataCollection::extendDataOutsideDomain (IntVect const& level_ng)
 {
     if (m_cellflags == nullptr) { return; }
@@ -196,10 +247,6 @@ void EBDataCollection::extendDataOutsideDomain (IntVect const& level_ng)
     if (is_fc) { level_domain.surroundingNodes(m_face_dir); }
 
     Box const& level_nodal_domain = amrex::surroundingNodes(level_domain);
-    Array<Box,AMREX_SPACEDIM> lev_ap_domain
-        {AMREX_D_DECL(is_fc ? level_domain : amrex::surroundingNodes(level_domain,0),
-                      is_fc ? level_domain : amrex::surroundingNodes(level_domain,1),
-                      is_fc ? level_domain : amrex::surroundingNodes(level_domain,2))};
 
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
@@ -223,41 +270,32 @@ void EBDataCollection::extendDataOutsideDomain (IntVect const& level_ng)
             if (m_volfrac) {
                 vfrc_a = m_volfrac->array(mfi);
             }
+            auto cut_array = [&] (MultiCutFab* p) {
+                return (p && p->ok(mfi)) ? p->array(mfi) : Array4<Real>{};
+            };
+            // A cell extended as cut takes its cut-cell data from the cell it
+            // is extended from.
+            GpuArray<Array4<Real>,4> const cut_a{cut_array(m_centroid), cut_array(m_bndrycent),
+                                                 cut_array(m_bndryarea), cut_array(m_bndrynorm)};
             if (ls_a) {
                 amrex::ParallelFor(nbx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
                 {
-                    if (! level_nodal_domain.contains(i,j,k)) {
-                        int ii = amrex::Clamp(i, level_nodal_domain.smallEnd(0),
-                                                 level_nodal_domain.bigEnd  (0));
-                        int jj = amrex::Clamp(j, level_nodal_domain.smallEnd(1),
-                                                 level_nodal_domain.bigEnd  (1));
-#if (AMREX_SPACEDIM > 2)
-                        int kk = amrex::Clamp(k, level_nodal_domain.smallEnd(2),
-                                                 level_nodal_domain.bigEnd  (2));
-#else
-                        int kk = 0;
-#endif
-                        ls_a(i,j,k) = ls_a(ii,jj,kk);
+                    IntVect const iv(AMREX_D_DECL(i,j,k));
+                    amrex::ignore_unused(k);
+                    if (! level_nodal_domain.contains(iv)) {
+                        ls_a(iv) = ls_a(clamp_to_box(iv, level_nodal_domain));
                     }
                 });
             }
             amrex::ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
             {
-                if (! level_domain.contains(i,j,k)) {
+                IntVect const iv(AMREX_D_DECL(i,j,k));
+                if (! level_domain.contains(iv)) {
                     EBCellFlag flag;
-                    int ii = amrex::Clamp(i, level_domain.smallEnd(0),
-                                             level_domain.bigEnd  (0));
-                    int jj = amrex::Clamp(j, level_domain.smallEnd(1),
-                                             level_domain.bigEnd  (1));
-#if (AMREX_SPACEDIM > 2)
-                    int kk = amrex::Clamp(k, level_domain.smallEnd(2),
-                                             level_domain.bigEnd  (2));
-#else
-                    int kk = 0;
-#endif
-                    if (flag_a(ii,jj,kk).isCovered()) {
+                    IntVect const ivc = clamp_to_box(iv, level_domain);
+                    if (flag_a(ivc).isCovered()) {
                         flag.setCovered();
-                    } else if (flag_a(ii,jj,kk).isRegular()) {
+                    } else if (flag_a(ivc).isRegular()) {
                         flag.setRegular();
                     } else if (!ls_a) {
                         flag.setSingleValued();
@@ -294,42 +332,51 @@ void EBDataCollection::extendDataOutsideDomain (IntVect const& level_ng)
                     } else {
                         flag_a(i,j,k).setSingleValued();
                         if (vfrc_a && vfrc_a.contains(i,j,k)) {
-                            vfrc_a(i,j,k) = vfrc_a(ii,jj,kk);
+                            vfrc_a(i,j,k) = vfrc_a(ivc);
+                        }
+                        for (auto const& a : cut_a) {
+                            copy_from(a, iv, ivc);
                         }
                     }
                 }
             });
 
-            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-                if (m_areafrac[idim] && m_areafrac[idim]->ok(mfi)) {
-                    auto const& ap = m_areafrac[idim]->array(mfi);
-                    Box apbx = Box(ap);
-                    if (is_fc) {
-                        // ap(i) is the low face of cell i, between cells i-1 and i.
-                        Box const cbx(bx.smallEnd(), bx.bigEnd());
-                        apbx &= cbx;
-                        apbx &= amrex::shift(cbx, idim, 1);
-                    } else {
-                        if (apbx.smallEnd(idim) == nbx.smallEnd(idim)) {
-                            apbx.growLo(idim,-1);
-                        }
-                        if (apbx.bigEnd(idim) == nbx.bigEnd(idim)) {
-                            apbx.growHi(idim,-1);
-                        }
+            // Extends area fractions, face centroids and edge centroids outside the
+            // level's data from the cells in the fab they touch, including the outermost
+            // faces and edges. a(i) lies between cells i-1 and i where touch is 1.
+            Box const cbx(bx.smallEnd(), bx.bigEnd());
+            auto extend = [&] (Array4<Real> const& a, Array4<Real> const& cent,
+                               IntVect const& touch, Real covered_value)
+            {
+                Box const lev_dom = is_fc ? level_domain
+                    : Box(level_domain.smallEnd(), level_domain.bigEnd() + touch);
+                Box const abx = Box(a) & Box(cbx.smallEnd(), cbx.bigEnd() + touch);
+                amrex::ParallelFor(abx, [=] AMREX_GPU_DEVICE (int i, int j, int k)
+                {
+                    IntVect const iv(AMREX_D_DECL(i,j,k));
+                    amrex::ignore_unused(k);
+                    if (lev_dom.contains(iv)) { return; }
+                    Touch const t = touching_cells(flag_a, cbx, iv, touch);
+                    if (t == Touch::covered) {
+                        a(iv) = covered_value;
+                    } else if (t == Touch::regular) {
+                        a(iv) = Real(1.0);
+                    } else if (t == Touch::cut) {
+                        IntVect const ivc = clamp_to_box(iv, lev_dom);
+                        copy_from(a, iv, ivc);
+                        copy_from(cent, iv, ivc);
                     }
-                    auto const& lev_apidim_domain = lev_ap_domain[idim];
-                    Dim3 const& off = IntVect::TheDimensionVector(idim).dim3();
-                    amrex::ParallelFor(apbx,
-                    [=] AMREX_GPU_DEVICE (int i, int j, int k)
-                    {
-                        if (! lev_apidim_domain.contains(i,j,k)) {
-                            if (flag_a(i-off.x,j-off.y,k-off.z).isCovered() ||
-                                flag_a(i,j,k).isCovered())
-                            {
-                                ap(i,j,k) = Real(0.0);
-                            }
-                        }
-                    });
+                });
+            };
+
+            for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                IntVect const face = IntVect::TheDimensionVector(idim);
+                if (auto const ap = cut_array(m_areafrac[idim])) {
+                    extend(ap, cut_array(m_facecent[idim]), face, Real(0.0));
+                }
+                // Edge centroids are 1 on a regular edge and -1 on a covered one.
+                if (auto const ec = cut_array(m_edgecent[idim])) {
+                    extend(ec, Array4<Real>{}, IntVect(1) - face, Real(-1.0));
                 }
             }
 
