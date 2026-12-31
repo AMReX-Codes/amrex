@@ -22,6 +22,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_NeighborParticlesI.H
        AMReX_NeighborList.H
        AMReX_Particle.H
+       AMReX_Particle.cpp
        AMReX_ParticleInit.H
        AMReX_ParticleContainerI.H
        AMReX_ParIter.H

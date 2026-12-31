@@ -1,5 +1,6 @@
 
 CEXE_headers += AMReX_Particle.H
+CEXE_sources += AMReX_Particle.cpp
 CEXE_headers += AMReX_Particles.H
 CEXE_headers += AMReX_ParticleContainer.H
 CEXE_headers += AMReX_ParGDB.H

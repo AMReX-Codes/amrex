@@ -25,6 +25,27 @@ namespace amrex {
 
     using namespace LongParticleIds;
 
+    namespace particle_detail
+    {
+        //! Particle templates with their own id counters
+        enum class ParticleKind : int { AoS, SoA, RTSoA };
+
+        /** \brief The counter for new particle ids on this process.
+         *
+         * There is one counter per particle type, i.e., for each combination of
+         * arguments. It lives in the AMReX library and not in the particle
+         * templates: libraries that hide their symbols, e.g., Python modules,
+         * have their own copy of static template members and would repeat the
+         * ids that another library already assigned.
+         *
+         * \param kind the particle template
+         * \param NReal number of (compile-time) Real components
+         * \param NInt number of (compile-time) integer components
+         * \return a reference that stays valid until the end of the program
+         */
+        [[nodiscard]] Long& nextIDCounter (ParticleKind kind, int NReal, int NInt);
+    }
+
     /** Flags used to set the entire uint64_t idcpu
         to special values at once.
      */
@@ -418,7 +439,8 @@ struct alignas(sizeof(double)) Particle
     using RealType = ParticleReal;
     using IntType = int;
 
-    static Long the_next_id;
+    //! The next particle id, shared by all libraries that use the same AMReX library.
+    static Long& the_next_id;
 
     [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     ParticleCPUWrapper cpu () & { return ParticleCPUWrapper(this->m_idcpu); }
@@ -588,7 +610,8 @@ struct alignas(sizeof(double)) Particle
     static void NextID (Long nextid);
 };
 
-template <int NReal, int NInt> Long Particle<NReal, NInt>::the_next_id = 1;
+template <int NReal, int NInt> Long& Particle<NReal, NInt>::the_next_id =
+    particle_detail::nextIDCounter(particle_detail::ParticleKind::AoS, NReal, NInt);
 
 template <int NReal, int NInt>
 Long

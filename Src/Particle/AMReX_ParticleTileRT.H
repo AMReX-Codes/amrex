@@ -333,7 +333,10 @@ private:
 };
 
 struct NextIDRTSoA {
-    inline static Long the_next_id = 1;
+    //! The next particle id, shared by all libraries that use the same AMReX library.
+    //! All RTSoAParticle types use the same counter.
+    inline static Long& the_next_id =
+        particle_detail::nextIDCounter(particle_detail::ParticleKind::RTSoA, 0, 0);
 };
 
 template <class RType, class IType>
