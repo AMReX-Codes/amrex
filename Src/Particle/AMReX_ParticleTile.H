@@ -407,7 +407,8 @@ struct alignas(sizeof(double)) SoAParticle : SoAParticleBase
     {
     }
 
-    static Long the_next_id;
+    //! The next particle id, shared by all libraries that use the same AMReX library.
+    static Long& the_next_id;
 
     //functions to get id and cpu in the SOA data
 
@@ -471,7 +472,8 @@ private :
 };
 
 //template <int NArrayReal, int NArrayInt> Long ConstSoAParticle<NArrayReal, NArrayInt>::the_next_id = 1;
-template <int NArrayReal, int NArrayInt> Long SoAParticle<NArrayReal, NArrayInt>::the_next_id = 1;
+template <int NArrayReal, int NArrayInt> Long& SoAParticle<NArrayReal, NArrayInt>::the_next_id =
+    particle_detail::nextIDCounter(particle_detail::ParticleKind::SoA, NArrayReal, NArrayInt);
 
 template <int NArrayReal, int NArrayInt>
 Long

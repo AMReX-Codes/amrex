@@ -351,6 +351,12 @@ creates and sets up a tile in the same way.
         // ... add more particles if desired ...
       }
 
+:cpp:`ParticleType::NextID()` returns a new id for each particle of a type on an
+MPI process. Together with the number of the process in :cpp:`cpu()`, it
+identifies a particle uniquely. This also holds if several libraries create
+particles in the same program, e.g., an application and its Python modules, as
+long as they share one AMReX library (``AMReX_BUILD_SHARED_LIBS=ON``).
+
 Often, it makes sense to have each process only generate particles that it
 owns, so that the particles are already in the right place in the container.
 In general, however, users may need to call :cpp:`Redistribute()` after adding

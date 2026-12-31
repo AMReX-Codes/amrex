@@ -1,0 +1,2 @@
+CEXE_headers += OtherLibrary.H
+CEXE_sources += main.cpp OtherLibrary.cpp
