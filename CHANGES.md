@@ -1,3 +1,259 @@
+# 27.01
+
+ ## Highlights:
+
+  * GPU: program-ordered loops and functions without host synchronization
+    Gpu::StreamOrderedRegion: program-ordered GPU loops without host syncs (#6296)
+    Gpu::StreamOrderedRegion: order SYCL queues with sycl::event (#6395)
+    Add Gpu::DeferredSyncRegion (#6399)
+    MFIter, StreamIter: order loop streams after stream 0 on the GPU (#6397)
+    MLMG: no-sync solves in a StreamOrderedRegion, on by default (#6396)
+    MLMG: Gpu::DeferredSyncRegion in public entry points (#6407)
+    LinearSolvers: Gpu::DeferredSyncRegion in solver entry points (#6409)
+    Comm functions: wait in _finish, not in _nowait (#6418)
+    Communication functions: fewer host syncs in GPU no-sync regions (#6402)
+    Base: fewer GPU host syncs in MultiFab utilities (#6403)
+    Amr, AmrCore: support no-sync regions (#6419)
+    Boundary and flux registers: Gpu::DeferredSyncRegion in public functions (#6420)
+    EB: Gpu::DeferredSyncRegion in MultiFab-level functions (#6421)
+    Fewer host syncs in GPU no-sync regions (#6400)
+    MLAlgMG: skip host syncs in loadRHS/getSolution in a no-sync region (#6398)
+    No GPU wait at the end of host-only MFIter loops (#6410)
+    In a `Gpu::StreamOrderedRegion`, loops still use several streams, but
+    their order is enforced on the GPU and the host waits only where it
+    reads a result. `Gpu::DeferredSyncRegion` also synchronizes once at
+    its end, unless the caller is in a no-sync region. Many AMReX
+    functions now use it, so they wait once at exit, or not at all in a
+    no-sync region. MLMG solves with AMReX's own operators run this way
+    by default (`MLMG::setNoGpuSync`), which made them 1-33% faster in
+    tests. User-defined operators opt in with
+    `MLLinOp::supportsNoGpuSync()`. The `_nowait` communication functions
+    may now always return with local work still queued: the source must
+    stay alive and unmodified until `_finish`. The unused pre- and
+    post-sync options of `MFItInfo` are removed.
+
+  * GPU-aware MPI: communication buffers from the main arena (#6305)
+    The new parameter `amrex.use_separate_comms_arena` is false by
+    default, so MPI buffers no longer come from a separate arena. This
+    avoids crashes in long AMR runs on Frontier and saves GPU memory. On
+    Perlmutter, the first exchange with each on-node peer has a one-time
+    cost of up to about a second, which matters when timing short runs.
+    Set the parameter to 1 for the old behavior. The FAQ describes a
+    failure with Open MPI and UCX on AMD GPUs and its workarounds (#6337).
+
+  * GPU random numbers
+    CUDA/HIP: Fix Correlated Random Numbers Between Threads (#6376)
+    ParallelForRNG: keep the CUDA/HIP RNG state in a local copy (#6315)
+    In single precision, random numbers on CUDA and HIP were correlated
+    between threads. The fix changes the GPU random numbers for a given
+    seed. Drawing numbers in `ParallelForRNG` is up to 3.5x faster.
+
+  * MLABecLapDrift: MLABecLaplacian with an upwind drift term
+    MLABecLapDrift: MLABecLaplacian with an upwind drift term (#6301)
+    MLABecLapDrift: faster apply and smoothers on the CPU; explicit instantiation (#6347)
+    The new operator solves (A alpha - B div beta grad - C div c) phi = f
+    with face velocities c and first-order upwinding. Use `GMRESMLMG` for
+    strong drift towards walls or stagnation points, where multigrid alone
+    may diverge.
+
+  * MLMG: new boundary options
+    MLEBABecLap: inhomogeneous Neumann boundary conditions on the EB (#6282)
+    MLCellLinOp: opt-in bound-preserving coarse/fine limiter (#6346)
+    `MLEBABecLap::setEBNeumann` sets the normal derivative on the EB. With
+    `setCFLimiter(true)`, `MLABecLaplacian` and `MLPoisson` can limit the
+    ghost values at coarse/fine faces for `maxorder > 2`, so that
+    non-negative fields stay non-negative. The application computes the
+    limiter weights in an outer iteration. It is off by default.
+
+  * MLTerrainPoisson: Neumann faces and OpenMP
+    MLTerrainPoisson: slope term at a Neumann bottom face from the cells above (#6335)
+    MLTerrainPoisson: stretched meshes, top and side Neumann faces (#6339)
+    MLTerrainPoisson: tile updateCoefs and the applyBC ghost regions (#6317)
+    The terms of the sloping coordinate surfaces are now correct at
+    Neumann faces at the bottom, the top and the sides, also on stretched
+    meshes. Before, half of the slope term was lost at a sloping Neumann
+    bottom or top. Results change there.
+
+  * MLMG performance
+    MLMG: compute the cell-centered residual in one pass (#6323)
+    MLMG, YAFluxRegister: compute reflux fluxes in one pass per level (#6387)
+    MLCellLinOp, MLALaplacian: one GPU launch for interpolation and ALap apply (#6368)
+    MLTensorOp, MLEBTensorOp: one GPU launch for the edge and corner ghost cells (#6367)
+    MLTensorOp: face-only FillBoundary where only the scalar stencil runs (#6318)
+    MLCurlCurl: fewer GPU launches and syncs (#6331)
+    Nodal MLMG: fuse per-box GPU launches (#6389)
+    Nodal MLMG: fill Neumann ghost nodes over boundary slabs only (#6390)
+    Nodal MLMG: one nodal sync per smooth (#6392)
+    MLAlgMG: assemble the nodal matrix in place; fewer syncs in SingleBoxCG (#6391)
+    Use ParallelFor(MF) with IndexType in more places (#6422)
+    Fewer GPU launches, synchronizations and messages, and the residual is
+    computed in one pass. The gains are largest for small boxes on GPUs:
+    with 16^3 boxes, composite cell-centered solves are 19-25% faster and
+    nodal solves up to 27% faster. Results are unchanged.
+
+  * GMRES and sparse matrices
+    GMRESMLMG: skip throwaway work in the MLMG preconditioner and apply (#6388)
+    GMRES: one reduction for the Gram-Schmidt dot products (#6343)
+    GMRESMLMG: one reduction for the Gram-Schmidt dot products (#6417)
+    GMRES: optional hook for batched vector updates (#6429)
+    SpMatrix::updateValues: new values for a split matrix (#6342)
+    SpMV: use a rocSPARSE CSR algorithm that needs no analysis (#6297)
+    SpMatrix: low-memory transpose when the vendor buffer does not fit (#6406)
+    GMRES preconditioned with MLMG is 12-19% faster on one AMR level, and
+    all dot products of a Gram-Schmidt pass share one MPI reduction.
+    Operators can provide the optional `dotProducts` and `increments`.
+    User operators that override `MLLinOp::dotProductPrecond` must add
+    its new argument `local`. `SpMatrix::updateValues` replaces the values
+    of a matrix and keeps its communication plan. `SpMV` on AMD GPUs no
+    longer analyzes the matrix in every product, which made solves with
+    AlgMG about 3x faster.
+
+  * FFT: more transforms
+    FFT: add Boundary::even_node (DCT-I) to R2X (#5674)
+    FFT::R2X: DST-I and mixed node pairs, all FFTW real-to-real kinds (#6424)
+    `FFT::R2X` supports `Boundary::even_node` and `Boundary::odd_node`,
+    and with them all eight of FFTW's real-to-real transforms. They are
+    not available in `FFT::Poisson` and `FFT::PoissonHybrid`.
+
+  * FFT: accuracy and performance
+    FFT::Poisson, FFT::Stokes: accurate eigenvalues for low modes (#6340)
+    FFT: N-point real-to-real transforms on GPU (#6341)
+    FFT: shared-memory transpose in the GPU copies of the index mappings (#6382)
+    FFT: one stream synchronization per call on GPU (#6386)
+    FFT: drop unneeded GPU waits, make teardown stream-ordered (#6415)
+    FFT: do the OpenMP threading for FFTW plans in AMReX (#6338)
+    FFT: cache-blocked CPU copies in the transposes (#6352)
+    FFT solvers: tables of cos and sin for the spectral kernels (#6319)
+    FFT::PoissonHybrid: faster tridiagonal solve in z (#6324)
+    The solvers are much more accurate for the low modes of large grids in
+    single precision. On GPUs, `FFT::Poisson` and `FFT::R2X` with
+    non-periodic boundaries are 1.3-6.7x faster and use less memory. With
+    OpenMP, FFTW transforms of odd sizes no longer run many times slower
+    than on one thread. The tridiagonal solve of `FFT::PoissonHybrid` is
+    1.6-2x faster on one CPU thread and 3-9x on eight.
+
+  * FFT::OpenBCSolver
+    FFT::OpenBCSolver: keep real-space data on the lower half in z (#6349)
+    FFT::OpenBCSolver: Exact Ghost Cells (#6377)
+    FFT::OpenBCSolver: add greensFunctionBox (#6336)
+    FFT: fix OpenBCSolver twod_mode with nodal z, reject oned_mode; R2X nodal (#6351)
+    Setting the Green's function and solving takes about a third less time
+    for 256^3 cells on one process, and less GPU memory. Ghost cells of
+    the solution outside the domain are now unspecified by default. Pass
+    the new constructor argument `nghost` to have them computed.
+
+  * Gpu::sort, sort_by_key, segmented_sort and segmented_sort_by_key
+    Gpu::sort, sort_by_key, segmented_sort and segmented_sort_by_key (#6369)
+    Gpu::segmented_sort: avoid ROCm 7.2 to 7.13 miscompile (#6385)
+    Stable in-place sorts for all GPU backends and the CPU, with an
+    optional comparator. The segmented versions sort each segment of the
+    data separately.
+
+  * GPU atomics
+    Gpu::Atomic::Min/Max: skip the atomic if the value would not change (#6365)
+    Gpu::Atomic: use relaxed atomic loads on CUDA and HIP (#6375)
+    `Gpu::Atomic::Min` and `Max` skip the atomic when the stored value
+    would not change, which is up to 32x faster when many threads update
+    the same address.
+
+  * Particles
+    Create tiles with runtime components in ParticleLevel::operator[] (#6262)
+    Vectorize the CPU particle reductions (#6308)
+    Tiles created with `GetParticles(lev)[key]` now have the components
+    added at runtime. The particles of a level are no longer stored in a
+    plain `std::map<std::pair<int,int>, ParticleTile>`, so code that
+    spells out that type does not compile anymore; use `auto` or
+    `ParticleContainer::ParticleLevel`. On CPUs, `ReduceSum`, `ReduceMin`,
+    `ReduceMax` and the logical reductions vectorize, and sums change in
+    the last bits.
+
+  * Use -fno-trapping-math in non-debug GCC builds (#6309)
+    GCC can then vectorize more loops, such as guarded divisions. With
+    `amrex.fpe_trap_*`, an optimized GCC build may now trap in guarded code
+    such as `b != 0 ? a/b : 0`. Build with `AMReX_FPE=ON` or
+    `AMReX_TESTING=ON` (CMake), or `TEST=TRUE` (GNU make), to avoid that.
+
+  * Add amrex.arena_nan_on_free (#6413)
+    This debugging option fills freed memory with NaN to expose code that
+    uses memory after it is freed, including GPU kernels that are still
+    running. CTest turns it on by default in GPU builds.
+
+  * Bug fixes
+    Fix GPU temporaries freed while queued work still uses them (#6411)
+    Free linop device data stream-ordered in no-sync regions (#6416)
+    NonLocalBC, MPMD: wait before host copies in a no-sync region (#6404)
+    MLMG: order-3 bc stencil at ratio-4 coarse/fine faces with maxorder 4 (#6321)
+    MLMG cell operators: fix calling define again (#6430)
+    MLCellLinOp: interpAssign with MG coarsening ratios other than 2 (#6363)
+    MLNodeLaplacian: RAP sync and reflux use sigma component 0 only (#6332)
+    MLNodeLaplacian RAP: sync the stencil at nodes shared by boxes (#6432)
+    MLNodeLaplacian: fix the semicoarsening line smoother and run it on GPU (#6361)
+    MLNodeLaplacian: reject harmonic/mapped sigma with a fixed semicoarsening direction (#6362)
+    MLNodeLaplacian: EB inflow area on anisotropic cells (#6372)
+    MLNodeTensorLaplacian: implement the 1D operator (#6322)
+    MLEBABecLap: zero EB covered cells in setDirichletNodesToZero (#6353)
+    GMRESMLMG: leave MLMG's solution pointing at the user's solution (#6306)
+    GMRESMLMG: unimpose Neumann BC on the rhs as MLMG does (#6427)
+    GMG::CrossProj: fix restriction from reduced boxes at odd indices (#6307)
+    SpMatrix: keep transpose count send buffers alive until MPI_Waitall (#6354)
+    SpMatrix transpose: work around a cuSPARSE csr2csc bug (#6384)
+    FineAdd: use only the tile's fluxes when the tile is not coarsenable (#6330)
+    EBFluxRegister: choose the regular FineAdd by the coarse cells next to the tile (#6374)
+    EB2 3D: treat two fluid corners on a body diagonal as multi-cut (#6380)
+    EB2: checkpoint and restart of a level without cut cells (#6378)
+    EB2::CylinderIF: allow direction 2 in 2D in the constructor assertion (#6379)
+    algoim: unit-cell plane normal on anisotropic cells (#6371)
+    EB StateRedist: cap the merge weight of short neighborhoods at 1 (#6370)
+    EB StateRedist: reset dUdt_in outside the domain on grow(bx,3) (#6373)
+    FaceConservativeLinear: use the tangential slope across periodic boundaries (#6360)
+    FillPatchNLevels: apply the physical BC on levels without source data (#6426)
+    AmrLevel: build the cached FillPatcher on the state's grids (#6434)
+    Scan: relaxed atomics and fences in the SYCL block status (#6428)
+    Fortran: amrex_init no longer truncates the command line (#6425)
+    Fortran: grownnodaltilebox dir is 1-based, as in nodaltilebox (#6357)
+    Fortran: scalar amrex_box%grow grows only the used dimensions (#6359)
+    Plotfile tools: support anisotropic refinement ratios (#6327)
+    Plotfile tools: make faverage, fextract and fsnapshot work on GPUs (#6328)
+    GNUMake: only ask git for AMREX_GIT_VERSION in a git checkout (#6393)
+    CMake HIP: add -Xoffload-linker --whole-archive only with RDC (#6408)
+    Collection of small bug fixes (#6436)
+    Some of these change behavior. With `maxorder = 4`, coarse/fine faces
+    with refinement ratio 4 use order 3. 3D EB geometries with very thin
+    oblique walls may now abort with the multi-cut message, unless
+    `eb2.cover_multiple_cuts=1`. The Fortran `grownnodaltilebox` takes a
+    1-based direction. RK3 and RK4 in AmrLevel with face-centered data
+    abort instead of using wrong ghost values.
+
+ ## Other major changes:
+
+  * Remove CUDA graph support (#6401)
+
+  * Remove InterpCrseFineBndryEMfield (#6435)
+
+  * ParallelFor(MF): IndexType option (#6366)
+
+  * FillBoundary: option to use face ghost cells as sources (#6329)
+
+  * InterpFace: thread the loop over the patches (#6320)
+
+  * Fortran imultifab copy procedures (#6350)
+
+  * Docs: use maxorder 2 with MLEBTensorOp (#6355)
+
+  * Fix the empty() and setMaxIters docs of AlgVector, AlgPartition, GMRES (#6358)
+
+  * CSR::resize: fix comment on existing data (#6345)
+
+  * CI: arm64 Linux (GCC, Clang) and Windows (MSVC) jobs (#6312)
+
+  * GitLab CI: show GPU load before testing and limit per-test time (#6405)
+
+  * GitLab CI: run the AMD and NVIDIA jobs on the two least busy GPUs (#6412)
+
+  * GitLab CI: skip GPUs without enough free memory (#6414)
+
+  * CI: update docutils to 0.23.2 in the docs requirements (#6423)
+
 # 26.12
 
  ## Highlights:
