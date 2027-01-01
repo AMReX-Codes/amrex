@@ -102,6 +102,36 @@ void test_assign_density(TestParams& parms)
 
     myPC.AssignDensity(0, partMF, 0, 1, nlevs-1);
 
+    // Deposit the velocity too. All particles have velocity 1, so the result
+    // must be 1 in every cell with mass, including next to the coarse/fine boundary.
+    using VelParticleContainer = AmrParticleContainer<1+AMREX_SPACEDIM>;
+    VelParticleContainer velPC(geom, dmap, ba, rr);
+    velPC.SetVerbose(false);
+
+    VelParticleContainer::ParticleInitData vdata = {{mass, AMREX_D_DECL(1.0, 1.0, 1.0)},{},{},{}};
+    velPC.InitRandom(num_particles/parms.nppc, iseed, vdata, serialize);
+
+    Vector<std::unique_ptr<MultiFab> > velMF;
+    velPC.AssignDensity(0, velMF, 0, 1+AMREX_SPACEDIM, nlevs-1);
+
+    for (int lev = 0; lev < nlevs; ++lev) {
+        auto const& ma = velMF[lev]->const_arrays();
+        Real max_error = ParReduce(TypeList<ReduceOpMax>{}, TypeList<Real>{}, *velMF[lev],
+        [=] AMREX_GPU_DEVICE (int b, int i, int j, int k) noexcept -> GpuTuple<Real>
+        {
+            Real error = 0.0;
+            if (ma[b](i,j,k,0) > 0.0) {
+                for (int n = 1; n <= AMREX_SPACEDIM; ++n) {
+                    error = amrex::max(error, std::abs(ma[b](i,j,k,n) - Real(1.0)));
+                }
+            }
+            return {error};
+        });
+        ParallelDescriptor::ReduceRealMax(max_error);
+        amrex::Print() << "Level " << lev << " max velocity error: " << max_error << '\n';
+        AMREX_ALWAYS_ASSERT(max_error < Real(1.e-4));
+    }
+
     for (int lev = 0; lev < nlevs; ++lev) {
         MultiFab::Copy(*density[lev], *partMF[lev], 0, 0, 1, 0);
     }

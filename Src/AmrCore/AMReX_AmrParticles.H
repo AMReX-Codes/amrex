@@ -126,6 +126,13 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
 
         this->AssignCellDensitySingleLevel(rho_index, *mf[lev], lev, ncomp, 0);
 
+        // The single-level version returns velocities in components 1 and up.
+        // Velocities can't be added across levels, so go back to momentum
+        // densities here. They are converted to velocities again below.
+        for (int n = 1; n < ncomp; ++n) {
+            MultiFab::Multiply(*mf[lev], *mf[lev], rho_index, n, 1, mf[lev]->nGrowVect());
+        }
+
         if (lev < finest_level) {
             PhysBCFunctNoOp cphysbc, fphysbc;
             amrex::InterpFromCoarseLevel(*tmp[lev+1], 0.0, *mf[lev],
@@ -152,6 +159,16 @@ ParticleContainer_impl<ParticleType, NArrayReal, NArrayInt, Allocator, CellAssig
 
     for (int lev = finest_level - 1; lev >= lev_min; --lev) {
         amrex::average_down(*mf[lev+1], *mf[lev], rho_index, ncomp, this->m_gdb->refRatio(lev));
+    }
+
+    // Divide the momentum densities by the density to get velocities.
+    // Be careful not to divide by zero.
+    for (int lev = lev_min; lev <= finest_level; ++lev) {
+        for (int n = 1; n < ncomp; ++n) {
+            for (MFIter mfi(*mf[lev]); mfi.isValid(); ++mfi) {
+                (*mf[lev])[mfi].template protected_divide<RunOn::Device>((*mf[lev])[mfi],rho_index,n,1);
+            }
+        }
     }
 
     if (!all_grids_the_same) {
