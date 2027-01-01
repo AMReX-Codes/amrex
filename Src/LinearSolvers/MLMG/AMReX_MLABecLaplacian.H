@@ -5,6 +5,9 @@
 #include <AMReX_MLCellABecLap.H>
 #include <AMReX_MLABecLap_K.H>
 
+#include <algorithm>
+#include <limits>
+
 namespace amrex {
 
 /**
@@ -1010,13 +1013,60 @@ MLABecLaplacianT<MF>::Fapply (int amrlev, int mglev, MF& out, const MF& in) cons
                                    osmma[box_no], dxinv, ascalar, bscalar);
             });
         } else {
-            ParallelFor(out, IntVect(0), ncomp,
-            [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+#if (AMREX_SPACEDIM == 3) && (defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP))
+            constexpr int BX = 32;
+            constexpr int BY = 4;
+            constexpr int KZ = 16;
+            const int nboxes = out.local_size();
+            int min_nx = std::numeric_limits<int>::max(), max_nx = 0;
+            int min_ny = std::numeric_limits<int>::max(), max_ny = 0;
+            int min_nz = std::numeric_limits<int>::max(), max_nz = 0;
+            if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535) {
+                for (int b = 0; b < nboxes; ++b) {
+                    Box const& bx = out.box(out.IndexArray()[b]);
+                    min_nx = std::min(min_nx, bx.length(0)); max_nx = std::max(max_nx, bx.length(0));
+                    min_ny = std::min(min_ny, bx.length(1)); max_ny = std::max(max_ny, bx.length(1));
+                    min_nz = std::min(min_nz, bx.length(2)); max_nz = std::max(max_nz, bx.length(2));
+                }
+            }
+            const int ntx = (max_nx + BX - 1) / BX;
+            const int nty = (max_ny + BY - 1) / BY;
+            const int ntz = (max_nz + KZ - 1) / KZ;
+            if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535
+                && static_cast<Long>(nty) * ntz <= 65535
+                && min_nx >= 32 && min_ny >= 8 && min_nz >= 16
+                && max_nx <= 2 * min_nx && max_ny <= 2 * min_ny && max_nz <= 2 * min_nz)
             {
-                mlabeclap_adotx(i,j,k,n, yma[box_no], xma[box_no], ama[box_no],
-                                AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
-                                dxinv, ascalar, bscalar);
-            });
+                const dim3 block(BX, BY, 1);
+                const dim3 grid(ntx, nty * ntz, nboxes * ncomp);
+                const RT dhx = bscalar * dxinv[0] * dxinv[0];
+                const RT dhy = bscalar * dxinv[1] * dxinv[1];
+                const RT dhz = bscalar * dxinv[2] * dxinv[2];
+                const auto& acma = acoef.const_arrays();
+                MultiArray4<RT const> dummy_rhs;
+                if (ascalar != RT(0.0)) {
+                    detail::mlabeclap_adotx_zpencil_kernel<RT, BX, BY, KZ, false, true>
+                        <<<grid, block, 0, Gpu::gpuStream()>>>(
+                            nboxes, nty, ncomp, yma, xma, dummy_rhs, acma,
+                            bxma, byma, bzma, ascalar, dhx, dhy, dhz);
+                } else {
+                    detail::mlabeclap_adotx_zpencil_kernel<RT, BX, BY, KZ, false, false>
+                        <<<grid, block, 0, Gpu::gpuStream()>>>(
+                            nboxes, nty, ncomp, yma, xma, dummy_rhs, acma,
+                            bxma, byma, bzma, ascalar, dhx, dhy, dhz);
+                }
+                AMREX_GPU_ERROR_CHECK();
+            } else
+#endif
+            {
+                ParallelFor(out, IntVect(0), ncomp,
+                [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+                {
+                    mlabeclap_adotx(i,j,k,n, yma[box_no], xma[box_no], ama[box_no],
+                                    AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                                    dxinv, ascalar, bscalar);
+                });
+            }
         }
         Gpu::streamSyncUnlessNoSync();
     } else
@@ -1109,14 +1159,59 @@ MLABecLaplacianT<MF>::applyResidual (int amrlev, int mglev, MF& resid, MF& in, c
         AMREX_D_TERM(const auto& bxma = bxcoef.const_arrays();,
                      const auto& byma = bycoef.const_arrays();,
                      const auto& bzma = bzcoef.const_arrays(););
-        ParallelFor(resid, IntVect(0), ncomp,
-        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+#if (AMREX_SPACEDIM == 3) && (defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP))
+        constexpr int BX = 32;
+        constexpr int BY = 4;
+        constexpr int KZ = 16;
+        const int nboxes = resid.local_size();
+        int min_nx = std::numeric_limits<int>::max(), max_nx = 0;
+        int min_ny = std::numeric_limits<int>::max(), max_ny = 0;
+        int min_nz = std::numeric_limits<int>::max(), max_nz = 0;
+        if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535) {
+            for (int b = 0; b < nboxes; ++b) {
+                Box const& bx = resid.box(resid.IndexArray()[b]);
+                min_nx = std::min(min_nx, bx.length(0)); max_nx = std::max(max_nx, bx.length(0));
+                min_ny = std::min(min_ny, bx.length(1)); max_ny = std::max(max_ny, bx.length(1));
+                min_nz = std::min(min_nz, bx.length(2)); max_nz = std::max(max_nz, bx.length(2));
+            }
+        }
+        const int ntx = (max_nx + BX - 1) / BX;
+        const int nty = (max_ny + BY - 1) / BY;
+        const int ntz = (max_nz + KZ - 1) / KZ;
+        if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535
+            && static_cast<Long>(nty) * ntz <= 65535
+            && min_nx >= 32 && min_ny >= 8 && min_nz >= 16
+            && max_nx <= 2 * min_nx && max_ny <= 2 * min_ny && max_nz <= 2 * min_nz)
         {
-            mlabeclap_adotx(i,j,k,n, rma[box_no], xma[box_no], ama[box_no],
-                            AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
-                            dxinv, ascalar, bscalar);
-            rma[box_no](i,j,k,n) = bma[box_no](i,j,k,n) - rma[box_no](i,j,k,n);
-        });
+            const dim3 block(BX, BY, 1);
+            const dim3 grid(ntx, nty * ntz, nboxes * ncomp);
+            const RT dhx = bscalar * dxinv[0] * dxinv[0];
+            const RT dhy = bscalar * dxinv[1] * dxinv[1];
+            const RT dhz = bscalar * dxinv[2] * dxinv[2];
+            if (ascalar != RT(0.0)) {
+                detail::mlabeclap_adotx_zpencil_kernel<RT, BX, BY, KZ, true, true>
+                    <<<grid, block, 0, Gpu::gpuStream()>>>(
+                        nboxes, nty, ncomp, rma, xma, bma, ama,
+                        bxma, byma, bzma, ascalar, dhx, dhy, dhz);
+            } else {
+                detail::mlabeclap_adotx_zpencil_kernel<RT, BX, BY, KZ, true, false>
+                    <<<grid, block, 0, Gpu::gpuStream()>>>(
+                        nboxes, nty, ncomp, rma, xma, bma, ama,
+                        bxma, byma, bzma, ascalar, dhx, dhy, dhz);
+            }
+            AMREX_GPU_ERROR_CHECK();
+        } else
+#endif
+        {
+            ParallelFor(resid, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+            {
+                mlabeclap_adotx(i,j,k,n, rma[box_no], xma[box_no], ama[box_no],
+                                AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                                dxinv, ascalar, bscalar);
+                rma[box_no](i,j,k,n) = bma[box_no](i,j,k,n) - rma[box_no](i,j,k,n);
+            });
+        }
         if (!Gpu::inNoSyncRegion()) {
             Gpu::streamSynchronize();
         }
@@ -1290,19 +1385,136 @@ MLABecLaplacianT<MF>::Fsmooth (int amrlev, int mglev, MF& sol, const MF& rhs, in
             }
         } else if (regular_coarsening) {
             if (this->m_use_gauss_seidel) {
-                ParallelForRedBlack(sol, nc, redblack,
-                [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+#if (AMREX_SPACEDIM == 3) && (defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP))
+                constexpr int BX = 32;
+                constexpr int BY = 4;
+                Geometry const& geom = this->m_geom[amrlev][mglev];
+                const int nboxes = sol.local_size();
+                int min_nx = std::numeric_limits<int>::max(), max_nx = 0;
+                int min_ny = std::numeric_limits<int>::max(), max_ny = 0;
+                int min_nz = std::numeric_limits<int>::max(), max_nz = 0;
+                if (this->m_domain_covered[amrlev] && nboxes > 0 && static_cast<Long>(nboxes) * nc <= 65535) {
+                    for (int b = 0; b < nboxes; ++b) {
+                        Box const& bx = sol.box(sol.IndexArray()[b]);
+                        min_nx = std::min(min_nx, bx.length(0)); max_nx = std::max(max_nx, bx.length(0));
+                        min_ny = std::min(min_ny, bx.length(1)); max_ny = std::max(max_ny, bx.length(1));
+                        min_nz = std::min(min_nz, bx.length(2)); max_nz = std::max(max_nz, bx.length(2));
+                    }
+                }
+                const int nty = (max_ny + BY - 1) / BY;
+                const bool use_split_gsrb = this->m_domain_covered[amrlev]
+                    && nboxes > 0 && static_cast<Long>(nboxes) * nc <= 65535
+                    && static_cast<Long>(nty) * max_nz <= 65535
+                    && min_nx >= 32 && min_ny >= 32 && min_nz >= 32
+                    && max_nx <= 2 * min_nx && max_ny <= 2 * min_ny && max_nz <= 2 * min_nz
+                    && (geom.isAllPeriodic() || (min_nx >= 64 && min_ny >= 64 && min_nz >= 64 && nboxes >= 16));
+                if (use_split_gsrb)
                 {
-                    Box vbx(ama[box_no]);
-                    abec_gsrb(i,j,k,n, solnma[box_no], rhsma[box_no], alpha, ama[box_no],
-                              AMREX_D_DECL(dhx, dhy, dhz),
-                              AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
-                              AMREX_D_DECL(m0ma[box_no],m2ma[box_no],m4ma[box_no]),
-                              AMREX_D_DECL(m1ma[box_no],m3ma[box_no],m5ma[box_no]),
-                              AMREX_D_DECL(f0ma[box_no],f2ma[box_no],f4ma[box_no]),
-                              AMREX_D_DECL(f1ma[box_no],f3ma[box_no],f5ma[box_no]),
-                              vbx, redblack);
-                });
+                    Box const& domain = geom.Domain();
+                    int const dom_lo_x = domain.smallEnd(0);
+                    int const dom_lo_y = domain.smallEnd(1);
+                    int const dom_lo_z = domain.smallEnd(2);
+                    int const dom_hi_x = domain.bigEnd(0);
+                    int const dom_hi_y = domain.bigEnd(1);
+                    int const dom_hi_z = domain.bigEnd(2);
+                    int const per_x = geom.isPeriodic(0) ? 1 : 0;
+                    int const per_y = geom.isPeriodic(1) ? 1 : 0;
+                    int const per_z = geom.isPeriodic(2) ? 1 : 0;
+
+                    int const max_nic = (max_nx / 2) + 2;
+                    int const ntx = (max_nic + BX - 1) / BX;
+                    dim3 const block_int(BX, BY, 1);
+                    dim3 const grid_int(ntx, nty * max_nz, nboxes * nc);
+
+                    if (alpha != RT(0.0)) {
+                        detail::mlabeclap_gsrb_interior_kernel<RT, BX, BY, true>
+                            <<<grid_int, block_int, 0, Gpu::gpuStream()>>>(
+                                nboxes, nty, nc, redblack,
+                                dom_lo_x, dom_lo_y, dom_lo_z,
+                                dom_hi_x, dom_hi_y, dom_hi_z,
+                                per_x, per_y, per_z,
+                                solnma, rhsma, ama, bxma, byma, bzma,
+                                alpha, dhx, dhy, dhz);
+                    } else {
+                        detail::mlabeclap_gsrb_interior_kernel<RT, BX, BY, false>
+                            <<<grid_int, block_int, 0, Gpu::gpuStream()>>>(
+                                nboxes, nty, nc, redblack,
+                                dom_lo_x, dom_lo_y, dom_lo_z,
+                                dom_hi_x, dom_hi_y, dom_hi_z,
+                                per_x, per_y, per_z,
+                                solnma, rhsma, ama, bxma, byma, bzma,
+                                alpha, dhx, dhy, dhz);
+                    }
+
+                    if (!geom.isAllPeriodic()) {
+                        int const max_face = std::max({
+                            ((max_nx / 2) + 2) * max_ny,
+                            ((max_nx / 2) + 2) * max_nz,
+                            ((max_ny / 2) + 2) * max_nz
+                        });
+                        dim3 const block_bdry(128, 1, 1);
+                        dim3 const grid_bdry((max_face + 127) / 128, 6, nboxes);
+                        if (alpha != RT(0.0)) {
+                            detail::mlabeclap_gsrb_boundary_kernel<RT, true>
+                                <<<grid_bdry, block_bdry, 0, Gpu::gpuStream()>>>(
+                                    nboxes, nc, redblack,
+                                    dom_lo_x, dom_lo_y, dom_lo_z,
+                                    dom_hi_x, dom_hi_y, dom_hi_z,
+                                    per_x, per_y, per_z,
+                                    solnma, rhsma, ama, bxma, byma, bzma,
+                                    m0ma, m2ma, m4ma, m1ma, m3ma, m5ma,
+                                    f0ma, f2ma, f4ma, f1ma, f3ma, f5ma,
+                                    alpha, dhx, dhy, dhz);
+                        } else {
+                            detail::mlabeclap_gsrb_boundary_kernel<RT, false>
+                                <<<grid_bdry, block_bdry, 0, Gpu::gpuStream()>>>(
+                                    nboxes, nc, redblack,
+                                    dom_lo_x, dom_lo_y, dom_lo_z,
+                                    dom_hi_x, dom_hi_y, dom_hi_z,
+                                    per_x, per_y, per_z,
+                                    solnma, rhsma, ama, bxma, byma, bzma,
+                                    m0ma, m2ma, m4ma, m1ma, m3ma, m5ma,
+                                    f0ma, f2ma, f4ma, f1ma, f3ma, f5ma,
+                                    alpha, dhx, dhy, dhz);
+                        }
+                    }
+                    AMREX_GPU_ERROR_CHECK();
+                } else
+#endif
+                {
+#if (AMREX_SPACEDIM == 3)
+                    if (alpha == RT(0.0)) {
+                        ParallelForRedBlack(sol, nc, redblack,
+                        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+                        {
+                            Box vbx(ama[box_no]);
+                            abec_gsrb_noalpha(i,j,k,n, solnma[box_no], rhsma[box_no],
+                                              AMREX_D_DECL(dhx, dhy, dhz),
+                                              AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                                              AMREX_D_DECL(m0ma[box_no],m2ma[box_no],m4ma[box_no]),
+                                              AMREX_D_DECL(m1ma[box_no],m3ma[box_no],m5ma[box_no]),
+                                              AMREX_D_DECL(f0ma[box_no],f2ma[box_no],f4ma[box_no]),
+                                              AMREX_D_DECL(f1ma[box_no],f3ma[box_no],f5ma[box_no]),
+                                              vbx, redblack);
+                        });
+                    } else
+#endif
+                    {
+                        ParallelForRedBlack(sol, nc, redblack,
+                        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+                        {
+                            Box vbx(ama[box_no]);
+                            abec_gsrb(i,j,k,n, solnma[box_no], rhsma[box_no], alpha, ama[box_no],
+                                      AMREX_D_DECL(dhx, dhy, dhz),
+                                      AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                                      AMREX_D_DECL(m0ma[box_no],m2ma[box_no],m4ma[box_no]),
+                                      AMREX_D_DECL(m1ma[box_no],m3ma[box_no],m5ma[box_no]),
+                                      AMREX_D_DECL(f0ma[box_no],f2ma[box_no],f4ma[box_no]),
+                                      AMREX_D_DECL(f1ma[box_no],f3ma[box_no],f5ma[box_no]),
+                                      vbx, redblack);
+                        });
+                    }
+                }
             } else {
                 const auto& axma = Ax.const_arrays();
                 ParallelFor(sol, IntVect(0), nc,
@@ -1706,13 +1918,58 @@ MLABecLaplacianT<MF>::normalize (int amrlev, int mglev, MF& mf) const
         AMREX_D_TERM(const auto& bxma = bxcoef.const_arrays();,
                      const auto& byma = bycoef.const_arrays();,
                      const auto& bzma = bzcoef.const_arrays(););
-        ParallelFor(mf, IntVect(0), ncomp,
-        [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+#if (AMREX_SPACEDIM == 3) && (defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP))
+        constexpr int BX = 32;
+        constexpr int BY = 4;
+        constexpr int KZ = 16;
+        const int nboxes = mf.local_size();
+        int min_nx = std::numeric_limits<int>::max(), max_nx = 0;
+        int min_ny = std::numeric_limits<int>::max(), max_ny = 0;
+        int min_nz = std::numeric_limits<int>::max(), max_nz = 0;
+        if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535) {
+            for (int b = 0; b < nboxes; ++b) {
+                Box const& bx = mf.box(mf.IndexArray()[b]);
+                min_nx = std::min(min_nx, bx.length(0)); max_nx = std::max(max_nx, bx.length(0));
+                min_ny = std::min(min_ny, bx.length(1)); max_ny = std::max(max_ny, bx.length(1));
+                min_nz = std::min(min_nz, bx.length(2)); max_nz = std::max(max_nz, bx.length(2));
+            }
+        }
+        const int ntx = (max_nx + BX - 1) / BX;
+        const int nty = (max_ny + BY - 1) / BY;
+        const int ntz = (max_nz + KZ - 1) / KZ;
+        if (nboxes > 0 && static_cast<Long>(nboxes) * ncomp <= 65535
+            && static_cast<Long>(nty) * ntz <= 65535
+            && min_nx >= 32 && min_ny >= 8 && min_nz >= 16
+            && max_nx <= 2 * min_nx && max_ny <= 2 * min_ny && max_nz <= 2 * min_nz)
         {
-            mlabeclap_normalize(i,j,k,n, ma[box_no], ama[box_no],
-                                AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
-                                dxinv, ascalar, bscalar);
-        });
+            const dim3 block(BX, BY, 1);
+            const dim3 grid(ntx, nty * ntz, nboxes * ncomp);
+            const RT dhx = bscalar * dxinv[0] * dxinv[0];
+            const RT dhy = bscalar * dxinv[1] * dxinv[1];
+            const RT dhz = bscalar * dxinv[2] * dxinv[2];
+            if (ascalar != RT(0.0)) {
+                detail::mlabeclap_normalize_zpencil_kernel<RT, BX, BY, KZ, true>
+                    <<<grid, block, 0, Gpu::gpuStream()>>>(
+                        nboxes, nty, ncomp, ma, ama, bxma, byma, bzma,
+                        ascalar, dhx, dhy, dhz);
+            } else {
+                detail::mlabeclap_normalize_zpencil_kernel<RT, BX, BY, KZ, false>
+                    <<<grid, block, 0, Gpu::gpuStream()>>>(
+                        nboxes, nty, ncomp, ma, ama, bxma, byma, bzma,
+                        ascalar, dhx, dhy, dhz);
+            }
+            AMREX_GPU_ERROR_CHECK();
+        } else
+#endif
+        {
+            ParallelFor(mf, IntVect(0), ncomp,
+            [=] AMREX_GPU_DEVICE (int box_no, int i, int j, int k, int n) noexcept
+            {
+                mlabeclap_normalize(i,j,k,n, ma[box_no], ama[box_no],
+                                    AMREX_D_DECL(bxma[box_no],byma[box_no],bzma[box_no]),
+                                    dxinv, ascalar, bscalar);
+            });
+        }
         Gpu::streamSyncUnlessNoSync();
     } else
 #endif

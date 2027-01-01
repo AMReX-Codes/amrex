@@ -1209,9 +1209,6 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
     const auto& maskvals = m_maskvals[amrlev][mglev];
     const auto& bcondloc = *m_bcondloc[amrlev][mglev];
 
-    FAB foofab(Box::TheUnitBox(),ncomp);
-    const auto& foo = foofab.const_array();
-
     MFItInfo mfi_info;
     if (Gpu::notInLaunchRegion()) { mfi_info.SetDynamic(true); }
 
@@ -1223,84 +1220,103 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
 #ifdef AMREX_USE_GPU
     if ((cross || tensorop) && Gpu::inLaunchRegion())
     {
-        if (! m_bc_tags[amrlev][mglev].is_defined()) {
-            Vector<MLMGABCTag<RT>> tags;
-            tags.reserve(in.local_size()*2*AMREX_SPACEDIM*ncomp);
-            for (MFIter mfi(in, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
-                const Box& vbx = mfi.validbox();
-                const auto & bdlv = bcondloc.bndryLocs(mfi);
-                const auto & bdcv = bcondloc.bndryConds(mfi);
+        Geometry const& geom = this->m_geom[amrlev][mglev];
+        if (!(this->m_domain_covered[amrlev] && cross && geom.isAllPeriodic())) {
+            if (! m_bc_tags[amrlev][mglev].is_defined()) {
+                Box const& domain = geom.Domain();
+                bool const filter_interior = this->m_domain_covered[amrlev] && cross;
+                Vector<MLMGABCTag<RT>> tags;
+                tags.reserve(in.local_size()*2*AMREX_SPACEDIM*ncomp);
+                for (MFIter mfi(in, MFItInfo().DisableDeviceSync()); mfi.isValid(); ++mfi) {
+                    const Box& vbx = mfi.validbox();
+                    const auto & bdlv = bcondloc.bndryLocs(mfi);
+                    const auto & bdcv = bcondloc.bndryConds(mfi);
 
-                const int local_index = mfi.LocalIndex();
+                    const int local_index = mfi.LocalIndex();
 
-                for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-                    if (idim != hidden_direction) {
-                        const Orientation olo(idim,Orientation::low);
-                        const Orientation ohi(idim,Orientation::high);
-                        for (int icomp = 0; icomp < ncomp; ++icomp) {
-                            tags.emplace_back(MLMGABCTag<RT>{
-                                maskvals[olo].const_array(mfi),
-                                bdlv[icomp][olo],
-                                amrex::adjCell(vbx,olo),
-                                bdcv[icomp][olo], vbx.length(idim),
-                                icomp, olo, local_index
-                            });
-                            tags.emplace_back(MLMGABCTag<RT>{
-                                maskvals[ohi].const_array(mfi),
-                                bdlv[icomp][ohi],
-                                amrex::adjCell(vbx,ohi),
-                                bdcv[icomp][ohi], vbx.length(idim),
-                                icomp, ohi, local_index
-                            });
+                    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+                        if (idim != hidden_direction) {
+                            const Orientation olo(idim,Orientation::low);
+                            const Orientation ohi(idim,Orientation::high);
+                            const Box blo = amrex::adjCell(vbx, olo);
+                            const Box bhi = amrex::adjCell(vbx, ohi);
+                            const bool skip_lo = filter_interior && (geom.isPeriodic(idim) || domain.contains(blo));
+                            const bool skip_hi = filter_interior && (geom.isPeriodic(idim) || domain.contains(bhi));
+                            for (int icomp = 0; icomp < ncomp; ++icomp) {
+                                if (!skip_lo) {
+                                    tags.emplace_back(MLMGABCTag<RT>{
+                                        maskvals[olo].const_array(mfi),
+                                        bdlv[icomp][olo],
+                                        blo,
+                                        bdcv[icomp][olo], vbx.length(idim),
+                                        icomp, olo, local_index
+                                    });
+                                }
+                                if (!skip_hi) {
+                                    tags.emplace_back(MLMGABCTag<RT>{
+                                        maskvals[ohi].const_array(mfi),
+                                        bdlv[icomp][ohi],
+                                        bhi,
+                                        bdcv[icomp][ohi], vbx.length(idim),
+                                        icomp, ohi, local_index
+                                    });
+                                }
+                            }
                         }
                     }
                 }
+                m_bc_tags[amrlev][mglev].define(tags);
             }
-            m_bc_tags[amrlev][mglev].define(tags);
-        }
 
-        MultiArray4<RT const> foo_ma;
-        Array<MultiArray4<RT const>, 2*AMREX_SPACEDIM> bndry_arrays;
-        for (OrientationIter oit; oit; ++oit) {
-            const Orientation ori = oit();
-            bndry_arrays[ori] = (bndry != nullptr) ?
-                bndry->bndryValues(ori).arrays() : foo_ma;
-        }
-
-        auto inma = in.arrays();
-        ParallelFor(m_bc_tags[amrlev][mglev],
-        [=] AMREX_GPU_DEVICE (int i, int j, int k, MLMGABCTag<RT> const& tag) noexcept
-        {
-            const auto& bcval = bndry_arrays[tag.face][tag.local_index];
-            const int side = tag.face.faceDir();
-            if (tag.face.coordDir() == 0) {
-                mllinop_apply_bc_x(side, i, j, k, tag.blen, inma[tag.local_index],
-                                   tag.mask, tag.bctype, tag.bcloc, bcval,
-                                   imaxorder, dxi, flagbc, tag.comp);
+            MultiArray4<RT const> foo_ma;
+            Array<MultiArray4<RT const>, 2*AMREX_SPACEDIM> bndry_arrays;
+            for (OrientationIter oit; oit; ++oit) {
+                const Orientation ori = oit();
+                bndry_arrays[ori] = (bndry != nullptr) ?
+                    bndry->bndryValues(ori).arrays() : foo_ma;
             }
-#if (AMREX_SPACEDIM > 1)
-            else
-#if (AMREX_SPACEDIM > 2)
-            if (tag.face.coordDir() == 1)
-#endif
+
+            auto inma = in.arrays();
+            ParallelFor(m_bc_tags[amrlev][mglev],
+            [=] AMREX_GPU_DEVICE (int i, int j, int k, MLMGABCTag<RT> const& tag) noexcept
             {
-                mllinop_apply_bc_y(side, i, j, k, tag.blen, inma[tag.local_index],
-                                   tag.mask, tag.bctype, tag.bcloc, bcval,
-                                   imaxorder, dyi, flagbc, tag.comp);
-            }
+                const auto& bcval = bndry_arrays[tag.face][tag.local_index];
+                const int side = tag.face.faceDir();
+                if (tag.face.coordDir() == 0) {
+                    mllinop_apply_bc_x(side, i, j, k, tag.blen, inma[tag.local_index],
+                                       tag.mask, tag.bctype, tag.bcloc, bcval,
+                                       imaxorder, dxi, flagbc, tag.comp);
+                }
+#if (AMREX_SPACEDIM > 1)
+                else
 #if (AMREX_SPACEDIM > 2)
-            else {
-                mllinop_apply_bc_z(side, i, j, k, tag.blen, inma[tag.local_index],
-                                   tag.mask, tag.bctype, tag.bcloc, bcval,
-                                   imaxorder, dzi, flagbc, tag.comp);
-            }
+                if (tag.face.coordDir() == 1)
+#endif
+                {
+                    mllinop_apply_bc_y(side, i, j, k, tag.blen, inma[tag.local_index],
+                                       tag.mask, tag.bctype, tag.bcloc, bcval,
+                                       imaxorder, dyi, flagbc, tag.comp);
+                }
+#if (AMREX_SPACEDIM > 2)
+                else {
+                    mllinop_apply_bc_z(side, i, j, k, tag.blen, inma[tag.local_index],
+                                       tag.mask, tag.bctype, tag.bcloc, bcval,
+                                       imaxorder, dzi, flagbc, tag.comp);
+                }
 #endif
 #endif
-        });
+            });
+        }
     } else
 #endif
     if (cross || tensorop)
     {
+        FAB foofab;
+        Array4<RT const> foo;
+        if (bndry == nullptr) {
+            foofab.resize(Box::TheUnitBox(), ncomp, The_Cpu_Arena());
+            foo = foofab.const_array();
+        }
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (Gpu::notInLaunchRegion())
 #endif
@@ -1361,6 +1377,10 @@ MLCellLinOpT<MF>::applyBC (int amrlev, int mglev, MF& in, BCMode bc_mode, StateM
         amrex::Abort("amrex_mllinop_apply_bc not available when BL_NO_FORT=TRUE");
 #else
         if constexpr (std::is_same_v<Real,RT>) {
+            FAB foofab;
+            if (bndry == nullptr) {
+                foofab.resize(Box::TheUnitBox(), ncomp, The_Cpu_Arena());
+            }
 #ifdef AMREX_USE_OMP
 #pragma omp parallel
 #endif
